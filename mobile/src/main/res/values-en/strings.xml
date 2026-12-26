@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">YuaNav Mobile Sender</string>
+    <string name="share_target_label">Send to YuaNav Headunit</string>
+    <string name="section_share_payload">Raw Shared Content (Sent Verbatim to Headunit)</string>
+    <string name="hint_raw_share">Share a place or route from Google Maps here, or paste raw share text &amp; URL</string>
+    <string name="section_authorized_headunits">Authorized Headunits (Android Keystore Protected)</string>
+    <string name="btn_scan_ble">Scan &amp; Pair BLE Headunit</string>
+    <string name="btn_pair_lan">LAN Fallback Pair (Non-BLE)</string>
+    <string name="btn_send_selected">Send Verbatim to Selected Headunit</string>
+    <string name="btn_revoke_peer">Revoke</string>
+    <string name="ble_audio_note">BLE GATT only: never touches HFP / A2DP / AVRCP call or media audio routing.</string>
+    <string name="lan_fallback_badge">LAN Fallback Mode (does NOT meet BLE requirement; use only if headunit lacks BLE Peripheral)</string>
+    <string name="no_authorized_peers">No authorized headunit paired yet. Scan via BLE (or LAN fallback) and confirm the 6-digit SAS code.</string>
+    <string name="status_ready">Ready</string>
+</resources>

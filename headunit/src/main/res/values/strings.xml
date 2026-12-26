@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">YuaNav 車機導航</string>
+    <string name="notification_companion_service_label">YuaNav Google Maps 通知輔助備案</string>
+    <string name="simulation_banner">模擬導航（本機模擬資料，非 Google 即時圖資）</string>
+    <string name="label_current_road">目前道路</string>
+    <string name="label_next_turn">下一個轉彎</string>
+    <string name="label_following_turn">下下個轉彎</string>
+    <string name="label_remaining_time">剩餘時間</string>
+    <string name="label_remaining_distance">剩餘距離</string>
+    <string name="label_eta">預計抵達</string>
+    <string name="value_unknown">未知</string>
+    <string name="basis_from_next_turn">下個路口後 %s</string>
+    <string name="basis_from_current">距目前 %s</string>
+    <string name="gps_locked">GPS 正常</string>
+    <string name="gps_weak">GPS 訊號弱</string>
+    <string name="gps_lost">GPS 遺失</string>
+    <string name="gps_simulated">模擬 GPS</string>
+    <string name="net_online">網路連線</string>
+    <string name="net_offline">網路離線</string>
+    <string name="btn_sim_start">啟動模擬</string>
+    <string name="btn_sim_pause">暫停模擬</string>
+    <string name="btn_day_night">日夜</string>
+    <string name="btn_voice_on">語音開</string>
+    <string name="btn_voice_off">語音關</string>
+    <string name="btn_split">比例</string>
+    <string name="btn_settings">設定與連線</string>
+    <string name="btn_recenter">置中</string>
+    <string name="btn_test_link">測試連結</string>
+    <string name="incoming_link_title">收到手機分享連結</string>
+    <string name="incoming_link_open_google_maps">以原版 Google Maps 導航（官方備案）</string>
+    <string name="incoming_link_preview_sim">模擬導航 PoC 預覽（模擬資料）</string>
+    <string name="action_cancel">取消</string>
+    <string name="action_confirm">確認授權</string>
+    <string name="pairing_confirm_title">驗證配對安全碼 (SAS)</string>
+    <string name="settings_title">YuaNav 車機設定與通訊狀態</string>
+    <string name="lan_fallback_warning">LAN 備援模式（不符合 BLE 原始需求，僅供車機不支援 BLE Peripheral 時使用）</string>
+    <string name="notif_channel_links">收到導航連結通知</string>
+    <string name="notif_channel_service">YuaNav 車機連線服務</string>
+</resources>

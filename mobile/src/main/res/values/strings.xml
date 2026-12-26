@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">YuaNav 手機傳送</string>
+    <string name="share_target_label">傳送到 YuaNav 車機</string>
+    <string name="section_share_payload">待傳送之原始分享內容（原樣傳送至車機解析）</string>
+    <string name="hint_raw_share">從 Google Maps 分享地點或路線至此，或貼上原始分享文字與連結</string>
+    <string name="section_authorized_headunits">已授權車機清單（Android Keystore 加密保存）</string>
+    <string name="btn_scan_ble">掃描 BLE 車機並配對</string>
+    <string name="btn_pair_lan">LAN 備援配對（非 BLE）</string>
+    <string name="btn_send_selected">原樣傳送至已選車機</string>
+    <string name="btn_revoke_peer">移除授權</string>
+    <string name="ble_audio_note">BLE GATT 專屬通道：不接管 HFP / A2DP / AVRCP，不影響通話與音樂路由。</string>
+    <string name="lan_fallback_badge">LAN 備援模式（不符合 BLE 原始需求，僅供無 BLE Peripheral 之車機使用）</string>
+    <string name="no_authorized_peers">尚未配對任何車機。請先透過 BLE 掃描（或 LAN 備援）完成 6 位數安全碼驗證。</string>
+    <string name="status_ready">待命中</string>
+</resources>
