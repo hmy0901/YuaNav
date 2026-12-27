@@ -5,16 +5,21 @@
 package com.yuanav.headunit
 
 import com.yuanav.backend.GoogleMapsNotificationParser
+import com.yuanav.backend.HeadunitEnvironmentPolicy
+import com.yuanav.backend.OpenHeadunitNavContract
 import com.yuanav.linkresolver.ResolvedDestination
 
 enum class HeadunitDisplayMode {
-    /** Clean idle standby dashboard — NEVER auto-starts simulated navigation */
+    /** Clean automotive cockpit standby — NEVER auto-starts simulated navigation */
     IDLE_STANDBY,
 
-    /** A3/A4 Same-Screen Companion: original Google Maps split-screen or foreground + large-font card */
+    /** Route D: Local AA Self-Mode external interop bridge (Open Headunit + Channel 10 telemetry) */
+    ANDROID_AUTO_SELF_MODE,
+
+    /** Route F1: Same-Screen Companion (original Google Maps split-screen / handoff / overlay backup) */
     COMPANION_SPLIT_OR_ASSIST,
 
-    /** B1/B2/B3 Isolated WebView Google Maps Preview (honestly labeled: preview, NOT turn-by-turn) */
+    /** Isolated WebView Google Maps Preview (experimental backup, NOT turn-by-turn) */
     WEB_PREVIEW_EXPERIMENTAL,
 
     /** Dev-only synthetic Taipei simulation PoC (strictly user opt-in, permanent red banner) */
@@ -23,7 +28,7 @@ enum class HeadunitDisplayMode {
 
 /**
  * Process-scoped state holder so changing per-app Language or Theme (Activity recreation)
- * NEVER interrupts an active destination, companion guidance, web preview URL, or simulation mode.
+ * NEVER interrupts an active destination, AA Self-Mode telemetry, companion guidance, or simulation.
  */
 object HeadunitSessionStateHolder {
     @Volatile
@@ -36,7 +41,19 @@ object HeadunitSessionStateHolder {
     var activeWebPreviewUrl: String? = null
 
     @Volatile
+    var latestAaTelemetry: OpenHeadunitNavContract.StructuredAaTelemetry? = null
+
+    @Volatile
+    var aaBridgeSessionState: String = "IDLE"
+
+    @Volatile
     var latestCompanionGuidance: GoogleMapsNotificationParser.ParsedNotificationGuidance? = null
+
+    @Volatile
+    var lastEnvSnapshot: HeadunitEnvironmentPolicy.EnvironmentSnapshot? = null
+
+    @Volatile
+    var lastEnvEvaluation: HeadunitEnvironmentPolicy.EnvironmentEvaluation? = null
 
     @Volatile
     var lanFallbackActive: Boolean = false
@@ -51,6 +68,8 @@ object HeadunitSessionStateHolder {
         displayMode = HeadunitDisplayMode.IDLE_STANDBY
         activeDestination = null
         activeWebPreviewUrl = null
+        latestAaTelemetry = null
+        aaBridgeSessionState = "IDLE"
         userPausedSimulation = false
     }
 }

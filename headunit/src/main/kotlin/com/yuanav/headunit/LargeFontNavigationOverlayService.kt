@@ -8,25 +8,29 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.graphics.PixelFormat
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.provider.Settings
 import android.util.TypedValue
+import android.view.ContextThemeWrapper
 import android.view.Gravity
 import android.view.LayoutInflater
 import android.view.View
 import android.view.WindowManager
 import android.widget.TextView
 import com.yuanav.backend.GoogleMapsNotificationParser
+import com.yuanav.backend.OpenHeadunitNavContract
 import com.yuanav.ui.YuaNavAppearanceStore
 
 /**
- * A4 Optional Legal Companion Overlay Service (user-consented SYSTEM_ALERT_WINDOW).
+ * Backup A4 Optional Legal Companion Overlay Service (user-consented SYSTEM_ALERT_WINDOW).
  *
- * - Displays a compact, high-contrast, large-font (100%/125%/150%) companion turn card at top-end
- *   while original Google Maps runs real GPS turn-by-turn navigation in the foreground.
- * - Explicitly labeled as "Google Maps Companion" (NOT single-app embedding).
- * - Never obscures Google Maps center map, bottom ETA/controls, or Google attribution.
- * - Clears automatically if guidance expires (>45s) or Maps navigation ends.
+ * v0.1.0-alpha.4 reliability fixes (not primary navigation line; retained as clean backup):
+ * - Uses Material 3 ContextThemeWrapper so MaterialCardView/MaterialButton inflate reliably from a Service.
+ * - Dispatches UI updates onto Main Looper (fixes CalledFromWrongThreadException from binder callbacks).
+ * - Prefers real structured AA Channel 10 telemetry when fresh, falling back to Google Maps notification
+ *   companion, and clears stale data cleanly without fabricating missing fields.
  */
 class LargeFontNavigationOverlayService : Service() {
     companion object {
@@ -34,11 +38,17 @@ class LargeFontNavigationOverlayService : Service() {
         const val ACTION_HIDE = "com.yuanav.headunit.OVERLAY_HIDE"
         const val ACTION_UPDATE = "com.yuanav.headunit.OVERLAY_UPDATE"
 
+        private val mainHandler = Handler(Looper.getMainLooper())
+
         @Volatile
         private var instance: LargeFontNavigationOverlayService? = null
 
         fun pushGuidanceUpdate(guidance: GoogleMapsNotificationParser.ParsedNotificationGuidance?) {
-            instance?.renderGuidance(guidance)
+            mainHandler.post { instance?.renderCurrentBestGuidance(guidanceOverride = guidance) }
+        }
+
+        fun pushAaTelemetryUpdate(telemetry: OpenHeadunitNavContract.StructuredAaTelemetry?) {
+            mainHandler.post { instance?.renderCurrentBestGuidance(aaOverride = telemetry) }
         }
     }
 
@@ -67,7 +77,7 @@ class LargeFontNavigationOverlayService : Service() {
                     return START_NOT_STICKY
                 }
                 showOverlayIfNeeded()
-                renderGuidance(HeadunitSessionStateHolder.latestCompanionGuidance)
+                renderCurrentBestGuidance()
             }
         }
         return START_NOT_STICKY
@@ -76,7 +86,8 @@ class LargeFontNavigationOverlayService : Service() {
     private fun showOverlayIfNeeded() {
         if (overlayView != null) return
         val lctx = appearanceStore.localizedContext(this)
-        val view = LayoutInflater.from(lctx).inflate(R.layout.overlay_large_font_guidance, null)
+        val themedCtx = ContextThemeWrapper(lctx, R.style.Theme_YuaNav_Headunit)
+        val view = LayoutInflater.from(themedCtx).inflate(R.layout.overlay_large_font_guidance, null)
         view.findViewById<View>(R.id.btnCloseOverlay).setOnClickListener {
             removeOverlay()
             HeadunitSessionStateHolder.overlayActive = false
@@ -103,7 +114,10 @@ class LargeFontNavigationOverlayService : Service() {
         }
     }
 
-    private fun renderGuidance(guidance: GoogleMapsNotificationParser.ParsedNotificationGuidance?) {
+    private fun renderCurrentBestGuidance(
+        aaOverride: OpenHeadunitNavContract.StructuredAaTelemetry? = HeadunitSessionStateHolder.latestAaTelemetry,
+        guidanceOverride: GoogleMapsNotificationParser.ParsedNotificationGuidance? = HeadunitSessionStateHolder.latestCompanionGuidance
+    ) {
         val root = overlayView ?: return
         val lctx = appearanceStore.localizedContext(this)
         val scale = appearanceStore.headunitPanelFontScale.multiplier
@@ -113,17 +127,32 @@ class LargeFontNavigationOverlayService : Service() {
         val tvRoad = root.findViewById<TextView>(R.id.tvOverlayRoad)
         val tvMeta = root.findViewById<TextView>(R.id.tvOverlayMeta)
 
-        tvBadge.text = lctx.getString(R.string.mode_companion_short)
         tvDistance.setTextSize(TypedValue.COMPLEX_UNIT_SP, 26f * scale)
         tvRoad.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f * scale)
         tvMeta.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f * scale)
 
-        val isFresh = guidance != null && !GoogleMapsNotificationParser.isStale(guidance)
-        if (isFresh) {
-            tvDistance.text = guidance.distanceMeters?.let { formatMeters(it, lctx) }
+        val freshAa = aaOverride?.takeIf { !OpenHeadunitNavContract.isStale(it) }
+        if (freshAa != null) {
+            tvBadge.text = lctx.getString(R.string.mode_aa_bridge_short)
+            tvDistance.text = freshAa.distanceMeters?.let { formatMeters(it, lctx) }
                 ?: lctx.getString(R.string.value_unknown)
-            tvRoad.text = guidance.nextRoadOrTitle ?: guidance.rawTitle ?: lctx.getString(R.string.value_unknown)
-            tvMeta.text = guidance.rawSubText ?: lctx.getString(R.string.companion_waiting_meta)
+            tvRoad.text = freshAa.nextRoad ?: freshAa.actionText ?: lctx.getString(R.string.value_unknown)
+            val metaParts = listOfNotNull(
+                freshAa.estimatedArrivalText?.let { "ETA $it" },
+                freshAa.remainingDistanceMeters?.let { formatMeters(it, lctx) },
+                freshAa.currentRoad
+            )
+            tvMeta.text = metaParts.joinToString(" · ").ifBlank { lctx.getString(R.string.value_unknown) }
+            return
+        }
+
+        tvBadge.text = lctx.getString(R.string.mode_companion_short)
+        val isFreshNotif = guidanceOverride != null && !GoogleMapsNotificationParser.isStale(guidanceOverride)
+        if (isFreshNotif) {
+            tvDistance.text = guidanceOverride.distanceMeters?.let { formatMeters(it, lctx) }
+                ?: lctx.getString(R.string.value_unknown)
+            tvRoad.text = guidanceOverride.nextRoadOrTitle ?: guidanceOverride.rawTitle ?: lctx.getString(R.string.value_unknown)
+            tvMeta.text = guidanceOverride.rawSubText ?: lctx.getString(R.string.companion_waiting_meta)
         } else {
             tvDistance.text = lctx.getString(R.string.value_unknown)
             tvRoad.text = lctx.getString(R.string.companion_waiting_short)

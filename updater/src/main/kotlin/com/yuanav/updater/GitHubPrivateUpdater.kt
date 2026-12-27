@@ -10,6 +10,7 @@ import android.net.Uri
 import androidx.core.content.FileProvider
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
@@ -17,14 +18,17 @@ import okhttp3.Request
 import org.json.JSONArray
 import java.io.File
 import java.io.IOException
+import java.net.ConnectException
+import java.net.SocketTimeoutException
 import java.net.URI
+import java.net.UnknownHostException
 import java.util.concurrent.TimeUnit
 
 interface UpdaterHttpTransport {
-    suspend fun getJson(url: String, bearerToken: String): HttpJsonResponse
+    suspend fun getJson(url: String, bearerToken: String? = null): HttpJsonResponse
     suspend fun downloadAssetToFile(
-        assetApiUrl: String,
-        bearerToken: String,
+        downloadUrl: String,
+        bearerToken: String? = null,
         destFile: File,
         onProgress: (downloadedBytes: Long, totalBytes: Long) -> Unit
     ): Boolean
@@ -33,17 +37,49 @@ interface UpdaterHttpTransport {
 data class HttpJsonResponse(
     val statusCode: Int,
     val body: String,
-    val rateLimitRemaining: Int? = null
+    val rateLimitRemaining: Int? = null,
+    val rateLimitResetEpochSec: Long? = null
 )
 
 /**
- * TLS-only OkHttp transport for GitHub Private Repository Release API.
- * Strips Authorization header on cross-host 302 redirects (e.g. api.github.com -> objects.githubusercontent.com)
- * to prevent token leakage and comply with S3 pre-signed URLs.
+ * TLS-only OkHttp transport for GitHub Release API (supports anonymous public Releases by default
+ * and optional Bearer auth ONLY on `api.github.com`).
+ *
+ * Security invariants:
+ * - Enforces HTTPS-only and strict GitHub host allowlist across all redirect hops.
+ * - NEVER sends `Authorization` to any host other than `api.github.com`.
+ * - NEVER logs any token value.
  */
 class OkHttpGitHubUpdaterTransport(
     timeoutSeconds: Long = 20L
 ) : UpdaterHttpTransport {
+    companion object {
+        private val ALLOWED_HOSTS = setOf(
+            "api.github.com",
+            "github.com",
+            "objects.githubusercontent.com",
+            "release-assets.githubusercontent.com",
+            "github-releases.githubusercontent.com"
+        )
+
+        fun isAllowedDownloadHost(host: String?): Boolean {
+            if (host.isNullOrBlank()) return false
+            val h = host.lowercase()
+            return h in ALLOWED_HOSTS || h.endsWith(".githubusercontent.com")
+        }
+
+        fun shouldAttachAuthHeader(url: String, bearerToken: String?): Boolean {
+            if (bearerToken.isNullOrBlank()) return false
+            val uri = try {
+                URI(url)
+            } catch (_: Exception) {
+                return false
+            }
+            return uri.scheme.equals("https", ignoreCase = true) &&
+                uri.host.equals("api.github.com", ignoreCase = true)
+        }
+    }
+
     private val client = OkHttpClient.Builder()
         .followRedirects(false)
         .followSslRedirects(false)
@@ -51,49 +87,50 @@ class OkHttpGitHubUpdaterTransport(
         .readTimeout(timeoutSeconds, TimeUnit.SECONDS)
         .build()
 
-    override suspend fun getJson(url: String, bearerToken: String): HttpJsonResponse = withContext(Dispatchers.IO) {
-        requireHttps(url)
-        val req = Request.Builder()
+    override suspend fun getJson(url: String, bearerToken: String?): HttpJsonResponse = withContext(Dispatchers.IO) {
+        requireTrustedHttps(url)
+        val builder = Request.Builder()
             .url(url)
             .header("Accept", "application/vnd.github+json")
-            .header("Authorization", "Bearer $bearerToken")
             .header("X-GitHub-Api-Version", "2022-11-28")
-            .header("User-Agent", "YuaNav-Updater/0.1")
-            .build()
-        client.newCall(req).execute().use { resp ->
+            .header("User-Agent", "YuaNav-Updater/0.1.0-alpha.4")
+        if (shouldAttachAuthHeader(url, bearerToken)) {
+            builder.header("Authorization", "Bearer ${bearerToken!!.trim()}")
+        }
+        client.newCall(builder.build()).execute().use { resp ->
             val remaining = resp.header("X-RateLimit-Remaining")?.toIntOrNull()
-            HttpJsonResponse(resp.code, resp.body?.string().orEmpty(), remaining)
+            val reset = resp.header("X-RateLimit-Reset")?.toLongOrNull()
+            HttpJsonResponse(resp.code, resp.body?.string().orEmpty(), remaining, reset)
         }
     }
 
     override suspend fun downloadAssetToFile(
-        assetApiUrl: String,
-        bearerToken: String,
+        downloadUrl: String,
+        bearerToken: String?,
         destFile: File,
         onProgress: (Long, Long) -> Unit
     ): Boolean = withContext(Dispatchers.IO) {
-        requireHttps(assetApiUrl)
-        var currentUrl = assetApiUrl
-        var includeAuth = true
+        requireTrustedHttps(downloadUrl)
+        var currentUrl = downloadUrl
         var hops = 0
 
         while (hops <= 5) {
+            requireTrustedHttps(currentUrl)
+            val attachAuth = shouldAttachAuthHeader(currentUrl, bearerToken)
             val builder = Request.Builder()
                 .url(currentUrl)
                 .header("Accept", "application/octet-stream")
                 .header("X-GitHub-Api-Version", "2022-11-28")
-                .header("User-Agent", "YuaNav-Updater/0.1")
-            if (includeAuth) {
-                builder.header("Authorization", "Bearer $bearerToken")
+                .header("User-Agent", "YuaNav-Updater/0.1.0-alpha.4")
+            if (attachAuth) {
+                builder.header("Authorization", "Bearer ${bearerToken!!.trim()}")
             }
 
             client.newCall(builder.build()).execute().use { resp ->
                 if (resp.code in 300..399) {
                     val loc = resp.header("Location") ?: return@withContext false
                     val nextUri = URI(currentUrl).resolve(loc)
-                    requireHttps(nextUri.toString())
-                    // Strip Bearer token when leaving api.github.com!
-                    includeAuth = nextUri.host.equals("api.github.com", ignoreCase = true)
+                    requireTrustedHttps(nextUri.toString())
                     currentUrl = nextUri.toString()
                     hops++
                 } else if (resp.isSuccessful) {
@@ -123,20 +160,29 @@ class OkHttpGitHubUpdaterTransport(
         false
     }
 
-    private fun requireHttps(url: String) {
-        val scheme = URI(url).scheme?.lowercase()
-        if (scheme != "https") throw IOException("Insecure non-HTTPS URL blocked: $url")
+    private fun requireTrustedHttps(url: String) {
+        val uri = URI(url)
+        val scheme = uri.scheme?.lowercase()
+        if (scheme != "https") throw IOException("Insecure non-HTTPS URL blocked")
+        if (!isAllowedDownloadHost(uri.host)) throw IOException("Untrusted redirect host blocked: ${uri.host}")
     }
 }
 
 /**
- * Shared Private GitHub Release updater for both `mobile` and `headunit`.
- * Never auto-installs; never makes the repo public; never stores plaintext PAT.
+ * Shared GitHub Release updater for `mobile` and `headunit` (v0.1.0-alpha.4).
+ *
+ * - Supports anonymous public GitHub Releases without requiring any PAT (`allowAnonymousPublic = true`).
+ * - Queries `/repos/{owner}/{repo}/releases?per_page=20` (NEVER `/releases/latest`, which omits prereleases).
+ * - Explicitly separates `ALPHA` (alpha/beta/rc/stable), `BETA` (beta/rc/stable), and `STABLE` (stable only).
+ * - Verifies `SHA256SUMS.txt`, APK `packageName`, monotonic `versionCode`, `minSdk`, and signing cert match.
+ * - Never auto-installs silently; always uses Android's official user-confirmed installer via FileProvider.
  */
 class GitHubPrivateUpdater(
     private val owner: String = DEFAULT_OWNER,
     private val repo: String = DEFAULT_REPO,
-    private val transport: UpdaterHttpTransport = OkHttpGitHubUpdaterTransport()
+    private val transport: UpdaterHttpTransport = OkHttpGitHubUpdaterTransport(),
+    private val allowAnonymousPublic: Boolean = true,
+    private val retryDelayMs: Long = 600L
 ) {
     companion object {
         const val DEFAULT_OWNER = "hmy0901"
@@ -157,7 +203,8 @@ class GitHubPrivateUpdater(
                             id = a.getLong("id"),
                             name = a.getString("name"),
                             apiUrl = a.getString("url"),
-                            sizeBytes = a.optLong("size", 0L)
+                            sizeBytes = a.optLong("size", 0L),
+                            browserDownloadUrl = a.optString("browser_download_url", "").ifBlank { null }
                         )
                     )
                 }
@@ -176,6 +223,16 @@ class GitHubPrivateUpdater(
             return list
         }
 
+        fun matchesChannel(version: SemVer, isGitHubPrerelease: Boolean, channel: UpdateChannel): Boolean {
+            val isPreview = isGitHubPrerelease || version.isPrerelease
+            val preTag = version.prerelease.firstOrNull()?.lowercase().orEmpty()
+            return when (channel) {
+                UpdateChannel.STABLE -> !isPreview
+                UpdateChannel.BETA -> !isPreview || (preTag != "alpha" && !preTag.startsWith("alpha"))
+                UpdateChannel.ALPHA -> true
+            }
+        }
+
         fun selectBestUpdate(
             releases: List<GitHubReleaseMetadata>,
             currentVersionRaw: String,
@@ -190,7 +247,7 @@ class GitHubPrivateUpdater(
                 .mapNotNull { rel ->
                     val ver = SemVer.parseOrNull(rel.tagName) ?: return@mapNotNull null
                     val isPreview = rel.isPrerelease || ver.isPrerelease
-                    if (channel == UpdateChannel.STABLE && isPreview) return@mapNotNull null
+                    if (!matchesChannel(ver, rel.isPrerelease, channel)) return@mapNotNull null
                     if (ver <= currentVer) return@mapNotNull null
 
                     val apkAssets = rel.assets.filter {
@@ -232,35 +289,60 @@ class GitHubPrivateUpdater(
     }
 
     suspend fun checkForUpdates(
-        bearerToken: String?,
+        bearerToken: String? = null,
         currentVersionName: String,
         channel: UpdateChannel,
         target: AppVariantTarget,
         preferDebugTransition: Boolean = false
     ): UpdateCheckResult {
-        val token = bearerToken?.trim()
-        if (token.isNullOrEmpty()) {
+        val token = bearerToken?.trim()?.ifBlank { null }
+        if (token == null && !allowAnonymousPublic) {
             return UpdateCheckResult.AuthRequired(
                 manualReleaseUrl = MANUAL_RELEASES_URL,
-                reason = "倉庫為 Private，請設定唯讀 GitHub PAT（以 Android Keystore 加密保存），或手動前往 GitHub Private Releases 下載。"
+                reason = "倉庫為 Private，請設定唯讀 GitHub PAT（以 Android Keystore 加密保存），或手動前往 GitHub Releases 下載。"
             )
         }
 
         val url = "https://api.github.com/repos/$owner/$repo/releases?per_page=20"
-        val resp = try {
-            transport.getJson(url, token)
-        } catch (e: Exception) {
-            return UpdateCheckResult.Error("無法連線至 GitHub API：${e.message}")
+        // Public-first strategy: try anonymous HTTPS first when allowAnonymousPublic=true;
+        // ONLY fall back to an optional local PAT on api.github.com if repo returns 404 (still Private)
+        // or anonymous rate-limit (403/429).
+        val firstToken = if (allowAnonymousPublic) null else token
+        var respOrErr = fetchJsonWithRetry(url, firstToken)
+        if (allowAnonymousPublic && token != null && respOrErr.first != null) {
+            val r = respOrErr.first!!
+            val shouldFallbackWithPat = r.statusCode == 404 ||
+                (r.statusCode == 403 && r.rateLimitRemaining == 0) ||
+                r.statusCode == 429
+            if (shouldFallbackWithPat) {
+                respOrErr = fetchJsonWithRetry(url, token)
+            }
+        }
+
+        val resp = respOrErr.first
+        if (resp == null) {
+            val ex = respOrErr.second
+            return if (ex is UnknownHostException || ex is ConnectException) {
+                UpdateCheckResult.Offline("目前無網路或無法解析 GitHub（請確認連線後重試）")
+            } else {
+                UpdateCheckResult.Error("無法連線至 GitHub API：${ex?.message ?: "unknown error"}")
+            }
         }
 
         return when {
-            resp.statusCode == 401 || resp.statusCode == 404 -> UpdateCheckResult.AuthRequired(
+            resp.statusCode == 401 -> UpdateCheckResult.AuthRequired(
                 manualReleaseUrl = MANUAL_RELEASES_URL,
-                reason = "GitHub Token 無效、過期或無 Private 倉庫讀取權限 (HTTP ${resp.statusCode})"
+                reason = "GitHub Token 無效或已過期 (HTTP 401)；公開倉庫可清除舊 PAT 後改用免登入更新。"
             )
-            resp.statusCode == 403 && resp.rateLimitRemaining == 0 || resp.statusCode == 429 -> UpdateCheckResult.RateLimited(
-                reason = "已達 GitHub API 速率限制，請稍後再試"
+            resp.statusCode == 404 -> UpdateCheckResult.AuthRequired(
+                manualReleaseUrl = MANUAL_RELEASES_URL,
+                reason = "找不到倉庫或倉庫目前仍為 Private (HTTP 404)；請手動下載或設定唯讀 PAT。"
             )
+            (resp.statusCode == 403 && resp.rateLimitRemaining == 0) || resp.statusCode == 429 ->
+                UpdateCheckResult.RateLimited(
+                    reason = "已達 GitHub API 匿名速率限制，請稍後再試或改用手動下載。",
+                    resetEpochSeconds = resp.rateLimitResetEpochSec
+                )
             resp.statusCode !in 200..299 -> UpdateCheckResult.Error("GitHub API 錯誤 (HTTP ${resp.statusCode})")
             else -> {
                 val releases = try {
@@ -277,11 +359,12 @@ class GitHubPrivateUpdater(
 
     suspend fun downloadAndVerifyUpdate(
         context: Context,
-        bearerToken: String,
+        bearerToken: String? = null,
         update: AvailableUpdate,
         target: AppVariantTarget,
         onProgress: (downloadedBytes: Long, totalBytes: Long) -> Unit
     ): UpdateDownloadResult {
+        val token = bearerToken?.trim()?.ifBlank { null }
         val updatesDir = File(context.cacheDir, "yuanav_updates").apply { mkdirs() }
         val apkFile = File(updatesDir, update.apkAsset.name)
         val sumsFile = File(updatesDir, "SHA256SUMS_${update.tagName}.txt")
@@ -290,7 +373,7 @@ class GitHubPrivateUpdater(
             // 1. Download SHA256SUMS.txt first (mandatory integrity anchor)
             val checksumAsset = update.checksumAsset
                 ?: return UpdateDownloadResult.Failed("此 Release 缺少 SHA256SUMS.txt，拒絕不經校驗的安裝")
-            val sumsOk = transport.downloadAssetToFile(checksumAsset.apiUrl, bearerToken, sumsFile) { _, _ -> }
+            val sumsOk = downloadAssetPublicFirst(checksumAsset, token, sumsFile) { _, _ -> }
             if (!sumsOk || !sumsFile.exists()) {
                 return UpdateDownloadResult.Failed("下載 SHA256SUMS.txt 失敗")
             }
@@ -298,13 +381,13 @@ class GitHubPrivateUpdater(
                 ?: return UpdateDownloadResult.Failed("SHA256SUMS.txt 中找不到 ${update.apkAsset.name} 的校驗值")
 
             // 2. Download APK binary with cancellation & progress
-            val apkOk = transport.downloadAssetToFile(update.apkAsset.apiUrl, bearerToken, apkFile, onProgress)
+            val apkOk = downloadAssetPublicFirst(update.apkAsset, token, apkFile, onProgress)
             if (!apkOk) {
                 apkFile.delete()
                 return UpdateDownloadResult.Failed("APK 下載失敗或連線中斷")
             }
 
-            // 3. Verify SHA-256 + applicationId + monotonic versionCode + signing certificate compatibility
+            // 3. Verify SHA-256 + applicationId + monotonic versionCode + minSdk + signing certificate
             return when (
                 val v = ApkIntegrityVerifier.verifyDownloadedApk(
                     context = context,
@@ -326,5 +409,66 @@ class GitHubPrivateUpdater(
             apkFile.delete()
             return UpdateDownloadResult.Failed("下載或驗證失敗：${e.message}")
         }
+    }
+
+    private suspend fun fetchJsonWithRetry(url: String, token: String?): Pair<HttpJsonResponse?, Exception?> {
+        var lastException: Exception? = null
+        for (attempt in 0 until 2) {
+            try {
+                val candidate = transport.getJson(url, token)
+                if (candidate.statusCode in 500..599 && attempt == 0) {
+                    if (retryDelayMs > 0L) delay(retryDelayMs)
+                    continue
+                }
+                return candidate to null
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                lastException = e
+                if (attempt == 0 && e is SocketTimeoutException) {
+                    if (retryDelayMs > 0L) delay(retryDelayMs)
+                    continue
+                }
+                return null to lastException
+            }
+        }
+        return null to lastException
+    }
+
+    private suspend fun downloadAssetPublicFirst(
+        asset: GitHubReleaseAsset,
+        token: String?,
+        destFile: File,
+        onProgress: (Long, Long) -> Unit
+    ): Boolean {
+        if (allowAnonymousPublic && !asset.browserDownloadUrl.isNullOrBlank()) {
+            if (downloadWithSingleRetry(asset.browserDownloadUrl, null, destFile, onProgress)) {
+                return true
+            }
+            destFile.delete()
+        }
+        if (token != null || asset.browserDownloadUrl.isNullOrBlank()) {
+            return downloadWithSingleRetry(asset.apiUrl, token, destFile, onProgress)
+        }
+        return false
+    }
+
+    private suspend fun downloadWithSingleRetry(
+        url: String,
+        token: String?,
+        destFile: File,
+        onProgress: (Long, Long) -> Unit
+    ): Boolean {
+        for (attempt in 0 until 2) {
+            try {
+                if (transport.downloadAssetToFile(url, token, destFile, onProgress)) return true
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: IOException) {
+                destFile.delete()
+            }
+            if (attempt == 0 && retryDelayMs > 0L) delay(retryDelayMs)
+        }
+        return false
     }
 }

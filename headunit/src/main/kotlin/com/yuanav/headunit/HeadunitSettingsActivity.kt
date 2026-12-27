@@ -38,13 +38,13 @@ import java.net.Inet4Address
 import java.net.NetworkInterface
 
 /**
- * Clean landscape Headunit Settings screen (v0.1.0-alpha.3).
+ * Clean landscape Headunit Settings screen (v0.1.0-alpha.4).
  *
  * Groups:
  * - Language (independent per-app), Theme, UI Font Size
- * - Guidance Panel Font Size (100/125/150%), WebView HTML textZoom (honestly scoped), Split Layout, One-Tap Reset
- * - Paired Phones, LAN Fallback, Live Local Maps Embedding Probe (A1-A4), Diagnostics
- * - Private GitHub Updater (blocked automatically while navigation is active)
+ * - Guidance Panel Font Size (100/125/150%), WebView HTML textZoom, Split Layout, One-Tap Reset
+ * - Paired Phones, LAN Fallback, Car Environment Capability Matrix, Embedding Probe, Experimental Web Backup
+ * - Public Anonymous GitHub Release Updater (NO PAT required, safe legacy PAT clear, blocked while navigating)
  */
 class HeadunitSettingsActivity : AppCompatActivity() {
 
@@ -96,7 +96,15 @@ class HeadunitSettingsActivity : AppCompatActivity() {
 
         findViewById<MaterialButton>(R.id.btnHuManagePeers).setOnClickListener { showPairedPeersDialog() }
         findViewById<MaterialButton>(R.id.btnHuLanToggle).setOnClickListener { toggleLanFallback() }
+        findViewById<MaterialButton>(R.id.btnHuEnvMatrix).setOnClickListener { showEnvironmentMatrixDialog() }
         findViewById<MaterialButton>(R.id.btnHuEmbeddingProbe).setOnClickListener { showEmbeddingProbeDialog() }
+        findViewById<MaterialButton>(R.id.btnHuOpenWebBackup).setOnClickListener {
+            startActivity(Intent(this, HeadunitMainActivity::class.java).apply {
+                action = HeadunitMainActivity.ACTION_OPEN_WEB_PREVIEW
+                addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            })
+            finish()
+        }
         findViewById<MaterialButton>(R.id.btnHuDiagnostics).setOnClickListener { showDiagnosticsDialog() }
         findViewById<MaterialButton>(R.id.btnHuCheckUpdate).setOnClickListener {
             if (HeadunitSessionStateHolder.displayMode != HeadunitDisplayMode.IDLE_STANDBY) {
@@ -298,6 +306,33 @@ class HeadunitSettingsActivity : AppCompatActivity() {
         Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
     }
 
+    private fun showEnvironmentMatrixDialog() {
+        val (snap, eval) = HeadunitEnvironmentInspector.inspect(this)
+        val reportText = buildString {
+            appendLine("Tier: ${eval.tier}")
+            appendLine("Recommended Route: ${eval.recommendedRoute}")
+            appendLine("Android API: ${snap.androidSdkInt} · ABIs: ${snap.abiList.joinToString()}")
+            appendLine("GMS: ${snap.gmsInstalled} (${snap.gmsVersion ?: "N/A"})")
+            appendLine("Google Maps: ${snap.mapsInstalled} (${snap.mapsVersion ?: "N/A"})")
+            appendLine("Android Auto: ${snap.androidAutoInstalled} (${snap.androidAutoVersion ?: "N/A"})")
+            appendLine("Open Headunit (OHU): ${snap.openHeadunitInstalled} (${snap.openHeadunitVersion ?: "N/A"})")
+            appendLine("AA Self-Mode Path: ${eval.aaLaunchPath}")
+            appendLine("Manual Headunit Server After Reboot: ${eval.requiresManualHeadunitServerAfterReboot}")
+            appendLine("WebView: ${snap.webViewPackage ?: "N/A"} ${snap.webViewVersion ?: "N/A"} (${eval.webViewCompatibility})")
+            appendLine("HW H.264 Decoders: ${snap.hardwareH264Decoders.ifEmpty { listOf("None") }.joinToString()}")
+            appendLine("HW HEVC Decoders: ${snap.hardwareHevcDecoders.ifEmpty { listOf("None") }.joinToString()}")
+            if (eval.diagnosticNotes.isNotEmpty()) {
+                appendLine()
+                eval.diagnosticNotes.forEach { appendLine("• $it") }
+            }
+        }
+        AlertDialog.Builder(this)
+            .setTitle(R.string.pref_env_matrix)
+            .setMessage(reportText)
+            .setPositiveButton(android.R.string.ok, null)
+            .show()
+    }
+
     private fun showEmbeddingProbeDialog() {
         val r = LocalMapsEmbeddingProbe.runNonPrivilegedProbe(this, HeadunitSettingsActivity::class.java)
         val reportText = buildString {
@@ -325,14 +360,15 @@ class HeadunitSettingsActivity : AppCompatActivity() {
     private fun showDiagnosticsDialog() {
         val ble = BleCapabilityInspector.inspect(this)
         val msg = buildString {
-            appendLine("App: com.yuanav.headunit v0.1.0-alpha.3 (versionCode=3)")
-            appendLine("License: AGPL-3.0-only (zero proprietary Google SDK binaries linked)")
+            appendLine("App: com.yuanav.headunit v0.1.0-alpha.4 (versionCode=4)")
+            appendLine("License: AGPL-3.0-only (zero proprietary Google SDKs or private keys)")
             appendLine("Wire Protocol: v2 (Identity Prefix: ${identityStore.getOrCreateIdentityId().take(12)}…)")
             appendLine("BLE Lifecycle State: ${HeadunitLinkReceiverService.currentLifecycleState}")
             appendLine("BLE Audio Touched (HFP/A2DP/AVRCP): ${ble.audioProfilesTouched}")
             appendLine("Paired Phones: ${peerStore.loadAllPeers().size}")
             appendLine("LAN Fallback Active: ${HeadunitSessionStateHolder.lanFallbackActive} (${findLocalIpv4()}:${LanFallbackInfo.DEFAULT_PORT})")
             appendLine("Current Mode: ${HeadunitSessionStateHolder.displayMode}")
+            appendLine("Updater Mode: Public Anonymous (Legacy PAT stored: ${patStore.hasToken()})")
         }
         AlertDialog.Builder(this)
             .setTitle(R.string.pref_diagnostics)
@@ -342,10 +378,10 @@ class HeadunitSettingsActivity : AppCompatActivity() {
     }
 
     private fun showUpdaterDialog() {
-        val channelLabel = if (patStore.channel == UpdateChannel.BETA) {
-            getString(R.string.updater_channel_beta)
-        } else {
-            getString(R.string.updater_channel_stable)
+        val channelLabel = when (patStore.channel) {
+            UpdateChannel.ALPHA -> getString(R.string.updater_channel_alpha)
+            UpdateChannel.BETA -> getString(R.string.updater_channel_beta)
+            UpdateChannel.STABLE -> getString(R.string.updater_channel_stable)
         }
         val patStatus = if (patStore.hasToken()) {
             getString(R.string.updater_pat_saved)
@@ -355,24 +391,28 @@ class HeadunitSettingsActivity : AppCompatActivity() {
         val items = arrayOf(
             getString(R.string.updater_check_now),
             getString(R.string.updater_switch_channel_fmt, channelLabel),
-            getString(R.string.updater_set_pat_fmt, patStatus),
-            getString(R.string.updater_clear_pat),
+            getString(R.string.updater_clear_legacy_pat_fmt, patStatus),
+            getString(R.string.updater_set_optional_pat_fmt, patStatus),
             getString(R.string.updater_open_manual)
         )
         AlertDialog.Builder(this)
-            .setTitle(getString(R.string.updater_title_fmt, "v0.1.0-alpha.3"))
+            .setTitle(getString(R.string.updater_title_fmt, "v0.1.0-alpha.4"))
             .setItems(items) { _, which ->
                 when (which) {
                     0 -> runUpdateCheck()
                     1 -> {
-                        patStore.channel = if (patStore.channel == UpdateChannel.BETA) UpdateChannel.STABLE else UpdateChannel.BETA
+                        patStore.channel = when (patStore.channel) {
+                            UpdateChannel.ALPHA -> UpdateChannel.BETA
+                            UpdateChannel.BETA -> UpdateChannel.STABLE
+                            UpdateChannel.STABLE -> UpdateChannel.ALPHA
+                        }
                         Toast.makeText(this, patStore.channel.name, Toast.LENGTH_SHORT).show()
                     }
-                    2 -> promptForPat()
-                    3 -> {
+                    2 -> {
                         patStore.clearToken()
                         Toast.makeText(this, R.string.msg_pat_cleared, Toast.LENGTH_SHORT).show()
                     }
+                    3 -> promptForPat()
                     4 -> startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(GitHubPrivateUpdater.MANUAL_RELEASES_URL)))
                 }
             }
@@ -398,7 +438,7 @@ class HeadunitSettingsActivity : AppCompatActivity() {
         lifecycleScope.launch {
             val result = updater.checkForUpdates(
                 bearerToken = patStore.loadToken(),
-                currentVersionName = "0.1.0-alpha.3",
+                currentVersionName = "0.1.0-alpha.4",
                 channel = patStore.channel,
                 target = AppVariantTarget.HEADUNIT
             )
@@ -406,6 +446,8 @@ class HeadunitSettingsActivity : AppCompatActivity() {
                 is UpdateCheckResult.UpdateAvailable -> promptInstallUpdate(result.update)
                 is UpdateCheckResult.UpToDate ->
                     Toast.makeText(this@HeadunitSettingsActivity, getString(R.string.msg_up_to_date_fmt, result.currentVersion), Toast.LENGTH_LONG).show()
+                is UpdateCheckResult.Offline ->
+                    Toast.makeText(this@HeadunitSettingsActivity, result.reason, Toast.LENGTH_LONG).show()
                 is UpdateCheckResult.AuthRequired -> {
                     AlertDialog.Builder(this@HeadunitSettingsActivity)
                         .setTitle(R.string.updater_auth_title)
@@ -436,12 +478,11 @@ class HeadunitSettingsActivity : AppCompatActivity() {
     }
 
     private fun downloadAndVerify(update: AvailableUpdate) {
-        val token = patStore.loadToken() ?: return
         lifecycleScope.launch {
             when (
                 val res = updater.downloadAndVerifyUpdate(
                     context = this@HeadunitSettingsActivity,
-                    bearerToken = token,
+                    bearerToken = patStore.loadToken(),
                     update = update,
                     target = AppVariantTarget.HEADUNIT,
                     onProgress = { _, _ -> }

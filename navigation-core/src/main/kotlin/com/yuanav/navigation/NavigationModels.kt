@@ -148,6 +148,8 @@ data class ActiveRoute(
 enum class DataMode {
     /** Strictly isolated local simulation PoC data. UI MUST display permanent "模擬導航" badge. */
     SIMULATION,
+    /** Route D: Local on-device AA Self-Mode via external Open Headunit bridge + AA Channel 10 telemetry. */
+    ANDROID_AUTO_SELF_MODE_BRIDGE,
     /** Official Google Maps foreground Intent handoff (no custom vector re-rendering). */
     GOOGLE_MAPS_HANDOFF,
     /** Optional notification companion reading public Google Maps Android notifications. */

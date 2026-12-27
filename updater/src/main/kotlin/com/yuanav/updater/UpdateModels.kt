@@ -7,8 +7,10 @@ package com.yuanav.updater
 enum class UpdateChannel {
     /** Stable releases only (excludes alpha, beta, rc, and GitHub prereleases). */
     STABLE,
-    /** Preview channel: includes alpha, beta, rc, and stable releases (labeled clearly as preview). */
-    BETA
+    /** Beta channel: includes beta, rc, and stable releases (excludes alpha). */
+    BETA,
+    /** Alpha / Preview channel: includes alpha, beta, rc, and stable releases (labeled clearly as preview). */
+    ALPHA
 }
 
 enum class AppVariantTarget(val assetPrefix: String, val expectedPackageId: String) {
@@ -20,7 +22,8 @@ data class GitHubReleaseAsset(
     val id: Long,
     val name: String,
     val apiUrl: String,
-    val sizeBytes: Long
+    val sizeBytes: Long,
+    val browserDownloadUrl: String? = null
 )
 
 data class GitHubReleaseMetadata(
@@ -48,7 +51,8 @@ sealed class UpdateCheckResult {
     data class UpdateAvailable(val update: AvailableUpdate) : UpdateCheckResult()
     data class UpToDate(val currentVersion: String) : UpdateCheckResult()
     data class AuthRequired(val manualReleaseUrl: String, val reason: String) : UpdateCheckResult()
-    data class RateLimited(val reason: String) : UpdateCheckResult()
+    data class RateLimited(val reason: String, val resetEpochSeconds: Long? = null) : UpdateCheckResult()
+    data class Offline(val reason: String) : UpdateCheckResult()
     data class Error(val reason: String) : UpdateCheckResult()
 }
 

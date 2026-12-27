@@ -1,34 +1,34 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- YuaNav Material 3 Low-Glare Dark Design Tokens (Automotive & Night Driving Friendly) -->
-    <color name="yn_bg">#0F141B</color>
-    <color name="yn_surface">#18202B</color>
-    <color name="yn_surface_subtle">#1F2937</color>
-    <color name="yn_surface_elevated">#222D3D</color>
-    <color name="yn_stroke">#2A374A</color>
-    <color name="yn_divider">#253244</color>
+    <!-- YuaNav Material 3 Low-Glare Dark Design Tokens (Automotive Cockpit & Night Driving) -->
+    <color name="yn_bg">#0B1016</color>
+    <color name="yn_surface">#131B24</color>
+    <color name="yn_surface_subtle">#1A2431</color>
+    <color name="yn_surface_elevated">#1E2A38</color>
+    <color name="yn_stroke">#243242</color>
+    <color name="yn_divider">#1E2B3A</color>
 
     <color name="yn_primary">#60A5FA</color>
-    <color name="yn_on_primary">#09182D</color>
-    <color name="yn_primary_container">#172B47</color>
+    <color name="yn_on_primary">#07162A</color>
+    <color name="yn_primary_container">#142842</color>
     <color name="yn_on_primary_container">#BFDBFE</color>
 
-    <color name="yn_text_primary">#F1F5F9</color>
-    <color name="yn_text_secondary">#A3B3C8</color>
-    <color name="yn_text_tertiary">#7889A0</color>
+    <color name="yn_text_primary">#F4F7FA</color>
+    <color name="yn_text_secondary">#9FB0C4</color>
+    <color name="yn_text_tertiary">#6F8299</color>
 
     <!-- High-contrast semantic status tokens -->
-    <color name="yn_status_ok_bg">#113022</color>
+    <color name="yn_status_ok_bg">#0E2E20</color>
     <color name="yn_status_ok_fg">#4ADE80</color>
-    <color name="yn_status_warn_bg">#36260A</color>
+    <color name="yn_status_warn_bg">#332309</color>
     <color name="yn_status_warn_fg">#FBBF24</color>
-    <color name="yn_status_err_bg">#3D1519</color>
+    <color name="yn_status_err_bg">#3B1418</color>
     <color name="yn_status_err_fg">#FCA5A5</color>
-    <color name="yn_status_neutral_bg">#243040</color>
+    <color name="yn_status_neutral_bg">#1D2836</color>
     <color name="yn_status_neutral_fg">#CBD5E1</color>
 
     <!-- Automotive guidance hero card -->
-    <color name="yn_nav_hero_bg">#163963</color>
+    <color name="yn_nav_hero_bg">#12345B</color>
     <color name="yn_nav_hero_fg">#FFFFFF</color>
     <color name="yn_nav_hero_sub">#BAE6FD</color>
     <color name="yn_sim_banner_bg">#991B1B</color>

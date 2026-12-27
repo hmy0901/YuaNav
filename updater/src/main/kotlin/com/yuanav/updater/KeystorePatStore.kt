@@ -16,8 +16,14 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
 /**
- * Stores user-provided minimal read-only GitHub PAT encrypted with Android Keystore AES-256-GCM,
- * plus updater channel & periodic reminder preferences. Never logs or exposes plaintext tokens.
+ * Persists updater channel (Alpha / Beta / Stable), periodic check settings, and safely migrates
+ * any legacy Private-repo GitHub PAT encrypted with Android Keystore AES-256-GCM.
+ *
+ * Public-repo migration guarantees (v0.1.0-alpha.4):
+ * - Anonymous public Release updates require NO PAT (`useOptionalPatForPublicApi` defaults to false).
+ * - Any legacy PAT saved in alpha.2/alpha.3 remains encrypted in place, is NEVER logged, is NEVER
+ *   sent to non-api.github.com hosts, and can be wiped locally via [clearToken] without attempting
+ *   remote revocation on GitHub.
  */
 class KeystorePatStore(
     private val context: Context,
@@ -27,12 +33,37 @@ class KeystorePatStore(
     private val prefs get() = context.getSharedPreferences(prefsName, Context.MODE_PRIVATE)
 
     var channel: UpdateChannel
-        get() = when (prefs.getString(KEY_CHANNEL, UpdateChannel.BETA.name)) {
-            UpdateChannel.STABLE.name -> UpdateChannel.STABLE
-            else -> UpdateChannel.BETA
+        get() {
+            val v2 = prefs.getString(KEY_CHANNEL_V2, null)
+            if (v2 != null) {
+                return when (v2) {
+                    UpdateChannel.STABLE.name -> UpdateChannel.STABLE
+                    UpdateChannel.BETA.name -> UpdateChannel.BETA
+                    else -> UpdateChannel.ALPHA
+                }
+            }
+            // Safe migration from alpha.2/alpha.3: legacy STABLE stays STABLE; legacy BETA (which
+            // previously included alpha prereleases) migrates to ALPHA so alpha testers don't stall.
+            return when (prefs.getString(KEY_CHANNEL, null)) {
+                UpdateChannel.STABLE.name -> UpdateChannel.STABLE
+                else -> UpdateChannel.ALPHA
+            }
         }
         set(value) {
-            prefs.edit().putString(KEY_CHANNEL, value.name).commit()
+            prefs.edit()
+                .putString(KEY_CHANNEL_V2, value.name)
+                .putString(KEY_CHANNEL, if (value == UpdateChannel.STABLE) UpdateChannel.STABLE.name else UpdateChannel.BETA.name)
+                .commit()
+        }
+
+    /**
+     * When false (default in public-repo mode), updater queries GitHub anonymously even if a legacy
+     * PAT from alpha.2/alpha.3 still exists locally. Users can clear the legacy PAT anytime.
+     */
+    var useOptionalPatForApi: Boolean
+        get() = prefs.getBoolean(KEY_USE_OPTIONAL_PAT, false)
+        set(value) {
+            prefs.edit().putBoolean(KEY_USE_OPTIONAL_PAT, value).commit()
         }
 
     var periodicCheckEnabled: Boolean
@@ -49,11 +80,17 @@ class KeystorePatStore(
 
     fun hasToken(): Boolean = !prefs.getString(KEY_ENC_PAT, null).isNullOrBlank()
 
+    /** Returns an optional PAT ONLY when explicitly enabled by the user; otherwise null (anonymous). */
+    fun loadActiveTokenOrNull(): String? = if (useOptionalPatForApi) loadToken() else null
+
     fun saveToken(rawToken: String): Boolean {
         val trimmed = rawToken.trim()
         if (trimmed.isEmpty()) return clearToken()
         val encrypted = wrap(trimmed.toByteArray(StandardCharsets.UTF_8))
-        return prefs.edit().putString(KEY_ENC_PAT, Base64.encodeToString(encrypted, Base64.NO_WRAP)).commit()
+        return prefs.edit()
+            .putString(KEY_ENC_PAT, Base64.encodeToString(encrypted, Base64.NO_WRAP))
+            .putBoolean(KEY_USE_OPTIONAL_PAT, true)
+            .commit()
     }
 
     fun loadToken(): String? {
@@ -65,7 +102,10 @@ class KeystorePatStore(
         }
     }
 
-    fun clearToken(): Boolean = prefs.edit().remove(KEY_ENC_PAT).commit()
+    fun clearToken(): Boolean = prefs.edit()
+        .remove(KEY_ENC_PAT)
+        .putBoolean(KEY_USE_OPTIONAL_PAT, false)
+        .commit()
 
     private fun getOrCreateKey(): SecretKey {
         val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
@@ -105,6 +145,8 @@ class KeystorePatStore(
     companion object {
         private const val KEY_ENC_PAT = "enc_pat_v1"
         private const val KEY_CHANNEL = "update_channel"
+        private const val KEY_CHANNEL_V2 = "update_channel_v2"
+        private const val KEY_USE_OPTIONAL_PAT = "use_optional_pat_v2"
         private const val KEY_PERIODIC_ENABLED = "periodic_check_enabled"
         private const val KEY_LAST_CHECKED = "last_checked_ms"
     }

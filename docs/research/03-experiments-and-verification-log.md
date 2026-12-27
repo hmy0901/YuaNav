@@ -13,7 +13,7 @@
   - JDK：`/data/tools/jdk17`（Temurin OpenJDK `17.0.21.1+2`）
   - Android SDK：`/data/tools/android-sdk`（原有 `platforms;android-36`、`build-tools;34.0.0`、`35.0.0`、`cmdline-tools/latest`、`platform-tools`；本次新增安裝 `platforms;android-37.0`、`build-tools;37.0.0`、`platforms;android-29`、`emulator`、`system-images;android-29;default;x86_64`）
   - Gradle Wrapper 快取：系統已有 Gradle 分發機制，專案將配置標準 Gradle Wrapper 並固定依賴版本。
-  - GitHub CLI：`/home/mikeyuan/.local/bin/gh` 已登入帳號 `hmy0901`（token 權限含 `repo`），查詢 `hmy0901/YuaNav` 確認目前尚無既有倉庫（無歷史需保留）。
+  - GitHub CLI：`~/.local/bin/gh` 已登入帳號 `hmy0901`（token 權限含 `repo`），查詢 `hmy0901/YuaNav` 確認目前尚無既有倉庫（無歷史需保留）。
   - KVM：`/dev/kvm` 權限為 `root:kvm`（`user:lightdm:rw-`），目前使用者 `mikeyuan` 不在 `kvm` 群組，故模擬器須評估無 KVM 軟體加速（TCG）或以單元/Robolectric/儀器化方式驗證並誠實紀錄限制。
 
 ### 實驗 E-02：公開 Google Maps URL HTTP/2 重新導向黑箱觀察

@@ -4,6 +4,7 @@
  */
 package com.yuanav.headunit
 
+import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.view.View
@@ -12,6 +13,7 @@ import android.webkit.WebView
 import android.widget.TextView
 import androidx.constraintlayout.widget.ConstraintLayout
 import androidx.constraintlayout.widget.Guideline
+import com.yuanav.backend.OpenHeadunitNavContract
 import com.yuanav.renderer.YuaNavMapView
 import com.yuanav.ui.HeadunitLayoutOption
 import com.yuanav.ui.UiFontScaleOption
@@ -49,7 +51,14 @@ class HeadunitMultiResolutionUiTest {
         val simBanner = activity.findViewById<TextView>(R.id.tvSimulationBanner)
         assertEquals(View.GONE, simBanner.visibility)
 
-        // 2. Explicitly choose Dev Simulation PoC -> permanent banner becomes VISIBLE
+        // 2. Open Route D / Companion stage without live telemetry -> calm waiting card (no noisy Unknown hero)
+        activity.findViewById<View>(R.id.btnIdleOpenCompanion).performClick()
+        ShadowLooper.idleMainLooper()
+        assertEquals(View.VISIBLE, activity.findViewById<View>(R.id.cardTelemetryWaiting).visibility)
+        assertEquals(View.GONE, activity.findViewById<View>(R.id.cardNextTurn).visibility)
+
+        // Return to idle, then explicitly choose Dev Simulation PoC -> permanent red banner becomes VISIBLE
+        activity.findViewById<View>(R.id.btnEndNavigation).performClick()
         activity.findViewById<View>(R.id.btnSimToggle).performClick()
         ShadowLooper.idleMainLooper()
         root.measure(
@@ -64,7 +73,7 @@ class HeadunitMultiResolutionUiTest {
             simBanner.text.toString().contains(expectedSimMarker)
         )
 
-        // 3. Assert default 65% left map / 35% right guidance split
+        // 3. Assert default 65% left stage / 35% right guidance split
         val guideline = activity.findViewById<Guideline>(R.id.guidelineSplit)
         val lp = guideline.layoutParams as ConstraintLayout.LayoutParams
         assertEquals(0.65f, lp.guidePercent, 0.01f)
@@ -97,7 +106,6 @@ class HeadunitMultiResolutionUiTest {
         assertNotEquals(0.65f, updatedLp.guidePercent)
         assertEquals(HeadunitLayoutOption.SPLIT_60_40, YuaNavAppearanceStore(activity).headunitLayout)
 
-        // Reset appearance so subsequent tests start cleanly
         appearance.resetToDefaults()
         controller.pause().stop().destroy()
     }
@@ -124,6 +132,56 @@ class HeadunitMultiResolutionUiTest {
     @Config(sdk = [29], qualifiers = "en-w1920dp-h720dp-land-mdpi")
     fun headunitUiAdaptsTo1920x720UltrawideEnglishOnAndroid10() {
         verifyLayoutAtViewport(1920, 720, "SIMULATED NAVIGATION", "Zhongxiao East Road Section 4 / Jianguo South Viaduct Ramp")
+    }
+
+    @Test
+    @Config(sdk = [29], qualifiers = "zh-rTW-w1280dp-h720dp-land-mdpi")
+    fun headunitReceivesLiveAaChannel10TelemetryAndClearsOnStop() {
+        HeadunitSessionStateHolder.resetToIdle()
+        val intent = Intent(HeadunitMainActivity.ACTION_OPEN_AA_BRIDGE)
+        val controller = Robolectric.buildActivity(HeadunitMainActivity::class.java, intent).setup()
+        val activity = controller.get()
+
+        // Initially calm waiting card (no fabricated turns)
+        assertEquals(View.VISIBLE, activity.findViewById<View>(R.id.cardTelemetryWaiting).visibility)
+        assertEquals(View.GONE, activity.findViewById<View>(R.id.cardNextTurn).visibility)
+
+        // Deliver real-format Open Headunit Channel 10 NAVIGATION_UPDATE broadcast
+        val navIntent = Intent(OpenHeadunitNavContract.ACTION_NAVIGATION_UPDATE).apply {
+            putExtra(OpenHeadunitNavContract.EXTRA_DISTANCE_METERS, 420)
+            putExtra(OpenHeadunitNavContract.EXTRA_ROAD, "忠孝東路四段")
+            putExtra(OpenHeadunitNavContract.EXTRA_CURRENT_ROAD, "復興南路一段")
+            putExtra(OpenHeadunitNavContract.EXTRA_DESTINATION, "台北 101")
+            putExtra(OpenHeadunitNavContract.EXTRA_NEXT_EVENT_TYPE, OpenHeadunitNavContract.EVENT_TURN)
+            putExtra(OpenHeadunitNavContract.EXTRA_TURN_SIDE, OpenHeadunitNavContract.TURN_SIDE_RIGHT)
+            putExtra(OpenHeadunitNavContract.EXTRA_TOTAL_DISTANCE_METERS, 3200)
+            putExtra(OpenHeadunitNavContract.EXTRA_TOTAL_TIME_SECONDS, 480L)
+            putExtra(OpenHeadunitNavContract.EXTRA_ESTIMATED_ARRIVAL, "16:25")
+        }
+        activity.sendBroadcast(navIntent)
+        ShadowLooper.idleMainLooper()
+
+        assertEquals(View.GONE, activity.findViewById<View>(R.id.cardTelemetryWaiting).visibility)
+        assertEquals(View.VISIBLE, activity.findViewById<View>(R.id.cardNextTurn).visibility)
+        assertEquals("420 公尺", activity.findViewById<TextView>(R.id.tvNextTurnDistance).text.toString())
+        assertEquals("忠孝東路四段", activity.findViewById<TextView>(R.id.tvNextTurnRoad).text.toString())
+        assertEquals(View.VISIBLE, activity.findViewById<View>(R.id.cardCurrentRoad).visibility)
+        assertEquals("復興南路一段", activity.findViewById<TextView>(R.id.tvCurrentRoadValue).text.toString())
+        assertEquals("16:25", activity.findViewById<TextView>(R.id.tvEta).text.toString())
+        // Following turn is NOT provided by Open Headunit broadcast -> MUST remain GONE (never fabricated)
+        assertEquals(View.GONE, activity.findViewById<View>(R.id.cardFollowingTurn).visibility)
+
+        // Deliver STOP broadcast -> immediately clears back to calm waiting card
+        val stopIntent = Intent(OpenHeadunitNavContract.ACTION_NAVIGATION_UPDATE).apply {
+            putExtra(OpenHeadunitNavContract.EXTRA_DISTANCE_METERS, -1)
+            putExtra(OpenHeadunitNavContract.EXTRA_NEXT_EVENT_TYPE, OpenHeadunitNavContract.EVENT_UNKNOWN)
+        }
+        activity.sendBroadcast(stopIntent)
+        ShadowLooper.idleMainLooper()
+        assertEquals(View.VISIBLE, activity.findViewById<View>(R.id.cardTelemetryWaiting).visibility)
+        assertEquals(View.GONE, activity.findViewById<View>(R.id.cardNextTurn).visibility)
+
+        controller.pause().stop().destroy()
     }
 
     private fun containsWebView(view: View): Boolean {

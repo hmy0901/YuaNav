@@ -11,11 +11,18 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
 import java.io.File
+import java.net.UnknownHostException
 
 /**
- * Unit tests for P1 Private GitHub Updater & APK Integrity/Signature Verifier (Covers T13, T14).
+ * Unit tests for Public Anonymous & Optional-PAT GitHub Release Updater + APK Integrity Verifier (T16).
  */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [29])
 class GitHubUpdaterAndVerifierTest {
 
     @Test
@@ -23,6 +30,7 @@ class GitHubUpdaterAndVerifierTest {
         val ordered = listOf(
             "v0.1.0-alpha.1",
             "v0.1.0-alpha.2",
+            "v0.1.0-alpha.4",
             "v0.1.0-alpha.10",
             "v0.1.0-beta.1",
             "v0.1.0-rc.1",
@@ -35,23 +43,35 @@ class GitHubUpdaterAndVerifierTest {
             assertTrue("${ordered[i]} must be < ${ordered[i + 1]}", ordered[i] < ordered[i + 1])
         }
         assertTrue(ordered[0].isPrerelease)
-        assertFalse(ordered[5].isPrerelease)
+        assertFalse(ordered[6].isPrerelease)
     }
 
     @Test
-    fun channelFilteringSeparatesStableAndBetaAndMatchesVariantAsset() {
+    fun channelFilteringSeparatesAlphaBetaStableAndMatchesVariantAsset() {
         val releases = listOf(
             GitHubReleaseMetadata(
-                tagName = "v0.1.0-alpha.2",
-                name = "Alpha 2",
-                body = "preview",
+                tagName = "v0.1.0-alpha.4",
+                name = "Alpha 4",
+                body = "alpha preview",
                 isDraft = false,
                 isPrerelease = true,
-                htmlUrl = "https://github.com/hmy0901/YuaNav/releases/tag/v0.1.0-alpha.2",
+                htmlUrl = "https://github.com/hmy0901/YuaNav/releases/tag/v0.1.0-alpha.4",
                 assets = listOf(
-                    GitHubReleaseAsset(1, "yuanav-headunit-v0.1.0-alpha.2-release.apk", "https://api.github.com/a/1", 100),
-                    GitHubReleaseAsset(2, "yuanav-mobile-v0.1.0-alpha.2-release.apk", "https://api.github.com/a/2", 100),
-                    GitHubReleaseAsset(3, "SHA256SUMS.txt", "https://api.github.com/a/3", 10)
+                    GitHubReleaseAsset(1, "yuanav-headunit-v0.1.0-alpha.4-release.apk", "https://api.github.com/a/1", 100, "https://github.com/hmy0901/YuaNav/releases/download/v0.1.0-alpha.4/yuanav-headunit-v0.1.0-alpha.4-release.apk"),
+                    GitHubReleaseAsset(2, "yuanav-mobile-v0.1.0-alpha.4-release.apk", "https://api.github.com/a/2", 100, "https://github.com/hmy0901/YuaNav/releases/download/v0.1.0-alpha.4/yuanav-mobile-v0.1.0-alpha.4-release.apk"),
+                    GitHubReleaseAsset(3, "SHA256SUMS.txt", "https://api.github.com/a/3", 10, "https://github.com/hmy0901/YuaNav/releases/download/v0.1.0-alpha.4/SHA256SUMS.txt")
+                )
+            ),
+            GitHubReleaseMetadata(
+                tagName = "v0.1.0-beta.1",
+                name = "Beta 1",
+                body = "beta preview",
+                isDraft = false,
+                isPrerelease = true,
+                htmlUrl = "https://github.com/hmy0901/YuaNav/releases/tag/v0.1.0-beta.1",
+                assets = listOf(
+                    GitHubReleaseAsset(4, "yuanav-headunit-v0.1.0-beta.1-release.apk", "https://api.github.com/a/4", 100),
+                    GitHubReleaseAsset(5, "SHA256SUMS.txt", "https://api.github.com/a/5", 10)
                 )
             ),
             GitHubReleaseMetadata(
@@ -62,49 +82,152 @@ class GitHubUpdaterAndVerifierTest {
                 isPrerelease = false,
                 htmlUrl = "https://github.com/hmy0901/YuaNav/releases/tag/v0.1.0",
                 assets = listOf(
-                    GitHubReleaseAsset(4, "yuanav-headunit-v0.1.0-release.apk", "https://api.github.com/a/4", 100),
-                    GitHubReleaseAsset(5, "SHA256SUMS.txt", "https://api.github.com/a/5", 10)
+                    GitHubReleaseAsset(6, "yuanav-headunit-v0.1.0-release.apk", "https://api.github.com/a/6", 100),
+                    GitHubReleaseAsset(7, "SHA256SUMS.txt", "https://api.github.com/a/7", 10)
                 )
             )
         )
 
-        // From 0.1.0-alpha.1 on BETA -> selects 0.1.0 (higher than alpha.2)
-        val betaPick = GitHubPrivateUpdater.selectBestUpdate(releases, "0.1.0-alpha.1", UpdateChannel.BETA, AppVariantTarget.HEADUNIT)
-        assertEquals("v0.1.0", betaPick!!.tagName)
+        // Alpha-only list: ALPHA picks alpha.4, BETA & STABLE skip alpha.4
+        val alphaOnly = listOf(releases[0])
+        assertNull(GitHubPrivateUpdater.selectBestUpdate(alphaOnly, "0.1.0-alpha.3", UpdateChannel.STABLE, AppVariantTarget.HEADUNIT))
+        assertNull(GitHubPrivateUpdater.selectBestUpdate(alphaOnly, "0.1.0-alpha.3", UpdateChannel.BETA, AppVariantTarget.HEADUNIT))
+        val alphaPick = GitHubPrivateUpdater.selectBestUpdate(alphaOnly, "0.1.0-alpha.3", UpdateChannel.ALPHA, AppVariantTarget.MOBILE)
+        assertNotNull(alphaPick)
+        assertTrue(alphaPick!!.isPreview)
+        assertEquals("yuanav-mobile-v0.1.0-alpha.4-release.apk", alphaPick.apkAsset.name)
 
-        // From 0.1.0 on STABLE -> skips 0.1.0-alpha.2 prerelease -> null (up to date)
-        val stablePick = GitHubPrivateUpdater.selectBestUpdate(releases, "0.1.0", UpdateChannel.STABLE, AppVariantTarget.HEADUNIT)
-        assertNull(stablePick)
+        // Beta + Alpha list: BETA picks beta.1; STABLE skips both
+        val preList = listOf(releases[0], releases[1])
+        assertNull(GitHubPrivateUpdater.selectBestUpdate(preList, "0.1.0-alpha.3", UpdateChannel.STABLE, AppVariantTarget.HEADUNIT))
+        assertEquals("v0.1.0-beta.1", GitHubPrivateUpdater.selectBestUpdate(preList, "0.1.0-alpha.3", UpdateChannel.BETA, AppVariantTarget.HEADUNIT)!!.tagName)
 
-        // Only prerelease available on STABLE channel -> ignored!
-        val prereleaseOnly = listOf(releases[0])
-        assertNull(GitHubPrivateUpdater.selectBestUpdate(prereleaseOnly, "0.1.0-alpha.1", UpdateChannel.STABLE, AppVariantTarget.HEADUNIT))
-        val previewPick = GitHubPrivateUpdater.selectBestUpdate(prereleaseOnly, "0.1.0-alpha.1", UpdateChannel.BETA, AppVariantTarget.MOBILE)
-        assertNotNull(previewPick)
-        assertTrue(previewPick!!.isPreview)
-        assertEquals("yuanav-mobile-v0.1.0-alpha.2-release.apk", previewPick.apkAsset.name)
+        // Full list: STABLE picks v0.1.0; from 0.1.0 all channels report up-to-date
+        assertEquals("v0.1.0", GitHubPrivateUpdater.selectBestUpdate(releases, "0.1.0-alpha.3", UpdateChannel.STABLE, AppVariantTarget.HEADUNIT)!!.tagName)
+        assertNull(GitHubPrivateUpdater.selectBestUpdate(releases, "0.1.0", UpdateChannel.ALPHA, AppVariantTarget.HEADUNIT))
     }
 
     @Test
-    fun updaterHandlesMissingTokenAuthExpiryAndRateLimitCleanly() = runTest {
+    fun anonymousPublicUpdaterWorksWithoutPatHandlesOfflineRateLimitRetryAndPrivateFallback() = runTest {
+        val sampleReleasesJson = """
+            [
+              {
+                "tag_name": "v0.1.0-alpha.4",
+                "name": "YuaNav v0.1.0-alpha.4",
+                "body": "Public prerelease",
+                "draft": false,
+                "prerelease": true,
+                "html_url": "https://github.com/hmy0901/YuaNav/releases/tag/v0.1.0-alpha.4",
+                "assets": [
+                  {
+                    "id": 101,
+                    "name": "yuanav-headunit-v0.1.0-alpha.4-release.apk",
+                    "url": "https://api.github.com/repos/hmy0901/YuaNav/releases/assets/101",
+                    "browser_download_url": "https://github.com/hmy0901/YuaNav/releases/download/v0.1.0-alpha.4/yuanav-headunit-v0.1.0-alpha.4-release.apk",
+                    "size": 13000000
+                  },
+                  {
+                    "id": 102,
+                    "name": "SHA256SUMS.txt",
+                    "url": "https://api.github.com/repos/hmy0901/YuaNav/releases/assets/102",
+                    "browser_download_url": "https://github.com/hmy0901/YuaNav/releases/download/v0.1.0-alpha.4/SHA256SUMS.txt",
+                    "size": 216
+                  }
+                ]
+              }
+            ]
+        """.trimIndent()
+
+        var seenToken: String? = "UNSET"
+        var callCount = 0
+        var nextAction: () -> HttpJsonResponse = { HttpJsonResponse(200, sampleReleasesJson, rateLimitRemaining = 59) }
+
         val mockTransport = object : UpdaterHttpTransport {
-            var nextResp = HttpJsonResponse(401, "{}")
-            override suspend fun getJson(url: String, bearerToken: String) = nextResp
-            override suspend fun downloadAssetToFile(assetApiUrl: String, bearerToken: String, destFile: File, onProgress: (Long, Long) -> Unit) = false
+            override suspend fun getJson(url: String, bearerToken: String?): HttpJsonResponse {
+                seenToken = bearerToken
+                callCount++
+                // Must NEVER use /releases/latest (which omits prereleases)
+                assertFalse(url.contains("/releases/latest"))
+                return nextAction()
+            }
+
+            override suspend fun downloadAssetToFile(
+                downloadUrl: String,
+                bearerToken: String?,
+                destFile: File,
+                onProgress: (Long, Long) -> Unit
+            ) = false
         }
-        val updater = GitHubPrivateUpdater(transport = mockTransport)
 
-        // No PAT -> manual fallback guidance (never tries anonymous download on private repo)
-        val noPat = updater.checkForUpdates(null, "0.1.0-alpha.2", UpdateChannel.BETA, AppVariantTarget.MOBILE)
-        assertTrue(noPat is UpdateCheckResult.AuthRequired)
+        val publicUpdater = GitHubPrivateUpdater(transport = mockTransport, allowAnonymousPublic = true, retryDelayMs = 0L)
 
-        // Expired token (401)
-        mockTransport.nextResp = HttpJsonResponse(401, """{"message":"Bad credentials"}""")
-        assertTrue(updater.checkForUpdates("bad_token", "0.1.0-alpha.2", UpdateChannel.BETA, AppVariantTarget.MOBILE) is UpdateCheckResult.AuthRequired)
+        // 1. Anonymous public prerelease lookup (NO PAT!)
+        val okRes = publicUpdater.checkForUpdates(null, "0.1.0-alpha.3", UpdateChannel.ALPHA, AppVariantTarget.HEADUNIT)
+        assertNull("Anonymous check must not send PAT", seenToken)
+        assertTrue(okRes is UpdateCheckResult.UpdateAvailable)
+        val avail = (okRes as UpdateCheckResult.UpdateAvailable).update
+        assertEquals("v0.1.0-alpha.4", avail.tagName)
+        assertNotNull(avail.apkAsset.browserDownloadUrl)
 
-        // Rate limited (403 with remaining=0)
-        mockTransport.nextResp = HttpJsonResponse(403, """{"message":"API rate limit exceeded"}""", rateLimitRemaining = 0)
-        assertTrue(updater.checkForUpdates("valid_token", "0.1.0-alpha.2", UpdateChannel.BETA, AppVariantTarget.MOBILE) is UpdateCheckResult.RateLimited)
+        // 2. Transient 503 retries once and succeeds
+        callCount = 0
+        nextAction = {
+            if (callCount == 1) HttpJsonResponse(503, "Service Unavailable")
+            else HttpJsonResponse(200, sampleReleasesJson)
+        }
+        assertTrue(publicUpdater.checkForUpdates(null, "0.1.0-alpha.3", UpdateChannel.ALPHA, AppVariantTarget.HEADUNIT) is UpdateCheckResult.UpdateAvailable)
+        assertEquals(2, callCount)
+
+        // 3. Offline detection
+        nextAction = { throw UnknownHostException("api.github.com") }
+        assertTrue(publicUpdater.checkForUpdates(null, "0.1.0-alpha.3", UpdateChannel.ALPHA, AppVariantTarget.HEADUNIT) is UpdateCheckResult.Offline)
+
+        // 4. Rate limited (403 remaining=0)
+        nextAction = { HttpJsonResponse(403, """{"message":"API rate limit exceeded"}""", rateLimitRemaining = 0, rateLimitResetEpochSec = 1800000000L) }
+        val rl = publicUpdater.checkForUpdates(null, "0.1.0-alpha.3", UpdateChannel.ALPHA, AppVariantTarget.HEADUNIT)
+        assertTrue(rl is UpdateCheckResult.RateLimited && rl.resetEpochSeconds == 1800000000L)
+
+        // 5. Public-first with stored legacy PAT: tries anonymous first; if 200, NEVER sends PAT!
+        val tokensSent = mutableListOf<String?>()
+        val spyTransport = object : UpdaterHttpTransport {
+            var anonymousStatus = 200
+            override suspend fun getJson(url: String, bearerToken: String?): HttpJsonResponse {
+                tokensSent += bearerToken
+                return if (bearerToken == null) HttpJsonResponse(anonymousStatus, if (anonymousStatus == 200) sampleReleasesJson else "{}")
+                else HttpJsonResponse(200, sampleReleasesJson)
+            }
+            override suspend fun downloadAssetToFile(downloadUrl: String, bearerToken: String?, destFile: File, onProgress: (Long, Long) -> Unit) = false
+        }
+        val hybridUpdater = GitHubPrivateUpdater(transport = spyTransport, allowAnonymousPublic = true, retryDelayMs = 0L)
+        assertTrue(hybridUpdater.checkForUpdates("legacy_pat", "0.1.0-alpha.3", UpdateChannel.ALPHA, AppVariantTarget.HEADUNIT) is UpdateCheckResult.UpdateAvailable)
+        assertEquals(listOf<String?>(null), tokensSent)
+
+        // 6. Still-Private repo (anonymous 404) falls back cleanly to legacy PAT on api.github.com
+        tokensSent.clear()
+        spyTransport.anonymousStatus = 404
+        assertTrue(hybridUpdater.checkForUpdates("legacy_pat", "0.1.0-alpha.3", UpdateChannel.ALPHA, AppVariantTarget.HEADUNIT) is UpdateCheckResult.UpdateAvailable)
+        assertEquals(listOf<String?>(null, "legacy_pat"), tokensSent)
+
+        // 7. Private-only fallback mode rejects null token cleanly
+        val privateOnly = GitHubPrivateUpdater(transport = mockTransport, allowAnonymousPublic = false, retryDelayMs = 0L)
+        assertTrue(privateOnly.checkForUpdates(null, "0.1.0-alpha.3", UpdateChannel.ALPHA, AppVariantTarget.MOBILE) is UpdateCheckResult.AuthRequired)
+    }
+
+    @Test
+    fun transportHostAllowlistAndAuthHeaderScopingPreventTokenLeakage() {
+        assertTrue(OkHttpGitHubUpdaterTransport.isAllowedDownloadHost("api.github.com"))
+        assertTrue(OkHttpGitHubUpdaterTransport.isAllowedDownloadHost("github.com"))
+        assertTrue(OkHttpGitHubUpdaterTransport.isAllowedDownloadHost("objects.githubusercontent.com"))
+        assertTrue(OkHttpGitHubUpdaterTransport.isAllowedDownloadHost("release-assets.githubusercontent.com"))
+        assertFalse(OkHttpGitHubUpdaterTransport.isAllowedDownloadHost("evil.example.com"))
+        assertFalse(OkHttpGitHubUpdaterTransport.isAllowedDownloadHost("github.com.evil.com"))
+
+        // Optional PAT is ONLY ever attached to https://api.github.com
+        assertTrue(OkHttpGitHubUpdaterTransport.shouldAttachAuthHeader("https://api.github.com/repos/hmy0901/YuaNav/releases", "tok"))
+        assertFalse(OkHttpGitHubUpdaterTransport.shouldAttachAuthHeader("https://objects.githubusercontent.com/file", "tok"))
+        assertFalse(OkHttpGitHubUpdaterTransport.shouldAttachAuthHeader("https://github.com/hmy0901/YuaNav/releases", "tok"))
+        assertFalse(OkHttpGitHubUpdaterTransport.shouldAttachAuthHeader("http://api.github.com/repos/hmy0901/YuaNav/releases", "tok"))
+        assertFalse(OkHttpGitHubUpdaterTransport.shouldAttachAuthHeader("https://api.github.com/repos/hmy0901/YuaNav/releases", null))
     }
 
     @Test
@@ -113,15 +236,14 @@ class GitHubUpdaterAndVerifierTest {
         val debugCert = setOf("5B:37:74:9F:E8:2B:9B:36")
         val goodHash = "a".repeat(64)
 
-        // 1. Valid upgrade (same signer, higher versionCode, matching package & SHA-256)
         val ok = ApkIntegrityVerifier.verifyPureMetadata(
             expectedPackageName = "com.yuanav.headunit",
-            installedVersionCode = 2,
+            installedVersionCode = 3,
             installedSignerFingerprints = releaseCert,
             deviceSdkInt = 29,
             apkPackageName = "com.yuanav.headunit",
-            apkVersionCode = 3,
-            apkVersionName = "0.1.0-alpha.3",
+            apkVersionCode = 4,
+            apkVersionName = "0.1.0-alpha.4",
             apkMinSdk = 29,
             apkSignerFingerprints = releaseCert,
             expectedSha256 = goodHash,
@@ -129,38 +251,56 @@ class GitHubUpdaterAndVerifierTest {
         )
         assertTrue(ok is ApkVerificationResult.Valid)
 
-        // 2. Corrupted SHA-256 -> Rejected
         val badHash = ApkIntegrityVerifier.verifyPureMetadata(
-            "com.yuanav.headunit", 2, releaseCert, 29,
-            "com.yuanav.headunit", 3, "0.1.0-alpha.3", 29, releaseCert, goodHash, "b".repeat(64)
+            "com.yuanav.headunit", 3, releaseCert, 29,
+            "com.yuanav.headunit", 4, "0.1.0-alpha.4", 29, releaseCert, goodHash, "b".repeat(64)
         )
         assertTrue(badHash is ApkVerificationResult.Rejected)
 
-        // 3. Wrong package (mobile APK fed to headunit) -> Rejected
         val wrongPkg = ApkIntegrityVerifier.verifyPureMetadata(
-            "com.yuanav.headunit", 2, releaseCert, 29,
-            "com.yuanav.mobile", 3, "0.1.0-alpha.3", 29, releaseCert, goodHash, goodHash
+            "com.yuanav.headunit", 3, releaseCert, 29,
+            "com.yuanav.mobile", 4, "0.1.0-alpha.4", 29, releaseCert, goodHash, goodHash
         )
         assertTrue(wrongPkg is ApkVerificationResult.Rejected)
 
-        // 4. Downgrade blocked (versionCode 2 <= 2)
         val downgrade = ApkIntegrityVerifier.verifyPureMetadata(
-            "com.yuanav.headunit", 2, releaseCert, 29,
-            "com.yuanav.headunit", 2, "0.1.0-alpha.2", 29, releaseCert, goodHash, goodHash
+            "com.yuanav.headunit", 4, releaseCert, 29,
+            "com.yuanav.headunit", 3, "0.1.0-alpha.3", 29, releaseCert, goodHash, goodHash
         )
         assertTrue(downgrade is ApkVerificationResult.Rejected)
 
-        // 5. Debug vs Release signing certificate mismatch -> Rejected with isSigningMismatch=true
         val sigMismatch = ApkIntegrityVerifier.verifyPureMetadata(
             "com.yuanav.headunit", 1, debugCert, 29,
-            "com.yuanav.headunit", 2, "0.1.0-alpha.2", 29, releaseCert, goodHash, goodHash
+            "com.yuanav.headunit", 4, "0.1.0-alpha.4", 29, releaseCert, goodHash, goodHash
         )
         assertTrue(sigMismatch is ApkVerificationResult.Rejected && sigMismatch.isSigningMismatch)
 
-        // 6. SHA256SUMS.txt parsing
         val parsed = ApkIntegrityVerifier.parseSha256Sums(
-            "$goodHash  yuanav-headunit-v0.1.0-alpha.2-release.apk\n"
+            "$goodHash  yuanav-headunit-v0.1.0-alpha.4-release.apk\n"
         )
-        assertEquals(goodHash, parsed["yuanav-headunit-v0.1.0-alpha.2-release.apk"])
+        assertEquals(goodHash, parsed["yuanav-headunit-v0.1.0-alpha.4-release.apk"])
+    }
+
+    @Test
+    fun legacyChannelAndPatPrefsMigrateSafelyToAnonymousPublicMode() {
+        val ctx = RuntimeEnvironment.getApplication()
+        val prefsName = "yuanav_updater_migration_test"
+        val rawPrefs = ctx.getSharedPreferences(prefsName, android.content.Context.MODE_PRIVATE)
+        rawPrefs.edit().clear()
+            .putString("update_channel", "BETA")
+            .putString("enc_pat_v1", "legacy_encrypted_blob_placeholder")
+            .commit()
+
+        val store = KeystorePatStore(ctx, prefsName = prefsName)
+        // Legacy BETA migrates to ALPHA so alpha prereleases are not missed
+        assertEquals(UpdateChannel.ALPHA, store.channel)
+        // Legacy encrypted PAT stays detectable for cleanup, but is NOT sent by default in public mode
+        assertTrue(store.hasToken())
+        assertNull("Public mode must not auto-send legacy PAT", store.loadActiveTokenOrNull())
+
+        // Clearing legacy PAT removes local blob cleanly
+        assertTrue(store.clearToken())
+        assertFalse(store.hasToken())
+        assertNull(store.loadActiveTokenOrNull())
     }
 }

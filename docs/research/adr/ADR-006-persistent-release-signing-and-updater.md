@@ -8,7 +8,7 @@ alpha.1 兩支 APK 使用 Android 開發簽章（`~/.android/debug.keystore`）�
 
 ## 2. 決策
 ### 2.1 持久 Release 簽章與一次性遷移
-1. 於倉庫外部受限目錄 `/home/mikeyuan/.yuanav-signing/`（目錄權限 `0700`、檔案權限 `0600`）建立持久 RSA-4096（效期 25 年）Release Keystore `yuanav-release.jks` 及不入版控之 `signing.properties`。
+1. 於倉庫外部受限目錄 `~/.yuanav-signing/`（目錄權限 `0700`、檔案權限 `0600`）建立持久 RSA-4096（效期 25 年）Release Keystore `yuanav-release.jks` 及不入版控之 `signing.properties`。
 2. `headunit/build.gradle.kts` 與 `mobile/build.gradle.kts` 均維持既有 `applicationId`（`com.yuanav.headunit`、`com.yuanav.mobile`），將 `versionCode` 升至 `2`、`versionName` 升至 `"0.1.0-alpha.2"`，並由外部環境變數或 `signing.properties` 載入 Release 簽章；嚴禁將 keystore、密碼或 token 寫入倉庫、APK 或日誌。
 3. **一次性過渡誠實揭露**：
    - 因 Android 禁止以不同憑證直接覆蓋已安裝之 alpha.1 debug APK，發布時同時提供：

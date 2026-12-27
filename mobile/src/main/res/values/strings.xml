@@ -103,7 +103,7 @@
     <string name="pref_auto_send_desc">從 Google Maps 分享時立即靜默連線並傳送，無須手動再按一次</string>
     <string name="pref_lan_pair">新增 LAN 備援車機</string>
     <string name="pref_diagnostics">連線與配對診斷資訊</string>
-    <string name="pref_check_update">檢查 Private GitHub 版本更新</string>
+    <string name="pref_check_update">檢查公開 GitHub 版本更新（免 PAT）</string>
     <string name="pref_about_version">版本與授權資訊</string>
     <string name="lang_system">跟隨系統</string>
     <string name="lang_zh_tw">繁體中文（台灣）</string>
@@ -117,25 +117,27 @@
     <string name="font_xlarge">特大（150%）</string>
     <string name="msg_defaults_restored">已恢復預設語言、主題與字體大小</string>
 
-    <!-- Updater -->
-    <string name="updater_title_fmt">YuaNav 版本更新（目前 %1$s）</string>
-    <string name="updater_check_now">立即檢查 Private GitHub 更新</string>
+    <!-- Updater (Public Anonymous + Safe Legacy PAT Migration) -->
+    <string name="updater_title_fmt">YuaNav 公開版本更新（目前 %1$s）</string>
+    <string name="updater_check_now">立即檢查公開 GitHub 更新（免 PAT）</string>
     <string name="updater_switch_channel_fmt">更新頻道：%1$s</string>
-    <string name="updater_channel_beta">Beta（含 alpha/beta/rc 測試版）</string>
+    <string name="updater_channel_alpha">Alpha（含 alpha / beta / rc / 正式版）</string>
+    <string name="updater_channel_beta">Beta（含 beta / rc / 正式版）</string>
     <string name="updater_channel_stable">Stable（僅正式版）</string>
-    <string name="updater_set_pat_fmt">設定唯讀 GitHub PAT（%1$s）</string>
-    <string name="updater_pat_saved">已加密保存</string>
-    <string name="updater_pat_empty">未設定</string>
-    <string name="updater_clear_pat">撤銷並清除已存 PAT</string>
-    <string name="updater_open_manual">手動開啟 Private Releases 頁面</string>
-    <string name="updater_pat_title">設定最小權限唯讀 PAT</string>
-    <string name="updater_pat_desc">僅需單一倉庫 hmy0901/YuaNav 的 Contents:Read 唯讀權限。將以 Android Keystore 加密保存，隨時可撤銷。</string>
-    <string name="updater_pat_hint">github_pat_...（僅需 Contents:Read）</string>
+    <string name="updater_clear_legacy_pat_fmt">清除本機舊版 PAT（目前：%1$s，不影響 GitHub 遠端）</string>
+    <string name="updater_set_pat_fmt">選用 GitHub PAT（%1$s，公開倉無須設定）</string>
+    <string name="updater_pat_saved">本機已存舊 PAT</string>
+    <string name="updater_pat_empty">未使用（匿名公開模式）</string>
+    <string name="updater_clear_pat">清除本機舊 PAT</string>
+    <string name="updater_open_manual">瀏覽器開啟 GitHub Releases 頁面</string>
+    <string name="updater_pat_title">選用 GitHub PAT（僅限 api.github.com）</string>
+    <string name="updater_pat_desc">公開倉庫免 PAT 即可更新。僅在匿名速率受限時可選填，以 Keystore 加密保存且絕不傳送至其他網域。</string>
+    <string name="updater_pat_hint">github_pat_...（選填）</string>
     <string name="btn_save_encrypted">加密保存</string>
-    <string name="msg_pat_saved">已以 Android Keystore 加密保存 PAT</string>
-    <string name="msg_pat_cleared">已撤銷並清除本機 PAT</string>
+    <string name="msg_pat_saved">已以 Android Keystore 加密保存選用 PAT</string>
+    <string name="msg_pat_cleared">已清除本機舊 PAT（改用匿名公開更新）</string>
     <string name="msg_up_to_date_fmt">目前已是最新版本（%1$s）</string>
-    <string name="updater_auth_title">需要 Private 倉庫授權</string>
+    <string name="updater_auth_title">需要驗證或手動下載</string>
     <string name="btn_manual_download">手動下載</string>
     <string name="updater_found_title_fmt">發現新版本 %1$s</string>
     <string name="updater_preview_badge">【測試版預覽 / Prerelease】\n</string>

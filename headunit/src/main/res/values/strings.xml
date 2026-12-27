@@ -19,8 +19,10 @@
 
     <!-- Honest Navigation Mode Labels -->
     <string name="mode_idle">待命中</string>
-    <string name="mode_companion">同畫面導航輔助（原版 Google Maps）</string>
-    <string name="mode_companion_short">Google Maps 輔助</string>
+    <string name="mode_aa_bridge">本機 AA Self-Mode 橋接（需本機 AA + Open Headunit）</string>
+    <string name="mode_aa_bridge_short">AA 橋接</string>
+    <string name="mode_companion">原版 Google Maps 分割輔助</string>
+    <string name="mode_companion_short">Maps 輔助</string>
     <string name="mode_web_preview">Google Maps 網頁預覽（非即時逐向導航）</string>
     <string name="mode_simulation">模擬導航（開發測試資料）</string>
     <string name="simulation_banner">模擬導航（本機合成測試資料，非真實 GPS 導航）</string>
@@ -28,42 +30,69 @@
     <!-- BLE Radio & Connection Pills -->
     <string name="pill_bt_off">藍牙已關閉</string>
     <string name="pill_bt_recovering">藍牙恢復中…</string>
-    <string name="pill_ble_ready">BLE v2 待命</string>
+    <string name="pill_ble_ready">BLE v2 就緒</string>
     <string name="pill_ble_connected">已靜默驗證</string>
-    <string name="pill_perm_needed">需要藍牙權限</string>
+    <string name="pill_perm_needed">需藍牙權限</string>
     <string name="pill_ble_error">BLE 異常（可用 LAN）</string>
 
-    <!-- Clean Idle Standby Dashboard -->
-    <string name="idle_hero_title">等待手機分享目的地</string>
-    <string name="idle_hero_desc">於手機原版 Google Maps 點選「分享 → 傳送到 YuaNav 車機」，車機將透過 BLE 靜默自動接收並以自身 GPS 與網路導航。</string>
-    <string name="btn_open_companion_mode">同畫面導航輔助（原版 Maps 分割／大字懸浮）</string>
+    <!-- Redesigned Cockpit Standby Dashboard -->
+    <string name="idle_hero_title">準備接收目的地</string>
+    <string name="idle_hero_desc">手機 Google Maps 分享連結後，由車機本機 GPS 與網路獨立導航。</string>
+    <string name="idle_last_dest_fmt">最近目的地：%1$s</string>
+    <string name="btn_idle_aa_self_mode">啟動本機 AA 車用導航（Self-Mode）</string>
+    <string name="btn_idle_split_maps">分割畫面 Google Maps</string>
+    <string name="btn_idle_native_maps">原版 Google Maps 導航</string>
+    <string name="btn_open_companion_mode">導航控制面板</string>
     <string name="btn_open_web_preview">Google Maps 網頁預覽（選用實驗）</string>
-    <string name="btn_open_sim_dev">開發測試：開啟模擬導航 PoC</string>
-    <string name="idle_connection_title">連線與配對狀態</string>
-    <string name="idle_paired_count_fmt">已永久配對 %1$d 部手機 · 藍牙開關與重開機免重配</string>
-    <string name="idle_identity_fmt">本機 Wire v2 識別碼：%1$s…</string>
-    <string name="idle_quick_appearance">快速外觀與字體</string>
+    <string name="btn_open_sim_dev">模擬導航 PoC</string>
+    <string name="idle_connection_title">連線與配對</string>
+    <string name="idle_paired_count_fmt">已永久配對 %1$d 部手機</string>
+    <string name="idle_identity_fmt">Wire v2 ID：%1$s…</string>
+    <string name="idle_env_title">車機導航環境</string>
+    <string name="env_gms_ok_fmt">GMS / Maps：%1$s</string>
+    <string name="env_gms_missing">GMS / Maps：未安裝</string>
+    <string name="env_aa_ok_fmt">Android Auto：%1$s</string>
+    <string name="env_aa_server_fmt">Android Auto：%1$s（需開 5277 Server）</string>
+    <string name="env_aa_missing">Android Auto：未安裝</string>
+    <string name="env_ohu_ok_fmt">AA 橋接 (OHU)：%1$s</string>
+    <string name="env_ohu_missing">AA 橋接 (OHU)：未安裝（選用）</string>
+    <string name="btn_env_setup_guide">環境診斷／安裝引導</string>
     <string name="btn_quick_language">語言</string>
     <string name="btn_quick_theme">主題</string>
     <string name="btn_quick_font">字體</string>
-    <string name="btn_quick_settings">全部設定</string>
+    <string name="btn_quick_settings">設定</string>
 
-    <!-- Companion Host (A3 Split-Screen / A4 Legal Overlay) -->
-    <string name="companion_card_title">同畫面導航輔助（保留原版 Google Maps 完整導航）</string>
-    <string name="companion_card_desc">因 Android 10+ 安全限制禁止一般 App 跨 UID 嵌入原版 Google Maps Activity，以下提供合法且免費的同畫面輔助方案，右側與懸浮卡可單獨放大字體至 150%。</string>
-    <string name="btn_launch_split_maps">並排啟動原版 Google Maps（分割畫面）</string>
-    <string name="btn_toggle_overlay_on">開啟大字懸浮輔助卡片（前景 Maps 上方）</string>
-    <string name="btn_toggle_overlay_off">關閉大字懸浮輔助卡片</string>
-    <string name="btn_enable_notif_access">授權讀取 Google Maps 導航通知</string>
-    <string name="btn_launch_maps_handoff">以原版 Google Maps 導航（跳轉備援）</string>
-    <string name="companion_waiting_short">等待原版 Google Maps 開始導航…</string>
-    <string name="companion_waiting_meta">開啟原版導航並授權通知存取後即時更新</string>
-    <string name="companion_stale_note">超過 45 秒未更新或已結束導航（不顯示過期指令）</string>
-    <string name="msg_overlay_perm_needed">請授予「顯示在其他應用程式上層」權限以啟用大字懸浮輔助卡片（絕不遮擋 Google Maps 核心導航與署名）。</string>
-    <string name="msg_split_hint">提示：若目前未處於多視窗模式，請於系統多工列將 YuaNav 拖曳至分割畫面，再點擊並排啟動原版 Google Maps。</string>
+    <!-- Active Cockpit Control Stage (Route D AA Self-Mode / Route F1 Split Companion) -->
+    <string name="stage_route_d_badge">Route D · 本機 AA Self-Mode 備案（非獨立免 AA 介面）</string>
+    <string name="stage_route_f1_badge">Route F1 · 原版 Google Maps 分割畫面輔助</string>
+    <string name="stage_dest_none">尚未指定目的地（可由手機分享或直接開啟導航）</string>
+    <string name="stage_dest_fmt">目的地：%1$s</string>
+    <string name="stage_aa_state_fmt">AA 橋接狀態：%1$s</string>
+    <string name="btn_stage_aa_self_mode">喚起 AA 車用導航</string>
+    <string name="btn_stage_aa_settings">AA 開發人員設定</string>
+    <string name="btn_launch_split_maps">分割畫面 Maps</string>
+    <string name="btn_toggle_overlay_on">大字懸浮卡（備援）</string>
+    <string name="btn_toggle_overlay_off">關閉懸浮卡</string>
+    <string name="btn_enable_notif_access">通知存取權限</string>
+    <string name="btn_launch_maps_handoff">原版 Maps 導航</string>
 
-    <!-- WebView Preview Host (B1/B2/B3 Experimental) -->
-    <string name="web_preview_banner">Google Maps 網頁預覽（可查看路線與步驟，非即時語音逐向導航；網頁 textZoom 僅放大介面文字，不影響 WebGL 路名）</string>
+    <!-- Telemetry Panel Honesty & Waiting States -->
+    <string name="telemetry_source_aa">AA Channel 10 即時導航事件</string>
+    <string name="telemetry_source_notif">Google Maps 公開通知輔助</string>
+    <string name="telemetry_source_sim">模擬測試（非真實導航）</string>
+    <string name="telemetry_waiting_title">等待真實導航資料</string>
+    <string name="telemetry_waiting_body">僅顯示 AA 導航事件（Channel 10）或 Maps 通知提供之真實欄位；無有效資料時不捏造轉彎或 ETA。</string>
+    <string name="companion_waiting_short">等待導航資料…</string>
+    <string name="companion_waiting_meta">開啟 AA 導航分享或 Maps 通知存取後即時更新</string>
+    <string name="companion_stale_note">資料已過期或導航結束（已自動清除）</string>
+    <string name="msg_overlay_perm_needed">請授予「顯示在其他應用程式上層」權限以啟用備援大字懸浮卡片。</string>
+    <string name="msg_split_hint">若目前未在分割畫面，請先將 YuaNav 拖曳至多視窗分割，再點擊並排啟動原版 Google Maps。</string>
+    <string name="msg_aa_bridge_triggered">已發送本機 Loopback Self-Mode 連線指令（127.0.0.1）。</string>
+    <string name="msg_aa_server_reminder">提醒：此 Android / AA 版本須先在 Android Auto 開發人員設定開啟「Headunit Server (127.0.0.1:5277)」。</string>
+    <string name="aa_setup_guide_title">本機 AA Self-Mode 環境引導（Route D）</string>
+
+    <!-- WebView Preview Host (Experimental Backup) -->
+    <string name="web_preview_banner">Google Maps 網頁預覽（僅供路線預覽，非即時語音逐向導航；textZoom 不影響 WebGL 路名）</string>
     <string name="web_external_jump_banner">偵測到網頁嘗試跳轉至原版 Google Maps 進行即時導航</string>
     <string name="btn_web_open_native_maps">改以原版 Maps 導航</string>
     <string name="btn_web_desktop_toggle_mobile">行動版</string>
@@ -72,7 +101,7 @@
     <string name="web_geo_consent_title">允許 Google Maps 網頁讀取車機定位？</string>
     <string name="web_geo_consent_body">僅授權官方來源 %1$s 讀取本機 GPS 以顯示目前位置與路線預覽，絕不授權其他網域。</string>
 
-    <!-- Guidance Panel (Prioritized for Large-Font Readability) -->
+    <!-- Guidance Panel -->
     <string name="label_next_turn">下一個轉彎</string>
     <string name="label_current_road">目前道路</string>
     <string name="label_following_turn">下下個轉彎</string>
@@ -93,12 +122,13 @@
     <!-- Incoming Destination & Pairing Dialogs -->
     <string name="dest_dialog_title">收到來自手機的目的地</string>
     <string name="dest_dialog_replace_title">導航進行中：是否替換目的地？</string>
-    <string name="dest_dialog_body_fmt">目的地：%1$s\n座標：%2$s\n\n請選擇車機呈現方式（車機使用自身 GPS 與網路，手機關螢幕或斷線不影響導航）：</string>
-    <string name="btn_dest_split_companion">同畫面輔助／並排原版 Maps</string>
+    <string name="dest_dialog_body_fmt">目的地：%1$s\n座標：%2$s\n\n由車機本機 GPS 與網路導航（手機關螢幕或離線不影響）：</string>
+    <string name="btn_dest_aa_self_mode">本機 AA Self-Mode 導航</string>
+    <string name="btn_dest_split_companion">分割畫面 Google Maps</string>
     <string name="btn_dest_native_maps">原版 Google Maps 導航</string>
     <string name="btn_dest_web_preview">網頁預覽（實驗）</string>
     <string name="btn_dest_keep_current">保留目前導航</string>
-    <string name="msg_maps_not_installed">此裝置未安裝原版 Google Maps，已改以安全網頁預覽開啟。</string>
+    <string name="msg_maps_not_installed">此裝置未安裝原版 Google Maps，請先至官方來源安裝或改用環境診斷。</string>
     <string name="pair_req_title">首次永久配對確認（6 位數安全碼）</string>
     <string name="pair_req_body_fmt">手機：%1$s\n\n請核對手機畫面顯示相同 6 位數安全碼：\n\n        %2$s\n\n核准後將加密保存信任金鑰，之後開關藍牙、重開 App 或重開機皆免再確認。</string>
     <string name="btn_pair_approve">一致，永久授權</string>
@@ -108,21 +138,23 @@
     <string name="settings_title">車機設定</string>
     <string name="settings_group_appearance">語言、主題與字體</string>
     <string name="settings_group_navigation">導航介面與版面</string>
-    <string name="settings_group_connection">連線、配對與診斷</string>
-    <string name="settings_group_updates">版本更新與關於</string>
+    <string name="settings_group_connection">連線、環境診斷與配對</string>
+    <string name="settings_group_updates">公開版本更新與關於</string>
     <string name="pref_language">應用程式語言（獨立於系統）</string>
     <string name="pref_theme">日夜佈景主題</string>
     <string name="pref_ui_font">YuaNav 一般介面字體</string>
     <string name="pref_panel_font" formatted="false">導航資訊面板字體（100% / 125% / 150%）</string>
     <string name="pref_web_zoom">Google Maps 網頁介面文字縮放（僅限 HTML UI）</string>
-    <string name="pref_web_zoom_note">註：可放大網頁步驟與按鈕；WebGL 地圖道路標籤由 Google 控制無法獨立放大。</string>
-    <string name="pref_split_layout">橫向地圖與面板比例</string>
+    <string name="pref_web_zoom_note">註：僅放大網頁步驟與按鈕；WebGL 路名無法獨立放大。</string>
+    <string name="pref_split_layout">橫向畫面與面板比例</string>
     <string name="pref_reset_defaults">一鍵恢復預設設定</string>
     <string name="pref_manage_peers">管理已永久配對手機</string>
     <string name="pref_lan_fallback">LAN 區域網路備援（非 BLE）</string>
+    <string name="pref_env_matrix">檢視車機環境能力矩陣（GMS / AA / MediaCodec / WebView）</string>
     <string name="pref_embedding_poc">執行本地 Google Maps 嵌入實測探針（A1–A4）</string>
+    <string name="pref_open_web_backup">開啟 Google Maps 網頁預覽（實驗備援）</string>
     <string name="pref_diagnostics">系統、BLE 與授權診斷資訊</string>
-    <string name="pref_check_update">檢查 Private GitHub 版本更新</string>
+    <string name="pref_check_update">檢查公開 GitHub 版本更新（免 PAT）</string>
     <string name="msg_update_blocked_nav">行駛／導航進行中已自動停用更新提示，請結束導航後再檢查更新。</string>
     <string name="lang_system">跟隨系統</string>
     <string name="lang_zh_tw">繁體中文（台灣）</string>
@@ -134,32 +166,33 @@
     <string name="font_standard">標準（100%）</string>
     <string name="font_large">大（125%）</string>
     <string name="font_xlarge">特大（150%）</string>
-    <string name="layout_65_35" formatted="false">標準 65% 地圖 / 35% 面板</string>
-    <string name="layout_60_40" formatted="false">大面板 60% 地圖 / 40% 面板</string>
-    <string name="layout_70_30" formatted="false">寬地圖 70% 地圖 / 30% 面板</string>
-    <string name="layout_fullscreen">全螢幕地圖（隱藏面板）</string>
+    <string name="layout_65_35" formatted="false">標準 65% 主區 / 35% 面板</string>
+    <string name="layout_60_40" formatted="false">大面板 60% 主區 / 40% 面板</string>
+    <string name="layout_70_30" formatted="false">寬主區 70% 主區 / 30% 面板</string>
+    <string name="layout_fullscreen">全螢幕（隱藏右側面板）</string>
     <string name="msg_defaults_restored">已恢復所有預設外觀與版面設定</string>
     <string name="msg_no_paired_phones">目前尚未配對任何手機</string>
 
-    <!-- Updater -->
-    <string name="updater_title_fmt">YuaNav 車機更新（目前 %1$s）</string>
-    <string name="updater_check_now">立即檢查 Private GitHub 更新</string>
+    <!-- Public Anonymous Release Updater -->
+    <string name="updater_title_fmt">YuaNav 車機公開更新（目前 %1$s）</string>
+    <string name="updater_check_now">立即檢查公開 GitHub 更新（免 PAT）</string>
     <string name="updater_switch_channel_fmt">更新頻道：%1$s</string>
-    <string name="updater_channel_beta">Beta（含測試版）</string>
+    <string name="updater_channel_alpha">Alpha（含 alpha / beta / rc / 正式版）</string>
+    <string name="updater_channel_beta">Beta（含 beta / rc / 正式版）</string>
     <string name="updater_channel_stable">Stable（僅正式版）</string>
-    <string name="updater_set_pat_fmt">設定唯讀 GitHub PAT（%1$s）</string>
-    <string name="updater_pat_saved">已加密保存</string>
-    <string name="updater_pat_empty">未設定</string>
-    <string name="updater_clear_pat">撤銷並清除 PAT</string>
-    <string name="updater_open_manual">手動開啟 Private Releases 頁面</string>
-    <string name="updater_pat_title">設定最小權限唯讀 PAT</string>
-    <string name="updater_pat_desc">僅需 hmy0901/YuaNav Contents:Read 唯讀權限，以 Android Keystore 加密保存。</string>
-    <string name="updater_pat_hint">github_pat_...（僅需 Contents:Read）</string>
+    <string name="updater_clear_legacy_pat_fmt">清除本機舊版 PAT（目前：%1$s，不會撤銷遠端權限）</string>
+    <string name="updater_set_optional_pat_fmt">選用 GitHub PAT（%1$s，公開倉無須設定）</string>
+    <string name="updater_pat_saved">本機已存舊 PAT</string>
+    <string name="updater_pat_empty">未使用（匿名公開模式）</string>
+    <string name="updater_open_manual">瀏覽器開啟 GitHub Releases 頁面</string>
+    <string name="updater_pat_title">選用 GitHub PAT（僅限 api.github.com）</string>
+    <string name="updater_pat_desc">公開倉庫免 PAT 即可更新。僅在匿名速率受限時可選填，以 Keystore 加密保存且絕不傳送至其他網域。</string>
+    <string name="updater_pat_hint">github_pat_...（選填）</string>
     <string name="btn_save_encrypted">加密保存</string>
-    <string name="msg_pat_saved">已加密保存 PAT</string>
-    <string name="msg_pat_cleared">已撤銷並清除 PAT</string>
+    <string name="msg_pat_saved">已加密保存選用 PAT</string>
+    <string name="msg_pat_cleared">已清除本機舊 PAT（改用匿名公開更新）</string>
     <string name="msg_up_to_date_fmt">目前已是最新版本（%1$s）</string>
-    <string name="updater_auth_title">需要 Private 倉庫授權</string>
+    <string name="updater_auth_title">需要驗證或手動下載</string>
     <string name="btn_manual_download">手動下載</string>
     <string name="updater_found_title_fmt">發現新版本 %1$s</string>
     <string name="updater_preview_badge">【測試版預覽 / Prerelease】\n</string>

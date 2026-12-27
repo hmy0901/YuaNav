@@ -173,13 +173,14 @@ class MobileSettingsActivity : AppCompatActivity() {
         val idPrefix = identityStore.getOrCreateIdentityId().take(12)
         val peerCount = peerStore.loadAllPeers().size
         val summary = buildString {
-            appendLine("App: com.yuanav.mobile v0.1.0-alpha.3 (versionCode=3)")
+            appendLine("App: com.yuanav.mobile v0.1.0-alpha.4 (versionCode=4)")
             appendLine("Wire Protocol: v2 (Permanent Identity + Silent Forward-Secret Auth)")
             appendLine("Local Identity Prefix: $idPrefix…")
             appendLine("Bluetooth Radio: ${MobileTransferStateHolder.lastRadioState.name}")
             appendLine("BLE Audio Profiles Touched (HFP/A2DP/AVRCP): ${bleReport.audioProfilesTouched}")
             appendLine("Paired Headunits: $peerCount")
             appendLine("Pending Queue Active: ${MobileTransferStateHolder.pendingQueue.activeItems().size}")
+            appendLine("Updater Mode: Public Anonymous (Legacy PAT stored: ${patStore.hasToken()})")
             appendLine("Note: No URLs, coordinates, session keys, or PATs are ever logged here.")
         }
         AlertDialog.Builder(this)
@@ -190,10 +191,10 @@ class MobileSettingsActivity : AppCompatActivity() {
     }
 
     private fun showUpdaterDialog() {
-        val channelLabel = if (patStore.channel == UpdateChannel.BETA) {
-            getString(R.string.updater_channel_beta)
-        } else {
-            getString(R.string.updater_channel_stable)
+        val channelLabel = when (patStore.channel) {
+            UpdateChannel.ALPHA -> getString(R.string.updater_channel_alpha)
+            UpdateChannel.BETA -> getString(R.string.updater_channel_beta)
+            UpdateChannel.STABLE -> getString(R.string.updater_channel_stable)
         }
         val patStatus = if (patStore.hasToken()) {
             getString(R.string.updater_pat_saved)
@@ -203,24 +204,28 @@ class MobileSettingsActivity : AppCompatActivity() {
         val items = arrayOf(
             getString(R.string.updater_check_now),
             getString(R.string.updater_switch_channel_fmt, channelLabel),
+            getString(R.string.updater_clear_legacy_pat_fmt, patStatus),
             getString(R.string.updater_set_pat_fmt, patStatus),
-            getString(R.string.updater_clear_pat),
             getString(R.string.updater_open_manual)
         )
         AlertDialog.Builder(this)
-            .setTitle(getString(R.string.updater_title_fmt, "v0.1.0-alpha.3"))
+            .setTitle(getString(R.string.updater_title_fmt, "v0.1.0-alpha.4"))
             .setItems(items) { _, which ->
                 when (which) {
                     0 -> runUpdateCheck()
                     1 -> {
-                        patStore.channel = if (patStore.channel == UpdateChannel.BETA) UpdateChannel.STABLE else UpdateChannel.BETA
+                        patStore.channel = when (patStore.channel) {
+                            UpdateChannel.ALPHA -> UpdateChannel.BETA
+                            UpdateChannel.BETA -> UpdateChannel.STABLE
+                            UpdateChannel.STABLE -> UpdateChannel.ALPHA
+                        }
                         Toast.makeText(this, patStore.channel.name, Toast.LENGTH_SHORT).show()
                     }
-                    2 -> promptForGitHubPat()
-                    3 -> {
+                    2 -> {
                         patStore.clearToken()
                         Toast.makeText(this, R.string.msg_pat_cleared, Toast.LENGTH_SHORT).show()
                     }
+                    3 -> promptForGitHubPat()
                     4 -> startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(GitHubPrivateUpdater.MANUAL_RELEASES_URL)))
                 }
             }
@@ -248,7 +253,7 @@ class MobileSettingsActivity : AppCompatActivity() {
         lifecycleScope.launch {
             val result = updater.checkForUpdates(
                 bearerToken = patStore.loadToken(),
-                currentVersionName = "0.1.0-alpha.3",
+                currentVersionName = "0.1.0-alpha.4",
                 channel = patStore.channel,
                 target = AppVariantTarget.MOBILE
             )
@@ -256,11 +261,16 @@ class MobileSettingsActivity : AppCompatActivity() {
                 is UpdateCheckResult.UpdateAvailable -> promptInstallUpdate(result.update)
                 is UpdateCheckResult.UpToDate ->
                     Toast.makeText(this@MobileSettingsActivity, getString(R.string.msg_up_to_date_fmt, result.currentVersion), Toast.LENGTH_LONG).show()
+                is UpdateCheckResult.Offline ->
+                    Toast.makeText(this@MobileSettingsActivity, result.reason, Toast.LENGTH_LONG).show()
                 is UpdateCheckResult.AuthRequired -> {
                     AlertDialog.Builder(this@MobileSettingsActivity)
                         .setTitle(R.string.updater_auth_title)
                         .setMessage(result.reason)
-                        .setPositiveButton(R.string.updater_pat_title) { _, _ -> promptForGitHubPat() }
+                        .setPositiveButton(R.string.updater_clear_pat) { _, _ ->
+                            patStore.clearToken()
+                            Toast.makeText(this@MobileSettingsActivity, R.string.msg_pat_cleared, Toast.LENGTH_SHORT).show()
+                        }
                         .setNeutralButton(R.string.btn_manual_download) { _, _ ->
                             startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(result.manualReleaseUrl)))
                         }
@@ -286,12 +296,11 @@ class MobileSettingsActivity : AppCompatActivity() {
     }
 
     private fun downloadAndVerify(update: AvailableUpdate) {
-        val token = patStore.loadToken() ?: return
         lifecycleScope.launch {
             when (
                 val res = updater.downloadAndVerifyUpdate(
                     context = this@MobileSettingsActivity,
-                    bearerToken = token,
+                    bearerToken = patStore.loadToken(),
                     update = update,
                     target = AppVariantTarget.MOBILE,
                     onProgress = { _, _ -> }

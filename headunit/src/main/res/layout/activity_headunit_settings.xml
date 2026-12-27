@@ -369,6 +369,15 @@
                             android:text="@string/pref_lan_fallback" />
 
                         <com.google.android.material.button.MaterialButton
+                            android:id="@+id/btnHuEnvMatrix"
+                            style="@style/Widget.Material3.Button.TextButton"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:gravity="start|center_vertical"
+                            android:minHeight="48dp"
+                            android:text="@string/pref_env_matrix" />
+
+                        <com.google.android.material.button.MaterialButton
                             android:id="@+id/btnHuEmbeddingProbe"
                             style="@style/Widget.Material3.Button.TextButton"
                             android:layout_width="match_parent"
@@ -376,6 +385,15 @@
                             android:gravity="start|center_vertical"
                             android:minHeight="48dp"
                             android:text="@string/pref_embedding_poc" />
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/btnHuOpenWebBackup"
+                            style="@style/Widget.Material3.Button.TextButton"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:gravity="start|center_vertical"
+                            android:minHeight="48dp"
+                            android:text="@string/pref_open_web_backup" />
 
                         <com.google.android.material.button.MaterialButton
                             android:id="@+id/btnHuDiagnostics"
@@ -423,7 +441,7 @@
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
                             android:layout_marginTop="12dp"
-                            android:text="YuaNav Headunit v0.1.0-alpha.3 (versionCode 3)\nAGPL-3.0-only · com.yuanav.headunit"
+                            android:text="YuaNav Headunit v0.1.0-alpha.4 (versionCode 4)\nAGPL-3.0-only · com.yuanav.headunit"
                             android:textColor="@color/yn_text_secondary"
                             android:textSize="12sp" />
                     </LinearLayout>

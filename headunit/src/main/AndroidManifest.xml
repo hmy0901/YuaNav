@@ -27,10 +27,17 @@
     <uses-feature android:name="android.hardware.location.gps" android:required="false" />
 
     <queries>
+        <package android:name="com.google.android.gms" />
         <package android:name="com.google.android.apps.maps" />
+        <package android:name="com.google.android.projection.gearhead" />
+        <package android:name="com.andrerinas.headunitrevived" />
         <intent>
             <action android:name="android.intent.action.VIEW" />
             <data android:scheme="google.navigation" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="headunit" />
         </intent>
         <intent>
             <action android:name="android.intent.action.VIEW" />
