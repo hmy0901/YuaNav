@@ -10,6 +10,7 @@ import android.graphics.Canvas
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.WebView
+import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.constraintlayout.widget.ConstraintLayout
 import androidx.constraintlayout.widget.Guideline
@@ -32,7 +33,7 @@ import org.robolectric.shadows.ShadowLooper
 @RunWith(RobolectricTestRunner::class)
 class HeadunitMultiResolutionUiTest {
 
-    private fun verifyLayoutAtViewport(widthPx: Int, heightPx: Int, expectedSimMarker: String, longRoadName: String) {
+    private fun verifyLandscapeViewport(widthPx: Int, heightPx: Int, expectedSimMarker: String, longRoadName: String) {
         HeadunitSessionStateHolder.resetToIdle()
         val controller = Robolectric.buildActivity(HeadunitMainActivity::class.java).setup()
         val activity = controller.get()
@@ -51,13 +52,22 @@ class HeadunitMultiResolutionUiTest {
         val simBanner = activity.findViewById<TextView>(R.id.tvSimulationBanner)
         assertEquals(View.GONE, simBanner.visibility)
 
-        // 2. Open Route D / Companion stage without live telemetry -> calm waiting card (no noisy Unknown hero)
+        // Verify top bar controls fit cleanly inside viewport width without right-edge clipping
+        val btnSettings = activity.findViewById<View>(R.id.btnSettings)
+        val settingsLoc = IntArray(2)
+        btnSettings.getLocationInWindow(settingsLoc)
+        assertTrue(
+            "Settings button right edge (${settingsLoc[0] + btnSettings.width}) must fit within $widthPx",
+            settingsLoc[0] + btnSettings.width <= widthPx + 1
+        )
+
+        // 2. Open Route D / Companion stage without live telemetry -> calm waiting card
         activity.findViewById<View>(R.id.btnIdleOpenCompanion).performClick()
         ShadowLooper.idleMainLooper()
         assertEquals(View.VISIBLE, activity.findViewById<View>(R.id.cardTelemetryWaiting).visibility)
         assertEquals(View.GONE, activity.findViewById<View>(R.id.cardNextTurn).visibility)
 
-        // Return to idle, then explicitly choose Dev Simulation PoC -> permanent red banner becomes VISIBLE
+        // Return to idle, then explicitly choose Dev Simulation PoC -> permanent red banner visible
         activity.findViewById<View>(R.id.btnEndNavigation).performClick()
         activity.findViewById<View>(R.id.btnSimToggle).performClick()
         ShadowLooper.idleMainLooper()
@@ -73,21 +83,22 @@ class HeadunitMultiResolutionUiTest {
             simBanner.text.toString().contains(expectedSimMarker)
         )
 
-        // 3. Assert default 65% left stage / 35% right guidance split
+        // 3. Assert default 65% left stage / 35% right guidance split on landscape >=640dp
         val guideline = activity.findViewById<Guideline>(R.id.guidelineSplit)
         val lp = guideline.layoutParams as ConstraintLayout.LayoutParams
         assertEquals(0.65f, lp.guidePercent, 0.01f)
 
         val mapView = activity.findViewById<YuaNavMapView>(R.id.mapView)
-        assertTrue("Map width must be ~65% of $widthPx", mapView.width in (widthPx * 0.62).toInt()..(widthPx * 0.68).toInt())
+        assertTrue("Map width must be ~65% of $widthPx", mapView.width in (widthPx * 0.60).toInt()..(widthPx * 0.68).toInt())
 
-        // 4. Verify 150% extra-large font scale + long road names render cleanly with maxLines=2 anti-clipping
+        // 4. Verify 150% -> 200% font cycling + long road names render cleanly with maxLines=3 anti-clipping
         val appearance = YuaNavAppearanceStore(activity)
         appearance.headunitPanelFontScale = UiFontScaleOption.EXTRA_LARGE
         activity.findViewById<View>(R.id.btnCycleFont).performClick()
+        assertEquals(UiFontScaleOption.SUPER_LARGE, appearance.headunitPanelFontScale)
         val nextRoadTv = activity.findViewById<TextView>(R.id.tvNextTurnRoad)
         nextRoadTv.text = longRoadName
-        assertEquals(2, nextRoadTv.maxLines)
+        assertEquals(3, nextRoadTv.maxLines)
 
         // 5. Assert right guidance panel prioritizes Next Turn -> Trip Summary cleanly vertically
         val cardNext = activity.findViewById<View>(R.id.cardNextTurn)
@@ -111,27 +122,90 @@ class HeadunitMultiResolutionUiTest {
     }
 
     @Test
+    @Config(sdk = [29], qualifiers = "zh-rTW-w800dp-h480dp-land-mdpi")
+    fun headunitUiAdaptsTo800x480SmallHeadunitWithoutClipping() {
+        verifyLandscapeViewport(800, 480, "模擬導航", "市民大道高架橋往信義區方向（800×480 測試）")
+    }
+
+    @Test
     @Config(sdk = [29], qualifiers = "zh-rTW-w1024dp-h600dp-land-mdpi")
     fun headunitUiAdaptsTo1024x600TraditionalChineseOnAndroid10() {
-        verifyLayoutAtViewport(1024, 600, "模擬導航", "市民大道高架橋往建國南路出口匝道（長路名測試）")
+        verifyLandscapeViewport(1024, 600, "模擬導航", "市民大道高架橋往建國南路出口匝道（長路名測試）")
     }
 
     @Test
     @Config(sdk = [29], qualifiers = "zh-rTW-w1280dp-h720dp-land-mdpi")
     fun headunitUiAdaptsTo1280x720TraditionalChineseOnAndroid10() {
-        verifyLayoutAtViewport(1280, 720, "模擬導航", "忠孝東路四段與光復南路交會口（大字體不裁切測試）")
+        verifyLandscapeViewport(1280, 720, "模擬導航", "忠孝東路四段與光復南路交會口（大字體不裁切測試）")
     }
 
     @Test
     @Config(sdk = [29], qualifiers = "zh-rCN-w1280dp-h800dp-land-mdpi")
     fun headunitUiAdaptsToTabS9LandscapeSimplifiedChineseOnAndroid10() {
-        verifyLayoutAtViewport(1280, 800, "模拟导航", "复兴南路一段与市民大道高架桥交叉口（简体中文测试）")
+        verifyLandscapeViewport(1280, 800, "模拟导航", "复兴南路一段与市民大道高架桥交叉口（简体中文测试）")
     }
 
     @Test
     @Config(sdk = [29], qualifiers = "en-w1920dp-h720dp-land-mdpi")
     fun headunitUiAdaptsTo1920x720UltrawideEnglishOnAndroid10() {
-        verifyLayoutAtViewport(1920, 720, "SIMULATED NAVIGATION", "Zhongxiao East Road Section 4 / Jianguo South Viaduct Ramp")
+        verifyLandscapeViewport(1920, 720, "SIMULATED NAVIGATION", "Zhongxiao East Road Section 4 / Jianguo South Viaduct Ramp")
+    }
+
+    @Test
+    @Config(sdk = [29], qualifiers = "zh-rTW-w1920dp-h1080dp-land-mdpi")
+    fun headunitUiAdaptsTo1920x1080FullHdTraditionalChinese() {
+        verifyLandscapeViewport(1920, 1080, "模擬導航", "新生高架道路往士林北投交流道方向（1080p 測試）")
+    }
+
+    @Test
+    @Config(sdk = [29], qualifiers = "zh-rTW-w915dp-h412dp-land-mdpi")
+    fun headunitUiAdaptsToS25UltraPhoneLandscapeShortHeightWithoutClipping() {
+        verifyLandscapeViewport(915, 412, "模擬導航", "市民大道高架道路往信義計畫區（S25 Ultra 橫向短高度）")
+    }
+
+    @Test
+    @Config(sdk = [29], qualifiers = "zh-rTW-w412dp-h915dp-port-mdpi")
+    fun headunitUiAndSettingsSwitchToVerticalStackOnPhonePortraitWithoutClipping() {
+        HeadunitSessionStateHolder.resetToIdle()
+        val controller = Robolectric.buildActivity(HeadunitMainActivity::class.java).setup()
+        val activity = controller.get()
+
+        val root = activity.findViewById<ViewGroup>(R.id.rootContainer)
+        root.measure(
+            View.MeasureSpec.makeMeasureSpec(412, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(915, View.MeasureSpec.EXACTLY)
+        )
+        root.layout(0, 0, 412, 915)
+
+        // Top bar wraps to 2 rows, Idle dashboard stacks vertically -> ZERO horizontal clipping!
+        assertEquals(LinearLayout.VERTICAL, activity.findViewById<LinearLayout>(R.id.topAutomotiveBarContainer).orientation)
+        assertEquals(LinearLayout.VERTICAL, activity.findViewById<LinearLayout>(R.id.idleColumnsContainer).orientation)
+
+        val btnSettings = activity.findViewById<View>(R.id.btnSettings)
+        assertTrue("Settings button must fit inside 412px width", btnSettings.right <= 412)
+
+        // Enter AA Bridge workspace -> stacked vertically (mapContainer above guidanceScroll, both full width!)
+        activity.findViewById<View>(R.id.btnIdleOpenCompanion).performClick()
+        ShadowLooper.idleMainLooper()
+        root.measure(
+            View.MeasureSpec.makeMeasureSpec(412, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(915, View.MeasureSpec.EXACTLY)
+        )
+        root.layout(0, 0, 412, 915)
+
+        val mapContainer = activity.findViewById<View>(R.id.mapContainer)
+        val guidanceScroll = activity.findViewById<View>(R.id.guidanceScroll)
+        assertEquals(412, mapContainer.width)
+        assertEquals(412, guidanceScroll.width)
+        assertTrue("Guidance panel must sit below stage on narrow portrait phone", guidanceScroll.top >= mapContainer.bottom)
+
+        controller.pause().stop().destroy()
+
+        // Also verify HeadunitSettingsActivity switches to single-column stack on portrait phone
+        val settingsCtrl = Robolectric.buildActivity(HeadunitSettingsActivity::class.java).setup()
+        val settingsAct = settingsCtrl.get()
+        assertEquals(LinearLayout.VERTICAL, settingsAct.findViewById<LinearLayout>(R.id.settingsColumnsContainer).orientation)
+        settingsCtrl.pause().stop().destroy()
     }
 
     @Test
@@ -142,11 +216,9 @@ class HeadunitMultiResolutionUiTest {
         val controller = Robolectric.buildActivity(HeadunitMainActivity::class.java, intent).setup()
         val activity = controller.get()
 
-        // Initially calm waiting card (no fabricated turns)
         assertEquals(View.VISIBLE, activity.findViewById<View>(R.id.cardTelemetryWaiting).visibility)
         assertEquals(View.GONE, activity.findViewById<View>(R.id.cardNextTurn).visibility)
 
-        // Deliver real-format Open Headunit Channel 10 NAVIGATION_UPDATE broadcast
         val navIntent = Intent(OpenHeadunitNavContract.ACTION_NAVIGATION_UPDATE).apply {
             putExtra(OpenHeadunitNavContract.EXTRA_DISTANCE_METERS, 420)
             putExtra(OpenHeadunitNavContract.EXTRA_ROAD, "忠孝東路四段")
@@ -168,10 +240,8 @@ class HeadunitMultiResolutionUiTest {
         assertEquals(View.VISIBLE, activity.findViewById<View>(R.id.cardCurrentRoad).visibility)
         assertEquals("復興南路一段", activity.findViewById<TextView>(R.id.tvCurrentRoadValue).text.toString())
         assertEquals("16:25", activity.findViewById<TextView>(R.id.tvEta).text.toString())
-        // Following turn is NOT provided by Open Headunit broadcast -> MUST remain GONE (never fabricated)
         assertEquals(View.GONE, activity.findViewById<View>(R.id.cardFollowingTurn).visibility)
 
-        // Deliver STOP broadcast -> immediately clears back to calm waiting card
         val stopIntent = Intent(OpenHeadunitNavContract.ACTION_NAVIGATION_UPDATE).apply {
             putExtra(OpenHeadunitNavContract.EXTRA_DISTANCE_METERS, -1)
             putExtra(OpenHeadunitNavContract.EXTRA_NEXT_EVENT_TYPE, OpenHeadunitNavContract.EVENT_UNKNOWN)

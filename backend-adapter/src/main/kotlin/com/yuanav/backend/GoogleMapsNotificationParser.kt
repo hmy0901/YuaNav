@@ -49,8 +49,66 @@ object GoogleMapsNotificationParser {
         val rawTitle: String?,
         val rawText: String?,
         val rawSubText: String?,
+        val isExplicitFinalArrival: Boolean = false,
+        val isRerouting: Boolean = false,
         val receivedAtEpochMs: Long
     )
+
+    /**
+     * Filters out non-navigation Google Maps notifications (e.g. offline map downloads, review prompts,
+     * location sharing) so they NEVER overwrite or prematurely clear active turn-by-turn guidance.
+     */
+    fun isLikelyNavigationNotification(
+        title: String?,
+        text: String?,
+        subText: String?,
+        isOngoing: Boolean,
+        category: String?
+    ): Boolean {
+        if (category.equals("navigation", ignoreCase = true)) return true
+        val combined = listOfNotNull(title, text, subText).joinToString(" ")
+        if (combined.isBlank()) return false
+        val hasNavCue = DISTANCE_METERS_REGEX.containsMatchIn(combined) ||
+            DURATION_HM_REGEX.containsMatchIn(combined) ||
+            isExplicitArrivalText(title, text, subText) ||
+            isReroutingText(title, text, subText) ||
+            combined.contains("左轉") || combined.contains("右轉") ||
+            combined.contains("直行") || combined.contains("匝道") ||
+            combined.contains("出口") || combined.contains("圓環") ||
+            combined.contains("Turn left", ignoreCase = true) ||
+            combined.contains("Turn right", ignoreCase = true) ||
+            combined.contains("Continue", ignoreCase = true) ||
+            combined.contains("Exit", ignoreCase = true) ||
+            combined.contains("Head ", ignoreCase = true)
+        return isOngoing && hasNavCue || isExplicitArrivalText(title, text, subText)
+    }
+
+    /**
+     * Strict final arrival text matcher — rejects mere proximity ("100 公尺", "即將抵達", "Approaching").
+     */
+    fun isExplicitArrivalText(title: String?, text: String?, subText: String?): Boolean {
+        val combined = listOfNotNull(title, text, subText).joinToString(" ")
+        if (combined.isBlank()) return false
+        if (combined.contains("即將抵達") || combined.contains("即将到达") ||
+            combined.contains("Approaching", ignoreCase = true)
+        ) {
+            return false
+        }
+        return combined.contains("您已抵達") ||
+            combined.contains("已抵達目的地") ||
+            combined.contains("您已到达") ||
+            combined.contains("已到达目的地") ||
+            combined.contains("You have arrived", ignoreCase = true) ||
+            combined.contains("Arrived at", ignoreCase = true)
+    }
+
+    fun isReroutingText(title: String?, text: String?, subText: String?): Boolean {
+        val combined = listOfNotNull(title, text, subText).joinToString(" ")
+        return combined.contains("重新規劃") ||
+            combined.contains("正在重新計算") ||
+            combined.contains("重新计算") ||
+            combined.contains("Rerouting", ignoreCase = true)
+    }
 
     fun parse(
         title: String?,
@@ -97,15 +155,20 @@ object GoogleMapsNotificationParser {
             convertToMeters(m.groupValues[1], m.groupValues[2])
         }
 
+        val explicitArrival = isExplicitArrivalText(cleanTitle, cleanText, cleanSub)
+        val rerouting = isReroutingText(cleanTitle, cleanText, cleanSub)
+
         return ParsedNotificationGuidance(
             nextRoadOrTitle = cleanText ?: cleanTitle,
             distanceMeters = nextDistM,
-            maneuver = maneuver,
+            maneuver = if (explicitArrival) ManeuverType.ARRIVE else maneuver,
             remainingDurationSeconds = remainingSec,
             remainingDistanceMeters = remainingDist,
             rawTitle = cleanTitle,
             rawText = cleanText,
             rawSubText = cleanSub,
+            isExplicitFinalArrival = explicitArrival,
+            isRerouting = rerouting,
             receivedAtEpochMs = receivedAtEpochMs
         )
     }

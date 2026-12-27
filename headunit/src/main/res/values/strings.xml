@@ -143,7 +143,7 @@
     <string name="pref_language">應用程式語言（獨立於系統）</string>
     <string name="pref_theme">日夜佈景主題</string>
     <string name="pref_ui_font">YuaNav 一般介面字體</string>
-    <string name="pref_panel_font" formatted="false">導航資訊面板字體（100% / 125% / 150%）</string>
+    <string name="pref_panel_font" formatted="false">導航資訊面板字體（100% / 125% / 150% / 200%）</string>
     <string name="pref_web_zoom">Google Maps 網頁介面文字縮放（僅限 HTML UI）</string>
     <string name="pref_web_zoom_note">註：僅放大網頁步驟與按鈕；WebGL 路名無法獨立放大。</string>
     <string name="pref_split_layout">橫向畫面與面板比例</string>
@@ -166,6 +166,52 @@
     <string name="font_standard">標準（100%）</string>
     <string name="font_large">大（125%）</string>
     <string name="font_xlarge">特大（150%）</string>
+    <string name="font_superlarge">超大（200%）</string>
+    <string name="notif_channel_overlay">YuaNav 大字導航懸浮輔助服務</string>
+    <string name="overlay_notif_title">YuaNav 大字懸浮輔助執行中</string>
+    <string name="overlay_notif_body">即時顯示 AA Channel 10 或 Google Maps 導航通知（備援模式）</string>
+    <string name="btn_overlay_return_yuanav">回 YuaNav</string>
+    <string name="msg_overlay_failed_fmt">懸浮卡啟動失敗：%1$s</string>
+    <string name="notif_arrived_title">已抵達目的地 · 點此返回 YuaNav</string>
+    <string name="notif_return_title">導航已結束 · 點此返回 YuaNav</string>
+    <string name="notif_return_body">點擊安全返回 YuaNav 待命頁以接收下一筆手機分享。</string>
+    <string name="arrival_banner_fmt">已確認抵達目的地，%1$d 秒後自動返回待命…</string>
+    <string name="arrival_banner_now">已確認抵達目的地，正在返回待命…</string>
+    <string name="btn_arrival_cancel_return">留在導航畫面</string>
+    <string name="btn_arrival_return_now">立即回待命</string>
+    <string name="msg_auto_started_aa">已依預設模式自動啟動本機 AA 導航（%1$s）</string>
+    <string name="msg_auto_started_maps">已依預設模式自動啟動原版 Google Maps 導航（%1$s）</string>
+    <string name="settings_group_automation">預設導航與抵達自動返回</string>
+    <string name="settings_group_ohu_ipc">Open Headunit 進階設定整合（官方外部 IPC）</string>
+    <string name="pref_default_nav_mode">預設導航模式（收到分享自動執行）</string>
+    <string name="nav_mode_aa">Android Auto（本機 Self-Mode 外部協作）</string>
+    <string name="nav_mode_maps">原版 Google Maps 原生導航</string>
+    <string name="nav_mode_ask">每次詢問</string>
+    <string name="pref_auto_start_ble">收到 BLE 目的地自動開始導航</string>
+    <string name="pref_confirm_replace">導航途中收到新目的地先確認替換</string>
+    <string name="pref_aa_presentation">AA 啟動顯示方式</string>
+    <string name="aa_pres_split">並排分割畫面（保留 YuaNav 大字面板同時可見）</string>
+    <string name="aa_pres_fullscreen">全螢幕 AA + 備援大字懸浮卡</string>
+    <string name="pref_aa_fallback_maps">AA 未就緒時自動改用原版 Google Maps（選用）</string>
+    <string name="pref_auto_return_arrival">抵達目的地後自動返回 YuaNav 主畫面</string>
+    <string name="pref_arrival_delay">抵達提示停留秒數</string>
+    <string name="pref_auto_return_cancel">手動結束／取消導航後返回主畫面</string>
+    <string name="delay_0s">立即返回（0 秒）</string>
+    <string name="delay_3s">3 秒（建議）</string>
+    <string name="delay_5s">5 秒</string>
+    <string name="delay_10s">10 秒</string>
+    <string name="toggle_on">已啟用</string>
+    <string name="toggle_off">已停用</string>
+    <string name="ohu_sync_btn">同步 Open Headunit 狀態與設定</string>
+    <string name="ohu_configure_btn">調整 Open Headunit 常用設定（解析度 / DPI / FPS / 音訊）</string>
+    <string name="ohu_night_live_btn">即時同步 AA 日夜主題</string>
+    <string name="ohu_open_app_btn">開啟 Open Headunit 設定頁</string>
+    <string name="ohu_status_not_installed">未安裝 Open Headunit（僅原版 Maps 可用；請另行自 GitHub 安裝）</string>
+    <string name="ohu_status_ext_disabled">已偵測 Open Headunit，但尚未開啟「允許外部設定 (Allow external configuration)」</string>
+    <string name="ohu_status_ready_fmt">Open Headunit %1$s 已連線 · 外部設定已啟用</string>
+    <string name="ohu_scale_disclosure">說明：調整 AA 邏輯 DPI 會同時放大地圖路名與 AA 原生介面並縮小視野，並非獨立僅放大路名；修改後須重連 AA 生效。</string>
+    <string name="msg_ohu_applied_fmt">已套用 %1$d 項 Open Headunit 設定%2$s</string>
+    <string name="msg_ohu_restart_suffix">（須重新連線 AA 會話生效）</string>
     <string name="layout_65_35" formatted="false">標準 65% 主區 / 35% 面板</string>
     <string name="layout_60_40" formatted="false">大面板 60% 主區 / 40% 面板</string>
     <string name="layout_70_30" formatted="false">寬主區 70% 主區 / 30% 面板</string>

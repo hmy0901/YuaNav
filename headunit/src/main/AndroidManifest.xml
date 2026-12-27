@@ -19,6 +19,7 @@
     <!-- Foreground service, BAL-compliant notification, official update install, optional A4 overlay -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
@@ -79,6 +80,7 @@
 
         <activity
             android:name=".HeadunitSettingsActivity"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize"
             android:exported="false"
             android:parentActivityName=".HeadunitMainActivity"
             android:resizeableActivity="true" />
@@ -90,7 +92,12 @@
 
         <service
             android:name=".LargeFontNavigationOverlayService"
-            android:exported="false" />
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="User-consented large-font driving navigation companion overlay" />
+        </service>
 
         <service
             android:name=".GoogleMapsNotificationCompanionService"

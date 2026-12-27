@@ -133,7 +133,7 @@
     <string name="pref_language">App Language (Independent)</string>
     <string name="pref_theme">Day / Night Theme</string>
     <string name="pref_ui_font">YuaNav General UI Font Size</string>
-    <string name="pref_panel_font" formatted="false">Guidance Panel Font Size (100% / 125% / 150%)</string>
+    <string name="pref_panel_font" formatted="false">Guidance Panel Font Size (100% / 125% / 150% / 200%)</string>
     <string name="pref_web_zoom">Google Maps Web HTML Text Zoom</string>
     <string name="pref_web_zoom_note">Note: Scales HTML UI only; WebGL map labels do not scale independently.</string>
     <string name="pref_split_layout">Landscape Stage / Panel Split</string>
@@ -156,6 +156,52 @@
     <string name="font_standard">Standard (100%)</string>
     <string name="font_large">Large (125%)</string>
     <string name="font_xlarge">Extra Large (150%)</string>
+    <string name="font_superlarge">Max Large (200%)</string>
+    <string name="notif_channel_overlay">YuaNav Large-Font Overlay Service</string>
+    <string name="overlay_notif_title">YuaNav Large-Font Overlay Active</string>
+    <string name="overlay_notif_body">Live AA Channel 10 or Google Maps notification backup card</string>
+    <string name="btn_overlay_return_yuanav">YuaNav</string>
+    <string name="msg_overlay_failed_fmt">Overlay failed: %1$s</string>
+    <string name="notif_arrived_title">Arrived · Tap to Return to YuaNav</string>
+    <string name="notif_return_title">Navigation Ended · Return to YuaNav</string>
+    <string name="notif_return_body">Tap to safely return to YuaNav standby for the next phone share.</string>
+    <string name="arrival_banner_fmt">Arrival confirmed — returning to standby in %1$ds…</string>
+    <string name="arrival_banner_now">Arrival confirmed — returning to standby…</string>
+    <string name="btn_arrival_cancel_return">Stay Here</string>
+    <string name="btn_arrival_return_now">Return Now</string>
+    <string name="msg_auto_started_aa">Auto-started Local AA Nav (%1$s)</string>
+    <string name="msg_auto_started_maps">Auto-started Original Google Maps (%1$s)</string>
+    <string name="settings_group_automation">Default Mode &amp; Arrival Auto-Return</string>
+    <string name="settings_group_ohu_ipc">Open Headunit Settings Integration (Official IPC)</string>
+    <string name="pref_default_nav_mode">Default Navigation Mode (Auto-Run on BLE)</string>
+    <string name="nav_mode_aa">Android Auto (Local Self-Mode External Bridge)</string>
+    <string name="nav_mode_maps">Original Google Maps Native Navigation</string>
+    <string name="nav_mode_ask">Ask Each Time</string>
+    <string name="pref_auto_start_ble">Auto-Start Navigation on BLE Destination</string>
+    <string name="pref_confirm_replace">Confirm Before Replacing Active Navigation</string>
+    <string name="pref_aa_presentation">AA Display Presentation</string>
+    <string name="aa_pres_split">Side-by-Side Split (Keep YuaNav Big Panel Visible)</string>
+    <string name="aa_pres_fullscreen">Fullscreen AA + Backup Overlay Card</string>
+    <string name="pref_aa_fallback_maps">Fallback to Original Maps if AA Unavailable (Optional)</string>
+    <string name="pref_auto_return_arrival">Auto-Return to YuaNav Home on Arrival</string>
+    <string name="pref_arrival_delay">Arrival Banner Delay</string>
+    <string name="pref_auto_return_cancel">Return to Home After Manual Cancel</string>
+    <string name="delay_0s">Immediate (0s)</string>
+    <string name="delay_3s">3s (Recommended)</string>
+    <string name="delay_5s">5s</string>
+    <string name="delay_10s">10s</string>
+    <string name="toggle_on">Enabled</string>
+    <string name="toggle_off">Disabled</string>
+    <string name="ohu_sync_btn">Sync Open Headunit State &amp; Settings</string>
+    <string name="ohu_configure_btn">Configure Open Headunit (Resolution / DPI / FPS / Audio)</string>
+    <string name="ohu_night_live_btn">Sync AA Day/Night Theme Live</string>
+    <string name="ohu_open_app_btn">Open Open Headunit Settings</string>
+    <string name="ohu_status_not_installed">Open Headunit not installed (Google Maps Native only)</string>
+    <string name="ohu_status_ext_disabled">Open Headunit found — enable \"Allow external configuration\" in OHU Settings to sync</string>
+    <string name="ohu_status_ready_fmt">Open Headunit %1$s connected · External Config Ready</string>
+    <string name="ohu_scale_disclosure">Note: AA Logical DPI scales BOTH Google Maps road names AND AA UI chrome together while narrowing visible dp range (not road-label-only scaling). Reconnect AA to apply.</string>
+    <string name="msg_ohu_applied_fmt">Applied %1$d Open Headunit setting(s)%2$s</string>
+    <string name="msg_ohu_restart_suffix"> (reconnect AA session to apply)</string>
     <string name="layout_65_35" formatted="false">Standard 65% Stage / 35% Panel</string>
     <string name="layout_60_40" formatted="false">Large Panel 60% Stage / 40% Panel</string>
     <string name="layout_70_30" formatted="false">Wide Stage 70% Stage / 30% Panel</string>

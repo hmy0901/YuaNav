@@ -7,13 +7,15 @@ package com.yuanav.headunit
 import com.yuanav.backend.GoogleMapsNotificationParser
 import com.yuanav.backend.HeadunitEnvironmentPolicy
 import com.yuanav.backend.OpenHeadunitNavContract
+import com.yuanav.backend.OpenHeadunitSettingsContract
 import com.yuanav.linkresolver.ResolvedDestination
+import com.yuanav.navigation.NavigationCoordinator
 
 enum class HeadunitDisplayMode {
     /** Clean automotive cockpit standby — NEVER auto-starts simulated navigation */
     IDLE_STANDBY,
 
-    /** Route D: Local AA Self-Mode external interop bridge (Open Headunit + Channel 10 telemetry) */
+    /** Route C/D: Local AA Self-Mode external interop bridge (Open Headunit + Channel 10 telemetry) */
     ANDROID_AUTO_SELF_MODE,
 
     /** Route F1: Same-Screen Companion (original Google Maps split-screen / handoff / overlay backup) */
@@ -27,10 +29,13 @@ enum class HeadunitDisplayMode {
 }
 
 /**
- * Process-scoped state holder so changing per-app Language or Theme (Activity recreation)
- * NEVER interrupts an active destination, AA Self-Mode telemetry, companion guidance, or simulation.
+ * Process-scoped state holder & shared [NavigationCoordinator] so changing per-app Language/Theme,
+ * rotating screens, or backgrounding into Google Maps / Open Headunit NEVER drops active session
+ * state, arrival tracking, or pairing.
  */
 object HeadunitSessionStateHolder {
+    val coordinator = NavigationCoordinator()
+
     @Volatile
     var displayMode: HeadunitDisplayMode = HeadunitDisplayMode.IDLE_STANDBY
 
@@ -56,6 +61,15 @@ object HeadunitSessionStateHolder {
     var lastEnvEvaluation: HeadunitEnvironmentPolicy.EnvironmentEvaluation? = null
 
     @Volatile
+    var lastOhuStateReply: OpenHeadunitSettingsContract.QueryStateReply? = null
+
+    @Volatile
+    var lastOhuConfig: OpenHeadunitSettingsContract.OpenHeadunitConfig? = null
+
+    @Volatile
+    var ohuExternalConfigEnabled: Boolean? = null
+
+    @Volatile
     var lanFallbackActive: Boolean = false
 
     @Volatile
@@ -64,11 +78,15 @@ object HeadunitSessionStateHolder {
     @Volatile
     var overlayActive: Boolean = false
 
+    @Volatile
+    var lastOverlayError: String? = null
+
     fun resetToIdle() {
         displayMode = HeadunitDisplayMode.IDLE_STANDBY
         activeDestination = null
         activeWebPreviewUrl = null
         latestAaTelemetry = null
+        latestCompanionGuidance = null
         aaBridgeSessionState = "IDLE"
         userPausedSimulation = false
     }

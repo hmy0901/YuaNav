@@ -5,16 +5,22 @@
 package com.yuanav.headunit
 
 import android.content.Intent
+import android.content.res.Configuration
 import android.net.Uri
 import android.os.Bundle
 import android.view.View
 import android.widget.EditText
+import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.lifecycleScope
 import com.google.android.material.button.MaterialButton
+import com.yuanav.backend.OpenHeadunitSettingsContract
+import com.yuanav.navigation.NavigationCoordinator
 import com.yuanav.navigation.web.LocalMapsEmbeddingProbe
 import com.yuanav.transport.ble.AndroidKeystorePeerStore
 import com.yuanav.transport.ble.BleCapabilityInspector
@@ -38,13 +44,13 @@ import java.net.Inet4Address
 import java.net.NetworkInterface
 
 /**
- * Clean landscape Headunit Settings screen (v0.1.0-alpha.4).
+ * Responsive Headunit Settings screen (v0.1.0-alpha.5).
  *
  * Groups:
- * - Language (independent per-app), Theme, UI Font Size
- * - Guidance Panel Font Size (100/125/150%), WebView HTML textZoom, Split Layout, One-Tap Reset
- * - Paired Phones, LAN Fallback, Car Environment Capability Matrix, Embedding Probe, Experimental Web Backup
- * - Public Anonymous GitHub Release Updater (NO PAT required, safe legacy PAT clear, blocked while navigating)
+ * - Default Navigation Mode, BLE Auto-Launch, Replacement Confirmation & Arrival Auto-Return (P0-D/E)
+ * - Open Headunit Real Settings Integration via official AutomationReceiver ordered broadcast (P0-B/C)
+ * - Independent Language, Theme, UI Font Size, Panel Font Size (100/125/150/200%), Split Layout
+ * - Paired Phones, LAN Fallback, Environment Matrix, Embedding Probe, Web Backup, Public Updater
  */
 class HeadunitSettingsActivity : AppCompatActivity() {
 
@@ -54,12 +60,31 @@ class HeadunitSettingsActivity : AppCompatActivity() {
     private lateinit var patStore: KeystorePatStore
     private val updater = GitHubPrivateUpdater()
 
+    private lateinit var settingsColumnsContainer: LinearLayout
+    private lateinit var settingsLeftColumn: LinearLayout
+    private lateinit var settingsRightColumn: LinearLayout
+
+    private lateinit var tvHuDefaultNavModeValue: TextView
+    private lateinit var tvHuAutoStartBleValue: TextView
+    private lateinit var tvHuConfirmReplaceValue: TextView
+    private lateinit var tvHuAaPresentationValue: TextView
+    private lateinit var tvHuAaFallbackMapsValue: TextView
+    private lateinit var tvHuAutoReturnArrivalValue: TextView
+    private lateinit var tvHuArrivalDelayValue: TextView
+    private lateinit var tvHuAutoReturnCancelValue: TextView
+
     private lateinit var tvHuLanguageValue: TextView
     private lateinit var tvHuThemeValue: TextView
     private lateinit var tvHuUiFontValue: TextView
     private lateinit var tvHuPanelFontValue: TextView
     private lateinit var tvHuWebZoomValue: TextView
     private lateinit var tvHuSplitValue: TextView
+
+    private lateinit var tvOhuIntegrationStatus: TextView
+    private lateinit var btnOhuSync: MaterialButton
+    private lateinit var btnOhuConfigure: MaterialButton
+    private lateinit var btnOhuNightLive: MaterialButton
+    private lateinit var btnOhuOpenApp: MaterialButton
 
     override fun onCreate(savedInstanceState: Bundle?) {
         appearanceStore = YuaNavAppearanceStore(this)
@@ -71,6 +96,26 @@ class HeadunitSettingsActivity : AppCompatActivity() {
         identityStore = LocalDeviceIdentityStore(this, "YN-HU")
         patStore = KeystorePatStore(this)
 
+        val root = findViewById<View>(R.id.settingsRootContainer)
+        ViewCompat.setOnApplyWindowInsetsListener(root) { v, insets ->
+            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
+            v.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+            insets
+        }
+
+        settingsColumnsContainer = findViewById(R.id.settingsColumnsContainer)
+        settingsLeftColumn = findViewById(R.id.settingsLeftColumn)
+        settingsRightColumn = findViewById(R.id.settingsRightColumn)
+
+        tvHuDefaultNavModeValue = findViewById(R.id.tvHuDefaultNavModeValue)
+        tvHuAutoStartBleValue = findViewById(R.id.tvHuAutoStartBleValue)
+        tvHuConfirmReplaceValue = findViewById(R.id.tvHuConfirmReplaceValue)
+        tvHuAaPresentationValue = findViewById(R.id.tvHuAaPresentationValue)
+        tvHuAaFallbackMapsValue = findViewById(R.id.tvHuAaFallbackMapsValue)
+        tvHuAutoReturnArrivalValue = findViewById(R.id.tvHuAutoReturnArrivalValue)
+        tvHuArrivalDelayValue = findViewById(R.id.tvHuArrivalDelayValue)
+        tvHuAutoReturnCancelValue = findViewById(R.id.tvHuAutoReturnCancelValue)
+
         tvHuLanguageValue = findViewById(R.id.tvHuLanguageValue)
         tvHuThemeValue = findViewById(R.id.tvHuThemeValue)
         tvHuUiFontValue = findViewById(R.id.tvHuUiFontValue)
@@ -78,7 +123,40 @@ class HeadunitSettingsActivity : AppCompatActivity() {
         tvHuWebZoomValue = findViewById(R.id.tvHuWebZoomValue)
         tvHuSplitValue = findViewById(R.id.tvHuSplitValue)
 
+        tvOhuIntegrationStatus = findViewById(R.id.tvOhuIntegrationStatus)
+        btnOhuSync = findViewById(R.id.btnOhuSync)
+        btnOhuConfigure = findViewById(R.id.btnOhuConfigure)
+        btnOhuNightLive = findViewById(R.id.btnOhuNightLive)
+        btnOhuOpenApp = findViewById(R.id.btnOhuOpenApp)
+
         findViewById<MaterialButton>(R.id.btnHuSettingsBack).setOnClickListener { finish() }
+
+        // Group 1: Automation & Lifecycle
+        findViewById<View>(R.id.rowHuDefaultNavMode).setOnClickListener { pickDefaultNavMode() }
+        findViewById<View>(R.id.rowHuAutoStartBle).setOnClickListener {
+            appearanceStore.autoStartOnBleReceive = !appearanceStore.autoStartOnBleReceive
+            refreshSummaries()
+        }
+        findViewById<View>(R.id.rowHuConfirmReplace).setOnClickListener {
+            appearanceStore.confirmReplaceWhileNavigating = !appearanceStore.confirmReplaceWhileNavigating
+            refreshSummaries()
+        }
+        findViewById<View>(R.id.rowHuAaPresentation).setOnClickListener { pickAaPresentation() }
+        findViewById<View>(R.id.rowHuAaFallbackMaps).setOnClickListener {
+            appearanceStore.fallbackToNativeMapsOnAaFailure = !appearanceStore.fallbackToNativeMapsOnAaFailure
+            refreshSummaries()
+        }
+        findViewById<View>(R.id.rowHuAutoReturnArrival).setOnClickListener {
+            appearanceStore.autoReturnHomeOnArrival = !appearanceStore.autoReturnHomeOnArrival
+            refreshSummaries()
+        }
+        findViewById<View>(R.id.rowHuArrivalDelay).setOnClickListener { pickArrivalDelay() }
+        findViewById<View>(R.id.rowHuAutoReturnCancel).setOnClickListener {
+            appearanceStore.autoReturnHomeOnManualCancel = !appearanceStore.autoReturnHomeOnManualCancel
+            refreshSummaries()
+        }
+
+        // Group 2 & 3: Appearance & Layout
         findViewById<View>(R.id.rowHuLanguage).setOnClickListener { pickLanguage() }
         findViewById<View>(R.id.rowHuTheme).setOnClickListener { pickTheme() }
         findViewById<View>(R.id.rowHuUiFont).setOnClickListener { pickUiFont() }
@@ -94,6 +172,17 @@ class HeadunitSettingsActivity : AppCompatActivity() {
             refreshSummaries()
         }
 
+        // Group 4: Open Headunit Real IPC Settings
+        btnOhuSync.setOnClickListener { syncOpenHeadunitStateAndSettings() }
+        btnOhuConfigure.setOnClickListener { showOpenHeadunitConfigMenu() }
+        btnOhuNightLive.setOnClickListener { pickLiveAaNightMode() }
+        btnOhuOpenApp.setOnClickListener {
+            if (!OpenHeadunitBridge.openOpenHeadunitSettings(this)) {
+                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(OpenHeadunitBridge.OPEN_HEADUNIT_GITHUB_URL)))
+            }
+        }
+
+        // Group 5 & 6: Connection, Diagnostics & Public Updater
         findViewById<MaterialButton>(R.id.btnHuManagePeers).setOnClickListener { showPairedPeersDialog() }
         findViewById<MaterialButton>(R.id.btnHuLanToggle).setOnClickListener { toggleLanFallback() }
         findViewById<MaterialButton>(R.id.btnHuEnvMatrix).setOnClickListener { showEnvironmentMatrixDialog() }
@@ -114,10 +203,67 @@ class HeadunitSettingsActivity : AppCompatActivity() {
             }
         }
 
+        applyResponsiveColumns()
         refreshSummaries()
+        refreshOhuIntegrationUi()
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        applyResponsiveColumns()
+    }
+
+    private fun applyResponsiveColumns() {
+        val wide = resources.configuration.screenWidthDp >= 640
+        val density = resources.displayMetrics.density
+        val gapPx = (10 * density).toInt()
+        if (wide) {
+            settingsColumnsContainer.orientation = LinearLayout.HORIZONTAL
+            settingsLeftColumn.layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginEnd = gapPx
+            }
+            settingsRightColumn.layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginStart = gapPx
+            }
+        } else {
+            settingsColumnsContainer.orientation = LinearLayout.VERTICAL
+            settingsLeftColumn.layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+            settingsRightColumn.layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+        }
     }
 
     private fun refreshSummaries() {
+        val defaultMode = NavigationCoordinator.DefaultNavMode.fromName(appearanceStore.defaultNavigationModeName)
+        tvHuDefaultNavModeValue.text = when (defaultMode) {
+            NavigationCoordinator.DefaultNavMode.AA_SELF_MODE -> getString(R.string.nav_mode_aa)
+            NavigationCoordinator.DefaultNavMode.GOOGLE_MAPS_NATIVE -> getString(R.string.nav_mode_maps)
+            NavigationCoordinator.DefaultNavMode.ASK_EACH_TIME -> getString(R.string.nav_mode_ask)
+        }
+        val onText = getString(R.string.toggle_on)
+        val offText = getString(R.string.toggle_off)
+        tvHuAutoStartBleValue.text = if (appearanceStore.autoStartOnBleReceive) onText else offText
+        tvHuConfirmReplaceValue.text = if (appearanceStore.confirmReplaceWhileNavigating) onText else offText
+        val pres = NavigationCoordinator.AaLaunchPresentation.fromName(appearanceStore.aaLaunchPresentationName)
+        tvHuAaPresentationValue.text = when (pres) {
+            NavigationCoordinator.AaLaunchPresentation.SPLIT_SCREEN_ADJACENT -> getString(R.string.aa_pres_split)
+            NavigationCoordinator.AaLaunchPresentation.FULLSCREEN_WITH_OVERLAY -> getString(R.string.aa_pres_fullscreen)
+        }
+        tvHuAaFallbackMapsValue.text = if (appearanceStore.fallbackToNativeMapsOnAaFailure) onText else offText
+        tvHuAutoReturnArrivalValue.text = if (appearanceStore.autoReturnHomeOnArrival) onText else offText
+        tvHuArrivalDelayValue.text = when (appearanceStore.arrivalReturnDelaySeconds) {
+            0 -> getString(R.string.delay_0s)
+            5 -> getString(R.string.delay_5s)
+            10 -> getString(R.string.delay_10s)
+            else -> getString(R.string.delay_3s)
+        }
+        tvHuAutoReturnCancelValue.text = if (appearanceStore.autoReturnHomeOnManualCancel) onText else offText
+
         tvHuLanguageValue.text = when (appearanceStore.language) {
             AppLanguageOption.FOLLOW_SYSTEM -> getString(R.string.lang_system)
             AppLanguageOption.ZH_TW -> getString(R.string.lang_zh_tw)
@@ -140,10 +286,273 @@ class HeadunitSettingsActivity : AppCompatActivity() {
         }
     }
 
+    private fun refreshOhuIntegrationUi() {
+        val (snap, _) = HeadunitEnvironmentInspector.inspect(this)
+        HeadunitSessionStateHolder.lastEnvSnapshot = snap
+        val installed = snap.openHeadunitInstalled
+        btnOhuSync.isEnabled = installed
+        btnOhuNightLive.isEnabled = installed
+
+        if (!installed) {
+            tvOhuIntegrationStatus.text = getString(R.string.ohu_status_not_installed)
+            btnOhuConfigure.isEnabled = false
+            return
+        }
+        val extEnabled = HeadunitSessionStateHolder.ohuExternalConfigEnabled
+        val ver = HeadunitSessionStateHolder.lastOhuStateReply?.versionName ?: snap.openHeadunitVersion ?: "OK"
+        when (extEnabled) {
+            true -> {
+                tvOhuIntegrationStatus.text = getString(R.string.ohu_status_ready_fmt, ver)
+                btnOhuConfigure.isEnabled = true
+            }
+            false -> {
+                tvOhuIntegrationStatus.text = getString(R.string.ohu_status_ext_disabled)
+                btnOhuConfigure.isEnabled = false
+            }
+            null -> {
+                tvOhuIntegrationStatus.text = getString(R.string.env_ohu_ok_fmt, ver)
+                btnOhuConfigure.isEnabled = true
+            }
+        }
+    }
+
+    private fun syncOpenHeadunitStateAndSettings() {
+        OpenHeadunitBridge.queryLiveState(this) { stateReply ->
+            HeadunitSessionStateHolder.lastOhuStateReply = stateReply
+            OpenHeadunitBridge.readSettings(this) { settingsReply ->
+                HeadunitSessionStateHolder.ohuExternalConfigEnabled = settingsReply.externalConfigEnabled
+                if (settingsReply.ok && settingsReply.config != null) {
+                    HeadunitSessionStateHolder.lastOhuConfig = settingsReply.config
+                }
+                refreshOhuIntegrationUi()
+                val msg = if (settingsReply.ok && settingsReply.config != null) {
+                    val c = settingsReply.config!!
+                    "OHU ${stateReply.versionName ?: "OK"}: ${c.resolution.label}, DPI=${c.dpiPixelDensity}, ${c.fpsLimit}fps, ${c.videoCodec.label}, MapsAudioOnly=${c.mapsAudioOnly}"
+                } else {
+                    settingsReply.error ?: getString(R.string.ohu_status_ext_disabled)
+                }
+                Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    private fun showOpenHeadunitConfigMenu() {
+        val current = HeadunitSessionStateHolder.lastOhuConfig ?: OpenHeadunitSettingsContract.OpenHeadunitConfig()
+        val preset = OpenHeadunitSettingsContract.AaDisplayScalePreset.fromName(appearanceStore.aaDisplayScalePresetName)
+        val plan = OpenHeadunitSettingsContract.computeDpiScalePlan(current.resolution, preset)
+
+        val items = arrayOf(
+            "AA Display Scale Target: ${preset.label} (DPI=${plan.requestedDpi}, canvas ${plan.estimatedCanvasWidthDp}×${plan.estimatedCanvasHeightDp}dp)",
+            "AA Negotiated Resolution: ${current.resolution.label}",
+            "AA Frame Rate Limit: ${current.fpsLimit} FPS",
+            "AA Video Codec: ${current.videoCodec.label}",
+            "Maps Audio Only (Preserve Car HFP/A2DP): ${if (current.mapsAudioOnly) "ON" else "OFF"}",
+            "AA Fullscreen Mode: ${current.fullscreenMode.label}",
+            "Hide AA Status Icons (Clock/Battery/Signal): ${if (current.hideChromeStatusIcons) "ON" else "OFF"}",
+            "Right-Hand Drive: ${if (current.rightHandDrive) "ON" else "OFF"}",
+            "Apply & Verify in Open Headunit Now"
+        )
+        AlertDialog.Builder(this)
+            .setTitle(R.string.settings_group_ohu_ipc)
+            .setItems(items) { _, which ->
+                when (which) {
+                    0 -> pickAaScalePreset(current)
+                    1 -> pickAaResolution(current)
+                    2 -> updateLocalDraftConfig(current.copy(fpsLimit = if (current.fpsLimit <= 30) 60 else 30))
+                    3 -> {
+                        val next = when (current.videoCodec) {
+                            OpenHeadunitSettingsContract.AaVideoCodec.AUTO -> OpenHeadunitSettingsContract.AaVideoCodec.H264
+                            OpenHeadunitSettingsContract.AaVideoCodec.H264 -> OpenHeadunitSettingsContract.AaVideoCodec.H265
+                            OpenHeadunitSettingsContract.AaVideoCodec.H265 -> OpenHeadunitSettingsContract.AaVideoCodec.AUTO
+                        }
+                        updateLocalDraftConfig(current.copy(videoCodec = next))
+                    }
+                    4 -> updateLocalDraftConfig(current.copy(mapsAudioOnly = !current.mapsAudioOnly))
+                    5 -> {
+                        val all = OpenHeadunitSettingsContract.AaFullscreenMode.entries
+                        val next = all[(all.indexOf(current.fullscreenMode) + 1) % all.size]
+                        updateLocalDraftConfig(current.copy(fullscreenMode = next))
+                    }
+                    6 -> updateLocalDraftConfig(current.copy(hideChromeStatusIcons = !current.hideChromeStatusIcons))
+                    7 -> updateLocalDraftConfig(current.copy(rightHandDrive = !current.rightHandDrive))
+                    8 -> applyConfigToOpenHeadunit(current)
+                }
+            }
+            .setNegativeButton(android.R.string.ok, null)
+            .show()
+    }
+
+    private fun pickAaScalePreset(current: OpenHeadunitSettingsContract.OpenHeadunitConfig) {
+        val presets = OpenHeadunitSettingsContract.AaDisplayScalePreset.entries
+        val labels = presets.map { p ->
+            val plan = OpenHeadunitSettingsContract.computeDpiScalePlan(current.resolution, p)
+            val floorNote = if (plan.requiresFloorOverride) " [Floor Override]" else ""
+            "${p.label} — DPI ${plan.requestedDpi} (${plan.estimatedCanvasWidthDp}×${plan.estimatedCanvasHeightDp}dp)$floorNote"
+        }.toTypedArray()
+        val idx = presets.indexOf(
+            OpenHeadunitSettingsContract.AaDisplayScalePreset.fromName(appearanceStore.aaDisplayScalePresetName)
+        ).coerceAtLeast(0)
+        AlertDialog.Builder(this)
+            .setTitle("AA Display & Road-Label Scale Target")
+            .setSingleChoiceItems(labels, idx) { d, w ->
+                val chosen = presets[w]
+                appearanceStore.aaDisplayScalePresetName = chosen.name
+                val plan = OpenHeadunitSettingsContract.computeDpiScalePlan(current.resolution, chosen)
+                val updated = current.copy(
+                    dpiPixelDensity = plan.requestedDpi,
+                    dpiFloorOverride = plan.requiresFloorOverride
+                )
+                d.dismiss()
+                updateLocalDraftConfig(updated)
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+    }
+
+    private fun pickAaResolution(current: OpenHeadunitSettingsContract.OpenHeadunitConfig) {
+        val all = OpenHeadunitSettingsContract.AaResolution.entries
+        val labels = all.map { it.label }.toTypedArray()
+        val idx = all.indexOf(current.resolution).coerceAtLeast(0)
+        AlertDialog.Builder(this)
+            .setTitle("AA Negotiated Resolution")
+            .setSingleChoiceItems(labels, idx) { d, w ->
+                val chosenRes = all[w]
+                val preset = OpenHeadunitSettingsContract.AaDisplayScalePreset.fromName(appearanceStore.aaDisplayScalePresetName)
+                val plan = OpenHeadunitSettingsContract.computeDpiScalePlan(chosenRes, preset)
+                d.dismiss()
+                updateLocalDraftConfig(
+                    current.copy(
+                        resolution = chosenRes,
+                        dpiPixelDensity = plan.requestedDpi,
+                        dpiFloorOverride = plan.requiresFloorOverride
+                    )
+                )
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+    }
+
+    private fun updateLocalDraftConfig(updated: OpenHeadunitSettingsContract.OpenHeadunitConfig) {
+        HeadunitSessionStateHolder.lastOhuConfig = updated
+        showOpenHeadunitConfigMenu()
+    }
+
+    private fun applyConfigToOpenHeadunit(config: OpenHeadunitSettingsContract.OpenHeadunitConfig) {
+        OpenHeadunitBridge.applySettings(this, config) { reply ->
+            HeadunitSessionStateHolder.ohuExternalConfigEnabled = reply.externalConfigEnabled
+            refreshOhuIntegrationUi()
+            if (reply.ok) {
+                val suffix = if (reply.restartNeeded) getString(R.string.msg_ohu_restart_suffix) else ""
+                Toast.makeText(
+                    this,
+                    getString(R.string.msg_ohu_applied_fmt, reply.importedKeys, suffix),
+                    Toast.LENGTH_LONG
+                ).show()
+            } else {
+                AlertDialog.Builder(this)
+                    .setTitle(R.string.settings_group_ohu_ipc)
+                    .setMessage(reply.error ?: getString(R.string.ohu_status_ext_disabled))
+                    .setPositiveButton(R.string.ohu_open_app_btn) { _, _ ->
+                        OpenHeadunitBridge.openOpenHeadunitSettings(this)
+                    }
+                    .setNegativeButton(android.R.string.cancel, null)
+                    .show()
+            }
+        }
+    }
+
+    private fun pickLiveAaNightMode() {
+        val modes = listOf(
+            OpenHeadunitSettingsContract.AaNightMode.AUTO,
+            OpenHeadunitSettingsContract.AaNightMode.DAY,
+            OpenHeadunitSettingsContract.AaNightMode.NIGHT
+        )
+        val labels = modes.map { it.label }.toTypedArray()
+        AlertDialog.Builder(this)
+            .setTitle(R.string.ohu_night_live_btn)
+            .setItems(labels) { _, which ->
+                val ok = OpenHeadunitBridge.setNightModeLive(this, modes[which])
+                Toast.makeText(
+                    this,
+                    if (ok) "Sent AA Night Mode: ${modes[which].label}" else "Failed to send AA Night Mode",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+    }
+
+    private fun pickDefaultNavMode() {
+        val vals = listOf(
+            NavigationCoordinator.DefaultNavMode.AA_SELF_MODE,
+            NavigationCoordinator.DefaultNavMode.GOOGLE_MAPS_NATIVE,
+            NavigationCoordinator.DefaultNavMode.ASK_EACH_TIME
+        )
+        val labels = arrayOf(
+            getString(R.string.nav_mode_aa),
+            getString(R.string.nav_mode_maps),
+            getString(R.string.nav_mode_ask)
+        )
+        val cur = NavigationCoordinator.DefaultNavMode.fromName(appearanceStore.defaultNavigationModeName)
+        val idx = vals.indexOf(cur).coerceAtLeast(0)
+        AlertDialog.Builder(this)
+            .setTitle(R.string.pref_default_nav_mode)
+            .setSingleChoiceItems(labels, idx) { d, w ->
+                appearanceStore.defaultNavigationModeName = vals[w].name
+                refreshSummaries()
+                d.dismiss()
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+    }
+
+    private fun pickAaPresentation() {
+        val vals = listOf(
+            NavigationCoordinator.AaLaunchPresentation.SPLIT_SCREEN_ADJACENT,
+            NavigationCoordinator.AaLaunchPresentation.FULLSCREEN_WITH_OVERLAY
+        )
+        val labels = arrayOf(
+            getString(R.string.aa_pres_split),
+            getString(R.string.aa_pres_fullscreen)
+        )
+        val cur = NavigationCoordinator.AaLaunchPresentation.fromName(appearanceStore.aaLaunchPresentationName)
+        val idx = vals.indexOf(cur).coerceAtLeast(0)
+        AlertDialog.Builder(this)
+            .setTitle(R.string.pref_aa_presentation)
+            .setSingleChoiceItems(labels, idx) { d, w ->
+                appearanceStore.aaLaunchPresentationName = vals[w].name
+                refreshSummaries()
+                d.dismiss()
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+    }
+
+    private fun pickArrivalDelay() {
+        val vals = listOf(0, 3, 5, 10)
+        val labels = arrayOf(
+            getString(R.string.delay_0s),
+            getString(R.string.delay_3s),
+            getString(R.string.delay_5s),
+            getString(R.string.delay_10s)
+        )
+        val idx = vals.indexOf(appearanceStore.arrivalReturnDelaySeconds).coerceAtLeast(0)
+        AlertDialog.Builder(this)
+            .setTitle(R.string.pref_arrival_delay)
+            .setSingleChoiceItems(labels, idx) { d, w ->
+                appearanceStore.arrivalReturnDelaySeconds = vals[w]
+                refreshSummaries()
+                d.dismiss()
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+    }
+
     private fun fontLabel(opt: UiFontScaleOption): String = when (opt) {
         UiFontScaleOption.STANDARD -> getString(R.string.font_standard)
         UiFontScaleOption.LARGE -> getString(R.string.font_large)
         UiFontScaleOption.EXTRA_LARGE -> getString(R.string.font_xlarge)
+        UiFontScaleOption.SUPER_LARGE -> getString(R.string.font_superlarge)
     }
 
     private fun pickLanguage() {
@@ -215,9 +624,15 @@ class HeadunitSettingsActivity : AppCompatActivity() {
         val labels = arrayOf(
             getString(R.string.font_standard),
             getString(R.string.font_large),
-            getString(R.string.font_xlarge)
+            getString(R.string.font_xlarge),
+            getString(R.string.font_superlarge)
         )
-        val vals = listOf(UiFontScaleOption.STANDARD, UiFontScaleOption.LARGE, UiFontScaleOption.EXTRA_LARGE)
+        val vals = listOf(
+            UiFontScaleOption.STANDARD,
+            UiFontScaleOption.LARGE,
+            UiFontScaleOption.EXTRA_LARGE,
+            UiFontScaleOption.SUPER_LARGE
+        )
         val idx = vals.indexOf(appearanceStore.headunitPanelFontScale).coerceAtLeast(0)
         AlertDialog.Builder(this)
             .setTitle(R.string.pref_panel_font)
@@ -318,6 +733,7 @@ class HeadunitSettingsActivity : AppCompatActivity() {
             appendLine("Open Headunit (OHU): ${snap.openHeadunitInstalled} (${snap.openHeadunitVersion ?: "N/A"})")
             appendLine("AA Self-Mode Path: ${eval.aaLaunchPath}")
             appendLine("Manual Headunit Server After Reboot: ${eval.requiresManualHeadunitServerAfterReboot}")
+            appendLine("Notification Listener Connected: ${GoogleMapsNotificationCompanionService.isConnected}")
             appendLine("WebView: ${snap.webViewPackage ?: "N/A"} ${snap.webViewVersion ?: "N/A"} (${eval.webViewCompatibility})")
             appendLine("HW H.264 Decoders: ${snap.hardwareH264Decoders.ifEmpty { listOf("None") }.joinToString()}")
             appendLine("HW HEVC Decoders: ${snap.hardwareHevcDecoders.ifEmpty { listOf("None") }.joinToString()}")
@@ -359,15 +775,17 @@ class HeadunitSettingsActivity : AppCompatActivity() {
 
     private fun showDiagnosticsDialog() {
         val ble = BleCapabilityInspector.inspect(this)
+        val coordSnap = HeadunitSessionStateHolder.coordinator.snapshot()
         val msg = buildString {
-            appendLine("App: com.yuanav.headunit v0.1.0-alpha.4 (versionCode=4)")
+            appendLine("App: com.yuanav.headunit v0.1.0-alpha.5 (versionCode=5)")
             appendLine("License: AGPL-3.0-only (zero proprietary Google SDKs or private keys)")
             appendLine("Wire Protocol: v2 (Identity Prefix: ${identityStore.getOrCreateIdentityId().take(12)}…)")
+            appendLine("Coordinator State: ${coordSnap.state} (gen=${coordSnap.sessionGeneration}, provider=${coordSnap.activeProvider})")
+            appendLine("Default Nav Mode: ${appearanceStore.defaultNavigationModeName} (AutoStart=${appearanceStore.autoStartOnBleReceive})")
             appendLine("BLE Lifecycle State: ${HeadunitLinkReceiverService.currentLifecycleState}")
             appendLine("BLE Audio Touched (HFP/A2DP/AVRCP): ${ble.audioProfilesTouched}")
             appendLine("Paired Phones: ${peerStore.loadAllPeers().size}")
-            appendLine("LAN Fallback Active: ${HeadunitSessionStateHolder.lanFallbackActive} (${findLocalIpv4()}:${LanFallbackInfo.DEFAULT_PORT})")
-            appendLine("Current Mode: ${HeadunitSessionStateHolder.displayMode}")
+            appendLine("Overlay Active: ${HeadunitSessionStateHolder.overlayActive} (Last Error: ${HeadunitSessionStateHolder.lastOverlayError ?: "None"})")
             appendLine("Updater Mode: Public Anonymous (Legacy PAT stored: ${patStore.hasToken()})")
         }
         AlertDialog.Builder(this)
@@ -396,7 +814,7 @@ class HeadunitSettingsActivity : AppCompatActivity() {
             getString(R.string.updater_open_manual)
         )
         AlertDialog.Builder(this)
-            .setTitle(getString(R.string.updater_title_fmt, "v0.1.0-alpha.4"))
+            .setTitle(getString(R.string.updater_title_fmt, "v0.1.0-alpha.5"))
             .setItems(items) { _, which ->
                 when (which) {
                     0 -> runUpdateCheck()
@@ -438,7 +856,7 @@ class HeadunitSettingsActivity : AppCompatActivity() {
         lifecycleScope.launch {
             val result = updater.checkForUpdates(
                 bearerToken = patStore.loadToken(),
-                currentVersionName = "0.1.0-alpha.4",
+                currentVersionName = "0.1.0-alpha.5",
                 channel = patStore.channel,
                 target = AppVariantTarget.HEADUNIT
             )

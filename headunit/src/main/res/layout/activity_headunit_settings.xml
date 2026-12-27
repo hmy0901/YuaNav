@@ -2,20 +2,20 @@
 <LinearLayout
     xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:id="@+id/settingsRootContainer"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="@color/yn_bg"
-    android:fitsSystemWindows="true"
     android:orientation="vertical">
 
     <!-- Clean Headunit Settings Top Bar -->
     <LinearLayout
         android:layout_width="match_parent"
-        android:layout_height="60dp"
+        android:layout_height="56dp"
         android:background="@color/yn_surface"
         android:gravity="center_vertical"
         android:orientation="horizontal"
-        android:paddingHorizontal="14dp">
+        android:paddingHorizontal="12dp">
 
         <com.google.android.material.button.MaterialButton
             android:id="@+id/btnHuSettingsBack"
@@ -48,23 +48,289 @@
         android:layout_width="match_parent"
         android:layout_height="0dp"
         android:layout_weight="1"
-        android:padding="20dp">
+        android:clipToPadding="false"
+        android:padding="16dp">
 
         <LinearLayout
+            android:id="@+id/settingsColumnsContainer"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:baselineAligned="false"
-            android:orientation="horizontal"
-            android:weightSum="2">
+            android:orientation="horizontal">
 
-            <!-- Left Settings Column: Language, Theme, Font Size & Layout -->
+            <!-- Left Column: Navigation Automation, Appearance & Layout -->
             <LinearLayout
+                android:id="@+id/settingsLeftColumn"
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_marginEnd="10dp"
                 android:layout_weight="1"
                 android:orientation="vertical">
 
+                <!-- Group 1: Default Navigation Mode & Arrival Auto-Return (P0-D / P0-E) -->
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginBottom="8dp"
+                    android:text="@string/settings_group_automation"
+                    android:textColor="@color/yn_primary"
+                    android:textSize="13sp"
+                    android:textStyle="bold" />
+
+                <com.google.android.material.card.MaterialCardView
+                    style="@style/Widget.YuaNav.Card"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginBottom="14dp">
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="vertical"
+                        android:padding="8dp">
+
+                        <LinearLayout
+                            android:id="@+id/rowHuDefaultNavMode"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:background="?attr/selectableItemBackground"
+                            android:clickable="true"
+                            android:focusable="true"
+                            android:minHeight="54dp"
+                            android:orientation="vertical"
+                            android:paddingHorizontal="12dp"
+                            android:paddingVertical="8dp">
+
+                            <TextView
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:text="@string/pref_default_nav_mode"
+                                android:textColor="@color/yn_text_primary"
+                                android:textSize="15sp"
+                                android:textStyle="bold" />
+
+                            <TextView
+                                android:id="@+id/tvHuDefaultNavModeValue"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:textColor="@color/yn_primary"
+                                android:textSize="13sp"
+                                android:textStyle="bold" />
+                        </LinearLayout>
+
+                        <View android:layout_width="match_parent" android:layout_height="1dp" android:background="@color/yn_divider" />
+
+                        <LinearLayout
+                            android:id="@+id/rowHuAutoStartBle"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:background="?attr/selectableItemBackground"
+                            android:clickable="true"
+                            android:focusable="true"
+                            android:minHeight="52dp"
+                            android:orientation="vertical"
+                            android:paddingHorizontal="12dp"
+                            android:paddingVertical="8dp">
+
+                            <TextView
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:text="@string/pref_auto_start_ble"
+                                android:textColor="@color/yn_text_primary"
+                                android:textSize="15sp"
+                                android:textStyle="bold" />
+
+                            <TextView
+                                android:id="@+id/tvHuAutoStartBleValue"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:textColor="@color/yn_text_secondary"
+                                android:textSize="13sp" />
+                        </LinearLayout>
+
+                        <View android:layout_width="match_parent" android:layout_height="1dp" android:background="@color/yn_divider" />
+
+                        <LinearLayout
+                            android:id="@+id/rowHuConfirmReplace"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:background="?attr/selectableItemBackground"
+                            android:clickable="true"
+                            android:focusable="true"
+                            android:minHeight="52dp"
+                            android:orientation="vertical"
+                            android:paddingHorizontal="12dp"
+                            android:paddingVertical="8dp">
+
+                            <TextView
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:text="@string/pref_confirm_replace"
+                                android:textColor="@color/yn_text_primary"
+                                android:textSize="15sp"
+                                android:textStyle="bold" />
+
+                            <TextView
+                                android:id="@+id/tvHuConfirmReplaceValue"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:textColor="@color/yn_text_secondary"
+                                android:textSize="13sp" />
+                        </LinearLayout>
+
+                        <View android:layout_width="match_parent" android:layout_height="1dp" android:background="@color/yn_divider" />
+
+                        <LinearLayout
+                            android:id="@+id/rowHuAaPresentation"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:background="?attr/selectableItemBackground"
+                            android:clickable="true"
+                            android:focusable="true"
+                            android:minHeight="54dp"
+                            android:orientation="vertical"
+                            android:paddingHorizontal="12dp"
+                            android:paddingVertical="8dp">
+
+                            <TextView
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:text="@string/pref_aa_presentation"
+                                android:textColor="@color/yn_text_primary"
+                                android:textSize="15sp"
+                                android:textStyle="bold" />
+
+                            <TextView
+                                android:id="@+id/tvHuAaPresentationValue"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:textColor="@color/yn_text_secondary"
+                                android:textSize="13sp" />
+                        </LinearLayout>
+
+                        <View android:layout_width="match_parent" android:layout_height="1dp" android:background="@color/yn_divider" />
+
+                        <LinearLayout
+                            android:id="@+id/rowHuAaFallbackMaps"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:background="?attr/selectableItemBackground"
+                            android:clickable="true"
+                            android:focusable="true"
+                            android:minHeight="52dp"
+                            android:orientation="vertical"
+                            android:paddingHorizontal="12dp"
+                            android:paddingVertical="8dp">
+
+                            <TextView
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:text="@string/pref_aa_fallback_maps"
+                                android:textColor="@color/yn_text_primary"
+                                android:textSize="15sp"
+                                android:textStyle="bold" />
+
+                            <TextView
+                                android:id="@+id/tvHuAaFallbackMapsValue"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:textColor="@color/yn_text_secondary"
+                                android:textSize="13sp" />
+                        </LinearLayout>
+
+                        <View android:layout_width="match_parent" android:layout_height="1dp" android:background="@color/yn_divider" />
+
+                        <LinearLayout
+                            android:id="@+id/rowHuAutoReturnArrival"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:background="?attr/selectableItemBackground"
+                            android:clickable="true"
+                            android:focusable="true"
+                            android:minHeight="52dp"
+                            android:orientation="vertical"
+                            android:paddingHorizontal="12dp"
+                            android:paddingVertical="8dp">
+
+                            <TextView
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:text="@string/pref_auto_return_arrival"
+                                android:textColor="@color/yn_text_primary"
+                                android:textSize="15sp"
+                                android:textStyle="bold" />
+
+                            <TextView
+                                android:id="@+id/tvHuAutoReturnArrivalValue"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:textColor="@color/yn_text_secondary"
+                                android:textSize="13sp" />
+                        </LinearLayout>
+
+                        <View android:layout_width="match_parent" android:layout_height="1dp" android:background="@color/yn_divider" />
+
+                        <LinearLayout
+                            android:id="@+id/rowHuArrivalDelay"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:background="?attr/selectableItemBackground"
+                            android:clickable="true"
+                            android:focusable="true"
+                            android:minHeight="52dp"
+                            android:orientation="vertical"
+                            android:paddingHorizontal="12dp"
+                            android:paddingVertical="8dp">
+
+                            <TextView
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:text="@string/pref_arrival_delay"
+                                android:textColor="@color/yn_text_primary"
+                                android:textSize="15sp"
+                                android:textStyle="bold" />
+
+                            <TextView
+                                android:id="@+id/tvHuArrivalDelayValue"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:textColor="@color/yn_text_secondary"
+                                android:textSize="13sp" />
+                        </LinearLayout>
+
+                        <View android:layout_width="match_parent" android:layout_height="1dp" android:background="@color/yn_divider" />
+
+                        <LinearLayout
+                            android:id="@+id/rowHuAutoReturnCancel"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:background="?attr/selectableItemBackground"
+                            android:clickable="true"
+                            android:focusable="true"
+                            android:minHeight="52dp"
+                            android:orientation="vertical"
+                            android:paddingHorizontal="12dp"
+                            android:paddingVertical="8dp">
+
+                            <TextView
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:text="@string/pref_auto_return_cancel"
+                                android:textColor="@color/yn_text_primary"
+                                android:textSize="15sp"
+                                android:textStyle="bold" />
+
+                            <TextView
+                                android:id="@+id/tvHuAutoReturnCancelValue"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:textColor="@color/yn_text_secondary"
+                                android:textSize="13sp" />
+                        </LinearLayout>
+                    </LinearLayout>
+                </com.google.android.material.card.MaterialCardView>
+
+                <!-- Group 2: Language, Theme & Font Size -->
                 <TextView
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
@@ -93,13 +359,13 @@
                             android:background="?attr/selectableItemBackground"
                             android:clickable="true"
                             android:focusable="true"
-                            android:minHeight="56dp"
+                            android:minHeight="54dp"
                             android:orientation="vertical"
                             android:paddingHorizontal="12dp"
                             android:paddingVertical="8dp">
 
                             <TextView
-                                android:layout_width="wrap_content"
+                                android:layout_width="match_parent"
                                 android:layout_height="wrap_content"
                                 android:text="@string/pref_language"
                                 android:textColor="@color/yn_text_primary"
@@ -108,16 +374,13 @@
 
                             <TextView
                                 android:id="@+id/tvHuLanguageValue"
-                                android:layout_width="wrap_content"
+                                android:layout_width="match_parent"
                                 android:layout_height="wrap_content"
                                 android:textColor="@color/yn_text_secondary"
                                 android:textSize="13sp" />
                         </LinearLayout>
 
-                        <View
-                            android:layout_width="match_parent"
-                            android:layout_height="1dp"
-                            android:background="@color/yn_divider" />
+                        <View android:layout_width="match_parent" android:layout_height="1dp" android:background="@color/yn_divider" />
 
                         <LinearLayout
                             android:id="@+id/rowHuTheme"
@@ -126,13 +389,13 @@
                             android:background="?attr/selectableItemBackground"
                             android:clickable="true"
                             android:focusable="true"
-                            android:minHeight="56dp"
+                            android:minHeight="54dp"
                             android:orientation="vertical"
                             android:paddingHorizontal="12dp"
                             android:paddingVertical="8dp">
 
                             <TextView
-                                android:layout_width="wrap_content"
+                                android:layout_width="match_parent"
                                 android:layout_height="wrap_content"
                                 android:text="@string/pref_theme"
                                 android:textColor="@color/yn_text_primary"
@@ -141,16 +404,13 @@
 
                             <TextView
                                 android:id="@+id/tvHuThemeValue"
-                                android:layout_width="wrap_content"
+                                android:layout_width="match_parent"
                                 android:layout_height="wrap_content"
                                 android:textColor="@color/yn_text_secondary"
                                 android:textSize="13sp" />
                         </LinearLayout>
 
-                        <View
-                            android:layout_width="match_parent"
-                            android:layout_height="1dp"
-                            android:background="@color/yn_divider" />
+                        <View android:layout_width="match_parent" android:layout_height="1dp" android:background="@color/yn_divider" />
 
                         <LinearLayout
                             android:id="@+id/rowHuUiFont"
@@ -159,13 +419,13 @@
                             android:background="?attr/selectableItemBackground"
                             android:clickable="true"
                             android:focusable="true"
-                            android:minHeight="56dp"
+                            android:minHeight="54dp"
                             android:orientation="vertical"
                             android:paddingHorizontal="12dp"
                             android:paddingVertical="8dp">
 
                             <TextView
-                                android:layout_width="wrap_content"
+                                android:layout_width="match_parent"
                                 android:layout_height="wrap_content"
                                 android:text="@string/pref_ui_font"
                                 android:textColor="@color/yn_text_primary"
@@ -174,7 +434,7 @@
 
                             <TextView
                                 android:id="@+id/tvHuUiFontValue"
-                                android:layout_width="wrap_content"
+                                android:layout_width="match_parent"
                                 android:layout_height="wrap_content"
                                 android:textColor="@color/yn_text_secondary"
                                 android:textSize="13sp" />
@@ -182,6 +442,7 @@
                     </LinearLayout>
                 </com.google.android.material.card.MaterialCardView>
 
+                <!-- Group 3: Panel Font & Layout -->
                 <TextView
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
@@ -194,7 +455,8 @@
                 <com.google.android.material.card.MaterialCardView
                     style="@style/Widget.YuaNav.Card"
                     android:layout_width="match_parent"
-                    android:layout_height="wrap_content">
+                    android:layout_height="wrap_content"
+                    android:layout_marginBottom="14dp">
 
                     <LinearLayout
                         android:layout_width="match_parent"
@@ -209,13 +471,13 @@
                             android:background="?attr/selectableItemBackground"
                             android:clickable="true"
                             android:focusable="true"
-                            android:minHeight="56dp"
+                            android:minHeight="54dp"
                             android:orientation="vertical"
                             android:paddingHorizontal="12dp"
                             android:paddingVertical="8dp">
 
                             <TextView
-                                android:layout_width="wrap_content"
+                                android:layout_width="match_parent"
                                 android:layout_height="wrap_content"
                                 android:text="@string/pref_panel_font"
                                 android:textColor="@color/yn_text_primary"
@@ -224,16 +486,13 @@
 
                             <TextView
                                 android:id="@+id/tvHuPanelFontValue"
-                                android:layout_width="wrap_content"
+                                android:layout_width="match_parent"
                                 android:layout_height="wrap_content"
                                 android:textColor="@color/yn_text_secondary"
                                 android:textSize="13sp" />
                         </LinearLayout>
 
-                        <View
-                            android:layout_width="match_parent"
-                            android:layout_height="1dp"
-                            android:background="@color/yn_divider" />
+                        <View android:layout_width="match_parent" android:layout_height="1dp" android:background="@color/yn_divider" />
 
                         <LinearLayout
                             android:id="@+id/rowHuWebZoom"
@@ -242,13 +501,13 @@
                             android:background="?attr/selectableItemBackground"
                             android:clickable="true"
                             android:focusable="true"
-                            android:minHeight="62dp"
+                            android:minHeight="60dp"
                             android:orientation="vertical"
                             android:paddingHorizontal="12dp"
                             android:paddingVertical="8dp">
 
                             <TextView
-                                android:layout_width="wrap_content"
+                                android:layout_width="match_parent"
                                 android:layout_height="wrap_content"
                                 android:text="@string/pref_web_zoom"
                                 android:textColor="@color/yn_text_primary"
@@ -257,7 +516,7 @@
 
                             <TextView
                                 android:id="@+id/tvHuWebZoomValue"
-                                android:layout_width="wrap_content"
+                                android:layout_width="match_parent"
                                 android:layout_height="wrap_content"
                                 android:textColor="@color/yn_primary"
                                 android:textSize="13sp"
@@ -271,10 +530,7 @@
                                 android:textSize="11sp" />
                         </LinearLayout>
 
-                        <View
-                            android:layout_width="match_parent"
-                            android:layout_height="1dp"
-                            android:background="@color/yn_divider" />
+                        <View android:layout_width="match_parent" android:layout_height="1dp" android:background="@color/yn_divider" />
 
                         <LinearLayout
                             android:id="@+id/rowHuSplitLayout"
@@ -283,13 +539,13 @@
                             android:background="?attr/selectableItemBackground"
                             android:clickable="true"
                             android:focusable="true"
-                            android:minHeight="56dp"
+                            android:minHeight="54dp"
                             android:orientation="vertical"
                             android:paddingHorizontal="12dp"
                             android:paddingVertical="8dp">
 
                             <TextView
-                                android:layout_width="wrap_content"
+                                android:layout_width="match_parent"
                                 android:layout_height="wrap_content"
                                 android:text="@string/pref_split_layout"
                                 android:textColor="@color/yn_text_primary"
@@ -298,16 +554,13 @@
 
                             <TextView
                                 android:id="@+id/tvHuSplitValue"
-                                android:layout_width="wrap_content"
+                                android:layout_width="match_parent"
                                 android:layout_height="wrap_content"
                                 android:textColor="@color/yn_text_secondary"
                                 android:textSize="13sp" />
                         </LinearLayout>
 
-                        <View
-                            android:layout_width="match_parent"
-                            android:layout_height="1dp"
-                            android:background="@color/yn_divider" />
+                        <View android:layout_width="match_parent" android:layout_height="1dp" android:background="@color/yn_divider" />
 
                         <com.google.android.material.button.MaterialButton
                             android:id="@+id/btnHuResetDefaults"
@@ -321,14 +574,93 @@
                 </com.google.android.material.card.MaterialCardView>
             </LinearLayout>
 
-            <!-- Right Settings Column: Connection, Pairing, Embedding Probe & Private Updater -->
+            <!-- Right Column: Open Headunit Real IPC Settings, Connection & Public Updater -->
             <LinearLayout
+                android:id="@+id/settingsRightColumn"
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_marginStart="10dp"
                 android:layout_weight="1"
                 android:orientation="vertical">
 
+                <!-- Group 4: Open Headunit Real Settings Integration (P0-B / P0-C) -->
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginBottom="8dp"
+                    android:text="@string/settings_group_ohu_ipc"
+                    android:textColor="@color/yn_primary"
+                    android:textSize="13sp"
+                    android:textStyle="bold" />
+
+                <com.google.android.material.card.MaterialCardView
+                    style="@style/Widget.YuaNav.Card"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginBottom="14dp">
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="vertical"
+                        android:padding="12dp">
+
+                        <TextView
+                            android:id="@+id/tvOhuIntegrationStatus"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:text="@string/ohu_status_not_installed"
+                            android:textColor="@color/yn_text_primary"
+                            android:textSize="13sp"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="4dp"
+                            android:layout_marginBottom="8dp"
+                            android:text="@string/ohu_scale_disclosure"
+                            android:textColor="@color/yn_text_tertiary"
+                            android:textSize="11sp" />
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/btnOhuSync"
+                            style="@style/Widget.YuaNav.Button.Outlined"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:minHeight="46dp"
+                            android:text="@string/ohu_sync_btn" />
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/btnOhuConfigure"
+                            style="@style/Widget.YuaNav.Button.Tonal"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="8dp"
+                            android:minHeight="48dp"
+                            android:text="@string/ohu_configure_btn" />
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/btnOhuNightLive"
+                            style="@style/Widget.Material3.Button.TextButton"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:gravity="start|center_vertical"
+                            android:minHeight="44dp"
+                            android:text="@string/ohu_night_live_btn" />
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/btnOhuOpenApp"
+                            style="@style/Widget.Material3.Button.TextButton"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:gravity="start|center_vertical"
+                            android:minHeight="44dp"
+                            android:text="@string/ohu_open_app_btn" />
+                    </LinearLayout>
+                </com.google.android.material.card.MaterialCardView>
+
+                <!-- Group 5: Connection & Diagnostics -->
                 <TextView
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
@@ -356,7 +688,7 @@
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
                             android:gravity="start|center_vertical"
-                            android:minHeight="48dp"
+                            android:minHeight="46dp"
                             android:text="@string/pref_manage_peers" />
 
                         <com.google.android.material.button.MaterialButton
@@ -365,7 +697,7 @@
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
                             android:gravity="start|center_vertical"
-                            android:minHeight="48dp"
+                            android:minHeight="46dp"
                             android:text="@string/pref_lan_fallback" />
 
                         <com.google.android.material.button.MaterialButton
@@ -374,7 +706,7 @@
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
                             android:gravity="start|center_vertical"
-                            android:minHeight="48dp"
+                            android:minHeight="46dp"
                             android:text="@string/pref_env_matrix" />
 
                         <com.google.android.material.button.MaterialButton
@@ -383,7 +715,7 @@
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
                             android:gravity="start|center_vertical"
-                            android:minHeight="48dp"
+                            android:minHeight="46dp"
                             android:text="@string/pref_embedding_poc" />
 
                         <com.google.android.material.button.MaterialButton
@@ -392,7 +724,7 @@
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
                             android:gravity="start|center_vertical"
-                            android:minHeight="48dp"
+                            android:minHeight="46dp"
                             android:text="@string/pref_open_web_backup" />
 
                         <com.google.android.material.button.MaterialButton
@@ -401,11 +733,12 @@
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
                             android:gravity="start|center_vertical"
-                            android:minHeight="48dp"
+                            android:minHeight="46dp"
                             android:text="@string/pref_diagnostics" />
                     </LinearLayout>
                 </com.google.android.material.card.MaterialCardView>
 
+                <!-- Group 6: Public Updates & About -->
                 <TextView
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
@@ -441,7 +774,7 @@
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
                             android:layout_marginTop="12dp"
-                            android:text="YuaNav Headunit v0.1.0-alpha.4 (versionCode 4)\nAGPL-3.0-only · com.yuanav.headunit"
+                            android:text="YuaNav Headunit v0.1.0-alpha.5 (versionCode 5)\nAGPL-3.0-only · com.yuanav.headunit"
                             android:textColor="@color/yn_text_secondary"
                             android:textSize="12sp" />
                     </LinearLayout>

@@ -4,6 +4,7 @@
  */
 package com.yuanav.headunit
 
+import android.app.ActivityOptions
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -13,6 +14,7 @@ import android.content.Intent
 import android.os.Build
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
+import com.yuanav.navigation.NavigationCoordinator
 import com.yuanav.protocol.ProtocolCrypto
 import com.yuanav.protocol.ShareLinkPayload
 import com.yuanav.transport.ble.AndroidKeystorePeerStore
@@ -36,14 +38,17 @@ class HeadunitLinkReceiverService : Service() {
         const val ACTION_STOP_LAN_FALLBACK = "com.yuanav.headunit.STOP_LAN_FALLBACK"
         const val ACTION_REFRESH_LOCALE = "com.yuanav.headunit.REFRESH_LOCALE"
         const val ACTION_INCOMING_SHARE_LINK = "com.yuanav.headunit.INCOMING_SHARE_LINK"
+        const val ACTION_RETURN_HOME = "com.yuanav.headunit.RETURN_HOME"
         const val EXTRA_RAW_TEXT = "raw_text"
         const val EXTRA_RAW_URL = "raw_url"
         const val EXTRA_PEER_ID = "peer_id"
+        const val EXTRA_MESSAGE_ID = "message_id"
 
         private const val CHANNEL_SERVICE = "yuanav_receiver_service"
         private const val CHANNEL_LINKS = "yuanav_incoming_links"
         private const val NOTIF_SERVICE_ID = 1001
         private const val NOTIF_LINK_ID = 1002
+        private const val NOTIF_RETURN_ID = 1003
 
         @Volatile
         var isForegroundUiVisible: Boolean = false
@@ -55,13 +60,58 @@ class HeadunitLinkReceiverService : Service() {
         var currentTransportStatus: String = "BLE v2"
 
         @Volatile
-        var onLinkEventListener: ((rawText: String, rawUrl: String?, peerIdentityId: String) -> Unit)? = null
+        var onLinkEventListener: ((messageId: String, rawText: String, rawUrl: String?, peerIdentityId: String) -> Unit)? = null
 
         @Volatile
         var onPairingRequestListener: ((peerIdentityId: String, peerName: String, sasCode: String, decide: (Boolean) -> Unit) -> Unit)? = null
 
         @Volatile
         var onTransportStatusListener: ((BleLinkUiState, String) -> Unit)? = null
+
+        /**
+         * Posts a BAL-compliant notification allowing safe 1-tap return to YuaNav standby when
+         * Android 10-17 restricts background Activity launch from external Google Maps / AA.
+         */
+        fun postReturnToYuaNavNotification(context: Context, reason: NavigationCoordinator.ReturnReason) {
+            val store = YuaNavAppearanceStore(context)
+            val lctx = store.localizedContext(context)
+            val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            nm.createNotificationChannel(
+                NotificationChannel(
+                    CHANNEL_LINKS,
+                    lctx.getString(R.string.notif_channel_links),
+                    NotificationManager.IMPORTANCE_HIGH
+                )
+            )
+            val returnIntent = Intent(context, HeadunitMainActivity::class.java).apply {
+                action = ACTION_RETURN_HOME
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+            }
+            val piFlags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            val pendingIntent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                val opts = ActivityOptions.makeBasic()
+                    .setPendingIntentBackgroundActivityStartMode(ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED)
+                    .toBundle()
+                PendingIntent.getActivity(context, 2003, returnIntent, piFlags, opts)
+            } else {
+                PendingIntent.getActivity(context, 2003, returnIntent, piFlags)
+            }
+            val title = if (reason == NavigationCoordinator.ReturnReason.ARRIVED) {
+                lctx.getString(R.string.notif_arrived_title)
+            } else {
+                lctx.getString(R.string.notif_return_title)
+            }
+            val body = lctx.getString(R.string.notif_return_body)
+            val notif = NotificationCompat.Builder(context, CHANNEL_LINKS)
+                .setSmallIcon(R.drawable.ic_yuanav_launcher)
+                .setContentTitle(title)
+                .setContentText(body)
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setAutoCancel(true)
+                .setContentIntent(pendingIntent)
+                .build()
+            nm.notify(NOTIF_RETURN_ID, notif)
+        }
     }
 
     private lateinit var identityStore: LocalDeviceIdentityStore
@@ -203,24 +253,33 @@ class HeadunitLinkReceiverService : Service() {
     }
 
     private fun deliverIncomingShareLink(peerId: String, payload: ShareLinkPayload) {
+        val messageId = "${peerId}:${payload.sentAtEpochMs}:${payload.rawUrl ?: payload.rawText.hashCode()}"
         if (isForegroundUiVisible && onLinkEventListener != null) {
-            onLinkEventListener?.invoke(payload.rawText, payload.rawUrl, peerId)
+            onLinkEventListener?.invoke(messageId, payload.rawText, payload.rawUrl, peerId)
         } else {
-            postIncomingLinkNotification(peerId, payload)
+            postIncomingLinkNotification(messageId, peerId, payload)
         }
     }
 
-    private fun postIncomingLinkNotification(peerId: String, payload: ShareLinkPayload) {
+    private fun postIncomingLinkNotification(messageId: String, peerId: String, payload: ShareLinkPayload) {
         val lctx = localizedCtx()
         val openIntent = Intent(this, HeadunitMainActivity::class.java).apply {
             action = ACTION_INCOMING_SHARE_LINK
+            putExtra(EXTRA_MESSAGE_ID, messageId)
             putExtra(EXTRA_RAW_TEXT, payload.rawText)
             putExtra(EXTRA_RAW_URL, payload.rawUrl)
             putExtra(EXTRA_PEER_ID, peerId)
-            addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
         }
         val piFlags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        val pendingIntent = PendingIntent.getActivity(this, 2001, openIntent, piFlags)
+        val pendingIntent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            val opts = ActivityOptions.makeBasic()
+                .setPendingIntentBackgroundActivityStartMode(ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED)
+                .toBundle()
+            PendingIntent.getActivity(this, 2001, openIntent, piFlags, opts)
+        } else {
+            PendingIntent.getActivity(this, 2001, openIntent, piFlags)
+        }
 
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         val notif = NotificationCompat.Builder(this, CHANNEL_LINKS)

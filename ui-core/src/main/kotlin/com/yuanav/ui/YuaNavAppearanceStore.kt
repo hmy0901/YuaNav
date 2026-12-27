@@ -40,7 +40,8 @@ enum class AppThemeOption(val nightMode: Int) {
 enum class UiFontScaleOption(val multiplier: Float, val percent: Int) {
     STANDARD(1.0f, 100),
     LARGE(1.25f, 125),
-    EXTRA_LARGE(1.50f, 150);
+    EXTRA_LARGE(1.50f, 150),
+    SUPER_LARGE(2.00f, 200);
 
     companion object {
         fun fromName(name: String?): UiFontScaleOption =
@@ -123,6 +124,65 @@ class YuaNavAppearanceStore(
             prefs.edit().putBoolean(KEY_WEB_DESKTOP_LAYOUT, value).commit()
         }
 
+    // --- v0.1.0-alpha.5 Headunit Navigation Mode, Auto-Launch & Arrival Lifecycle Preferences ---
+
+    var defaultNavigationModeName: String
+        get() = prefs.getString(KEY_DEFAULT_NAV_MODE, "AA_SELF_MODE") ?: "AA_SELF_MODE"
+        set(value) {
+            prefs.edit().putString(KEY_DEFAULT_NAV_MODE, value).commit()
+        }
+
+    var autoStartOnBleReceive: Boolean
+        get() = prefs.getBoolean(KEY_AUTO_START_ON_BLE, true)
+        set(value) {
+            prefs.edit().putBoolean(KEY_AUTO_START_ON_BLE, value).commit()
+        }
+
+    var confirmReplaceWhileNavigating: Boolean
+        get() = prefs.getBoolean(KEY_CONFIRM_REPLACE_NAV, true)
+        set(value) {
+            prefs.edit().putBoolean(KEY_CONFIRM_REPLACE_NAV, value).commit()
+        }
+
+    var fallbackToNativeMapsOnAaFailure: Boolean
+        get() = prefs.getBoolean(KEY_FALLBACK_MAPS_ON_AA_FAIL, false)
+        set(value) {
+            prefs.edit().putBoolean(KEY_FALLBACK_MAPS_ON_AA_FAIL, value).commit()
+        }
+
+    var aaLaunchPresentationName: String
+        get() = prefs.getString(KEY_AA_LAUNCH_PRESENTATION, "SPLIT_SCREEN_ADJACENT") ?: "SPLIT_SCREEN_ADJACENT"
+        set(value) {
+            prefs.edit().putString(KEY_AA_LAUNCH_PRESENTATION, value).commit()
+        }
+
+    var autoReturnHomeOnArrival: Boolean
+        get() = prefs.getBoolean(KEY_AUTO_RETURN_ON_ARRIVAL, true)
+        set(value) {
+            prefs.edit().putBoolean(KEY_AUTO_RETURN_ON_ARRIVAL, value).commit()
+        }
+
+    var arrivalReturnDelaySeconds: Int
+        get() = prefs.getInt(KEY_ARRIVAL_RETURN_DELAY_SEC, 3).let {
+            if (it in setOf(0, 3, 5, 10)) it else 3
+        }
+        set(value) {
+            val safe = if (value in setOf(0, 3, 5, 10)) value else 3
+            prefs.edit().putInt(KEY_ARRIVAL_RETURN_DELAY_SEC, safe).commit()
+        }
+
+    var autoReturnHomeOnManualCancel: Boolean
+        get() = prefs.getBoolean(KEY_AUTO_RETURN_ON_CANCEL, true)
+        set(value) {
+            prefs.edit().putBoolean(KEY_AUTO_RETURN_ON_CANCEL, value).commit()
+        }
+
+    var aaDisplayScalePresetName: String
+        get() = prefs.getString(KEY_AA_DISPLAY_SCALE_PRESET, "LARGE_150") ?: "LARGE_150"
+        set(value) {
+            prefs.edit().putString(KEY_AA_DISPLAY_SCALE_PRESET, value).commit()
+        }
+
     fun applyThemeAndLocale(applyLocaleNow: Boolean = true) {
         if (AppCompatDelegate.getDefaultNightMode() != theme.nightMode) {
             AppCompatDelegate.setDefaultNightMode(theme.nightMode)
@@ -163,6 +223,15 @@ class YuaNavAppearanceStore(
             .putInt(KEY_WEB_TEXT_ZOOM, 125)
             .putString(KEY_HEADUNIT_LAYOUT, HeadunitLayoutOption.SPLIT_65_35.name)
             .putBoolean(KEY_WEB_DESKTOP_LAYOUT, false)
+            .putString(KEY_DEFAULT_NAV_MODE, "AA_SELF_MODE")
+            .putBoolean(KEY_AUTO_START_ON_BLE, true)
+            .putBoolean(KEY_CONFIRM_REPLACE_NAV, true)
+            .putBoolean(KEY_FALLBACK_MAPS_ON_AA_FAIL, false)
+            .putString(KEY_AA_LAUNCH_PRESENTATION, "SPLIT_SCREEN_ADJACENT")
+            .putBoolean(KEY_AUTO_RETURN_ON_ARRIVAL, true)
+            .putInt(KEY_ARRIVAL_RETURN_DELAY_SEC, 3)
+            .putBoolean(KEY_AUTO_RETURN_ON_CANCEL, true)
+            .putString(KEY_AA_DISPLAY_SCALE_PRESET, "LARGE_150")
             .commit()
         applyThemeAndLocale(applyLocaleNow = true)
     }
@@ -192,5 +261,14 @@ class YuaNavAppearanceStore(
         private const val KEY_WEB_TEXT_ZOOM = "pref_web_text_zoom"
         private const val KEY_HEADUNIT_LAYOUT = "pref_headunit_layout"
         private const val KEY_WEB_DESKTOP_LAYOUT = "pref_web_desktop_layout"
+        private const val KEY_DEFAULT_NAV_MODE = "pref_default_nav_mode"
+        private const val KEY_AUTO_START_ON_BLE = "pref_auto_start_on_ble"
+        private const val KEY_CONFIRM_REPLACE_NAV = "pref_confirm_replace_nav"
+        private const val KEY_FALLBACK_MAPS_ON_AA_FAIL = "pref_fallback_maps_on_aa_fail"
+        private const val KEY_AA_LAUNCH_PRESENTATION = "pref_aa_launch_presentation"
+        private const val KEY_AUTO_RETURN_ON_ARRIVAL = "pref_auto_return_on_arrival"
+        private const val KEY_ARRIVAL_RETURN_DELAY_SEC = "pref_arrival_return_delay_sec"
+        private const val KEY_AUTO_RETURN_ON_CANCEL = "pref_auto_return_on_cancel"
+        private const val KEY_AA_DISPLAY_SCALE_PRESET = "pref_aa_display_scale_preset"
     }
 }

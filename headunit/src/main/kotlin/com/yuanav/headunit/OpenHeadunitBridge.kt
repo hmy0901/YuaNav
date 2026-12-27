@@ -4,62 +4,78 @@
  */
 package com.yuanav.headunit
 
+import android.app.Activity
 import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.net.Uri
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
 import androidx.core.content.ContextCompat
 import com.yuanav.backend.GoogleMapsIntentHandoffProvider
 import com.yuanav.backend.HeadunitEnvironmentPolicy
 import com.yuanav.backend.OpenHeadunitNavContract
+import com.yuanav.backend.OpenHeadunitSettingsContract
 import com.yuanav.linkresolver.ResolvedDestination
 
 /**
- * Route D External Interop Bridge for Local On-Device Android Auto Self-Mode via Open Headunit.
+ * Route C/D External Interop Bridge for Local On-Device Android Auto Self-Mode via Open Headunit.
  *
- * Architectural Honesty & Security:
- * - Strictly invokes ONLY Open Headunit's documented public automation receiver & loopback (127.0.0.1)
- *   commands — NEVER exposes Headunit Server to LAN, NEVER embeds Google private keys or proprietary APKs.
- * - Requires user-installed GMS + Google Maps + Android Auto + Open Headunit on the headunit/tablet.
- * - Explicitly distinguishes this Route D Local AA Self-Mode fallback from non-existent standalone AA UI.
+ * v0.1.0-alpha.5 upgrades (ADR-012):
+ * - Supports `no_ui=true` + `FLAG_ACTIVITY_LAUNCH_ADJACENT` on Open Headunit's exported, resizeable
+ *   `AapProjectionActivity` so YuaNav's native large-font panel stays visible side-by-side on
+ *   multi-window tablets/headunits instead of Open Headunit taking over full screen.
+ * - Integrates Open Headunit's official public `AutomationReceiver` ordered-broadcast APIs
+ *   (`ACTION_QUERY_STATE`, `ACTION_GET_SETTINGS`, `ACTION_SET_SETTINGS`, `ACTION_SET_NIGHT_MODE`,
+ *   `ACTION_RESTART_AUDIO`) using strictly allowlisted safe keys (ZERO private storage access,
+ *   ZERO credential keys, ZERO Google private keys or proprietary APKs).
  */
 object OpenHeadunitBridge {
     private const val TAG = "YuaNavAaBridge"
     const val OPEN_HEADUNIT_GITHUB_URL = "https://github.com/andreknieriem/open-headunit/releases"
     const val ANDROID_AUTO_PLAY_URL = "https://play.google.com/store/apps/details?id=com.google.android.projection.gearhead"
     const val GOOGLE_MAPS_PLAY_URL = "https://play.google.com/store/apps/details?id=com.google.android.apps.maps"
+    const val PROJECTION_ACTIVITY_CLASS = "com.andrerinas.openheadunit.aap.AapProjectionActivity"
 
     enum class LaunchOutcome {
         TRIGGERED_AUTOMATION_BROADCAST,
+        TRIGGERED_SPLIT_ADJACENT,
         TRIGGERED_DEEP_LINK,
         NOT_INSTALLED,
         FAILED
     }
 
+    private fun automationIntent(action: String): Intent = Intent(action).apply {
+        component = ComponentName(
+            OpenHeadunitNavContract.PACKAGE_NAME,
+            OpenHeadunitNavContract.AUTOMATION_RECEIVER_CLASS
+        )
+    }
+
     fun startLocalSelfMode(
         context: Context,
-        aaLaunchPath: HeadunitEnvironmentPolicy.AaSelfModeLaunchPath
+        aaLaunchPath: HeadunitEnvironmentPolicy.AaSelfModeLaunchPath,
+        noUi: Boolean = false
     ): LaunchOutcome {
         val useLoopback5277 = aaLaunchPath == HeadunitEnvironmentPolicy.AaSelfModeLaunchPath.HEADUNIT_SERVER_LOOPBACK_5277
-        val broadcast = Intent(
+        val broadcast = automationIntent(
             if (useLoopback5277) OpenHeadunitNavContract.ACTION_CONNECT
             else OpenHeadunitNavContract.ACTION_START_SELF_MODE
         ).apply {
-            component = ComponentName(
-                OpenHeadunitNavContract.PACKAGE_NAME,
-                OpenHeadunitNavContract.AUTOMATION_RECEIVER_CLASS
-            )
             if (useLoopback5277) {
                 // Strictly loopback 127.0.0.1 — NEVER LAN
                 putExtra(OpenHeadunitNavContract.EXTRA_IP, OpenHeadunitNavContract.LOOPBACK_IP)
             }
+            if (noUi) {
+                putExtra(OpenHeadunitNavContract.EXTRA_NO_UI, true)
+            }
         }
         return try {
             context.sendBroadcast(broadcast)
-            Log.i(TAG, "Sent Open Headunit loopback Self-Mode command (path=$aaLaunchPath)")
+            Log.i(TAG, "Sent Open Headunit loopback Self-Mode command (path=$aaLaunchPath, noUi=$noUi)")
             LaunchOutcome.TRIGGERED_AUTOMATION_BROADCAST
         } catch (e: Exception) {
             Log.w(TAG, "Automation broadcast failed, trying deep link: ${e.message}")
@@ -80,15 +96,27 @@ object OpenHeadunitBridge {
         }
     }
 
-    fun raiseProjection(context: Context): Boolean {
-        val broadcast = Intent(OpenHeadunitNavContract.ACTION_RAISE_PROJECTION).apply {
-            component = ComponentName(
-                OpenHeadunitNavContract.PACKAGE_NAME,
-                OpenHeadunitNavContract.AUTOMATION_RECEIVER_CLASS
-            )
+    /**
+     * Launches Open Headunit's exported, resizeable `AapProjectionActivity` in adjacent split-screen
+     * so YuaNav's native large-font panel remains simultaneously visible on multi-window devices.
+     */
+    fun launchProjectionAdjacentSplit(context: Context): Boolean {
+        val intent = Intent().apply {
+            component = ComponentName(OpenHeadunitNavContract.PACKAGE_NAME, PROJECTION_ACTIVITY_CLASS)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT)
         }
         return try {
-            context.sendBroadcast(broadcast)
+            context.startActivity(intent)
+            true
+        } catch (e: Exception) {
+            Log.w(TAG, "Adjacent AapProjectionActivity launch failed: ${e.message}")
+            false
+        }
+    }
+
+    fun raiseProjection(context: Context): Boolean {
+        return try {
+            context.sendBroadcast(automationIntent(OpenHeadunitNavContract.ACTION_RAISE_PROJECTION))
             true
         } catch (_: Exception) {
             false
@@ -96,39 +124,170 @@ object OpenHeadunitBridge {
     }
 
     fun querySessionState(context: Context) {
-        val broadcast = Intent(OpenHeadunitNavContract.ACTION_QUERY_STATE).apply {
-            component = ComponentName(
-                OpenHeadunitNavContract.PACKAGE_NAME,
-                OpenHeadunitNavContract.AUTOMATION_RECEIVER_CLASS
-            )
-        }
         try {
-            context.sendBroadcast(broadcast)
+            context.sendBroadcast(automationIntent(OpenHeadunitNavContract.ACTION_QUERY_STATE))
         } catch (_: Exception) {
         }
     }
 
     fun stopSelfMode(context: Context) {
-        val broadcast = Intent(OpenHeadunitNavContract.ACTION_DISCONNECT).apply {
-            component = ComponentName(
-                OpenHeadunitNavContract.PACKAGE_NAME,
-                OpenHeadunitNavContract.AUTOMATION_RECEIVER_CLASS
+        try {
+            context.sendBroadcast(automationIntent(OpenHeadunitNavContract.ACTION_DISCONNECT))
+        } catch (_: Exception) {
+        }
+    }
+
+    fun setNightModeLive(context: Context, mode: OpenHeadunitSettingsContract.AaNightMode): Boolean {
+        return try {
+            context.sendBroadcast(
+                automationIntent(OpenHeadunitSettingsContract.ACTION_SET_NIGHT_MODE).apply {
+                    putExtra(OpenHeadunitSettingsContract.EXTRA_STATE, mode.liveStateString)
+                }
             )
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    fun restartAudioPipeline(context: Context): Boolean {
+        return try {
+            context.sendBroadcast(automationIntent(OpenHeadunitSettingsContract.ACTION_RESTART_AUDIO))
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    /**
+     * Queries live Open Headunit build/connection state via official ordered broadcast.
+     */
+    fun queryLiveState(
+        context: Context,
+        onResult: (OpenHeadunitSettingsContract.QueryStateReply) -> Unit
+    ) {
+        val handler = Handler(Looper.getMainLooper())
+        try {
+            context.sendOrderedBroadcast(
+                automationIntent(OpenHeadunitNavContract.ACTION_QUERY_STATE),
+                null,
+                object : BroadcastReceiver() {
+                    override fun onReceive(ctx: Context?, intent: Intent?) {
+                        val reply = OpenHeadunitSettingsContract.parseQueryStateReply(resultData)
+                        handler.post { onResult(reply) }
+                    }
+                },
+                handler,
+                Activity.RESULT_OK,
+                null,
+                null
+            )
+        } catch (e: Exception) {
+            handler.post {
+                onResult(
+                    OpenHeadunitSettingsContract.QueryStateReply(
+                        false, null, null, null, null, false, null, e.message ?: "Send failed"
+                    )
+                )
+            }
+        }
+    }
+
+    /**
+     * Reads Open Headunit's current allowlisted settings via official `ACTION_GET_SETTINGS` ordered broadcast.
+     * Requires user opt-in "Allow external configuration" in Open Headunit Settings; cleanly reports
+     * `externalConfigEnabled=false` if disabled.
+     */
+    fun readSettings(
+        context: Context,
+        onResult: (OpenHeadunitSettingsContract.GetSettingsReply) -> Unit
+    ) {
+        val handler = Handler(Looper.getMainLooper())
+        try {
+            context.sendOrderedBroadcast(
+                automationIntent(OpenHeadunitSettingsContract.ACTION_GET_SETTINGS),
+                null,
+                object : BroadcastReceiver() {
+                    override fun onReceive(ctx: Context?, intent: Intent?) {
+                        val reply = OpenHeadunitSettingsContract.parseGetSettingsReply(resultData)
+                        handler.post { onResult(reply) }
+                    }
+                },
+                handler,
+                Activity.RESULT_OK,
+                null,
+                null
+            )
+        } catch (e: Exception) {
+            handler.post {
+                onResult(
+                    OpenHeadunitSettingsContract.GetSettingsReply(
+                        false, false, null, e.message ?: "Read settings failed"
+                    )
+                )
+            }
+        }
+    }
+
+    /**
+     * Applies strictly allowlisted safe driving settings via Open Headunit's official `ACTION_SET_SETTINGS`.
+     */
+    fun applySettings(
+        context: Context,
+        config: OpenHeadunitSettingsContract.OpenHeadunitConfig,
+        onResult: (OpenHeadunitSettingsContract.SetSettingsReply) -> Unit
+    ) {
+        val handler = Handler(Looper.getMainLooper())
+        val json = OpenHeadunitSettingsContract.buildSetSettingsJson(config)
+        if (!OpenHeadunitSettingsContract.isPayloadStrictlyAllowlisted(json)) {
+            handler.post {
+                onResult(
+                    OpenHeadunitSettingsContract.SetSettingsReply(
+                        false, false, 0, 0, false, "Blocked non-allowlisted setting key"
+                    )
+                )
+            }
+            return
         }
         try {
-            context.sendBroadcast(broadcast)
-        } catch (_: Exception) {
+            val intent = automationIntent(OpenHeadunitSettingsContract.ACTION_SET_SETTINGS).apply {
+                putExtra(OpenHeadunitSettingsContract.EXTRA_JSON, json)
+            }
+            context.sendOrderedBroadcast(
+                intent,
+                null,
+                object : BroadcastReceiver() {
+                    override fun onReceive(ctx: Context?, i: Intent?) {
+                        val reply = OpenHeadunitSettingsContract.parseSetSettingsReply(resultData)
+                        handler.post { onResult(reply) }
+                    }
+                },
+                handler,
+                Activity.RESULT_OK,
+                null,
+                null
+            )
+        } catch (e: Exception) {
+            handler.post {
+                onResult(
+                    OpenHeadunitSettingsContract.SetSettingsReply(
+                        false, false, 0, 0, false, e.message ?: "Apply settings failed"
+                    )
+                )
+            }
         }
     }
 
     /**
      * Triggers local headunit Google Maps GPS navigation for [destination] (survives phone offline/off)
-     * and then requests Open Headunit Self-Mode projection so Maps appears in AA Car UI.
+     * and starts Open Headunit Self-Mode. When [preferAdjacentSplit] is true, passes `no_ui=true` and
+     * launches `AapProjectionActivity` in adjacent split-screen so YuaNav stays visible simultaneously.
      */
     fun launchLocalDestinationInAaSelfMode(
         context: Context,
         destination: ResolvedDestination?,
-        aaLaunchPath: HeadunitEnvironmentPolicy.AaSelfModeLaunchPath
+        aaLaunchPath: HeadunitEnvironmentPolicy.AaSelfModeLaunchPath,
+        preferAdjacentSplit: Boolean = true
     ): LaunchOutcome {
         if (destination != null) {
             val navUri = Uri.parse(GoogleMapsIntentHandoffProvider.buildNavigationUri(destination))
@@ -142,7 +301,38 @@ object OpenHeadunitBridge {
                 Log.w(TAG, "Local Google Maps launch failed before Self-Mode: ${e.message}")
             }
         }
-        return startLocalSelfMode(context, aaLaunchPath)
+        val outcome = startLocalSelfMode(context, aaLaunchPath, noUi = preferAdjacentSplit)
+        if (preferAdjacentSplit && outcome == LaunchOutcome.TRIGGERED_AUTOMATION_BROADCAST) {
+            if (launchProjectionAdjacentSplit(context)) {
+                return LaunchOutcome.TRIGGERED_SPLIT_ADJACENT
+            }
+        }
+        return outcome
+    }
+
+    fun openOpenHeadunitSettings(context: Context): Boolean {
+        val direct = Intent().apply {
+            component = ComponentName(
+                OpenHeadunitNavContract.PACKAGE_NAME,
+                "com.andrerinas.openheadunit.main.SettingsActivity"
+            )
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        return try {
+            context.startActivity(direct)
+            true
+        } catch (_: Exception) {
+            val launcher = context.packageManager.getLaunchIntentForPackage(OpenHeadunitNavContract.PACKAGE_NAME)
+                ?.apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
+            try {
+                if (launcher != null) {
+                    context.startActivity(launcher)
+                    true
+                } else false
+            } catch (_: Exception) {
+                false
+            }
+        }
     }
 
     fun openAndroidAutoSettings(context: Context): Boolean {
@@ -175,7 +365,7 @@ object OpenHeadunitBridge {
     fun registerTelemetryReceiver(
         context: Context,
         onTelemetry: (OpenHeadunitNavContract.StructuredAaTelemetry?) -> Unit,
-        onSessionState: (String) -> Unit
+        onSessionState: (OpenHeadunitNavContract.SessionStatePayload) -> Unit
     ): BroadcastReceiver {
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(ctx: Context?, intent: Intent?) {
@@ -198,13 +388,16 @@ object OpenHeadunitBridge {
                             estimatedArrivalRaw = intent.getStringExtra(OpenHeadunitNavContract.EXTRA_ESTIMATED_ARRIVAL),
                             receivedAtEpochMs = System.currentTimeMillis()
                         )
-                        onTelemetry(if (parsed.isStopSignal) null else parsed)
+                        onTelemetry(parsed)
                     }
                     OpenHeadunitNavContract.ACTION_SESSION_STATE -> {
-                        val state = intent.getStringExtra(OpenHeadunitNavContract.EXTRA_SESSION_STATE)
-                            ?.trim()
-                            ?.takeIf { it.isNotEmpty() } ?: "UNKNOWN"
-                        onSessionState(state)
+                        val payload = OpenHeadunitNavContract.parseSessionState(
+                            stateRaw = intent.getStringExtra(OpenHeadunitNavContract.EXTRA_SESSION_STATE),
+                            transportRaw = intent.getStringExtra(OpenHeadunitNavContract.EXTRA_SESSION_TRANSPORT),
+                            reasonRaw = intent.getStringExtra(OpenHeadunitNavContract.EXTRA_SESSION_REASON),
+                            uptimeMsRaw = intent.getLongExtra(OpenHeadunitNavContract.EXTRA_SESSION_UPTIME_MS, 0L)
+                        )
+                        onSessionState(payload)
                     }
                 }
             }

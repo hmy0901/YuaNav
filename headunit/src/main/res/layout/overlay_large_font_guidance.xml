@@ -2,19 +2,20 @@
 <com.google.android.material.card.MaterialCardView
     xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:id="@+id/overlayCardRoot"
     android:layout_width="wrap_content"
     android:layout_height="wrap_content"
-    android:maxWidth="340dp"
-    app:cardBackgroundColor="#E6163963"
+    app:cardBackgroundColor="#F0102A4A"
     app:cardCornerRadius="18dp"
-    app:cardElevation="6dp"
+    app:cardElevation="8dp"
     app:strokeColor="#60A5FA"
     app:strokeWidth="1.5dp">
 
     <LinearLayout
+        android:id="@+id/overlayContentContainer"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:minWidth="230dp"
+        android:minWidth="240dp"
         android:orientation="vertical"
         android:padding="14dp">
 
@@ -29,8 +30,24 @@
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
+                android:ellipsize="end"
+                android:maxLines="1"
                 android:text="@string/mode_companion_short"
                 android:textColor="#BAE6FD"
+                android:textSize="11sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/btnOverlayReturn"
+                android:layout_width="wrap_content"
+                android:layout_height="32dp"
+                android:layout_marginEnd="6dp"
+                android:background="@drawable/bg_yn_pill"
+                android:backgroundTint="#1E3A5F"
+                android:gravity="center"
+                android:paddingHorizontal="10dp"
+                android:text="@string/btn_overlay_return_yuanav"
+                android:textColor="#E0F2FE"
                 android:textSize="11sp"
                 android:textStyle="bold" />
 
@@ -48,6 +65,7 @@
             android:id="@+id/tvOverlayDistance"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
             android:text="@string/value_unknown"
             android:textColor="#FFFFFF"
             android:textSize="28sp"
@@ -58,7 +76,7 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:ellipsize="end"
-            android:maxLines="2"
+            android:maxLines="3"
             android:text="@string/companion_waiting_short"
             android:textColor="#E0F2FE"
             android:textSize="17sp"
@@ -69,6 +87,8 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginTop="4dp"
+            android:ellipsize="end"
+            android:maxLines="2"
             android:textColor="#93C5FD"
             android:textSize="12sp" />
     </LinearLayout>

@@ -65,6 +65,28 @@ object OpenHeadunitNavContract {
     const val EXTRA_ESTIMATED_ARRIVAL = "estimated_arrival"
 
     const val EXTRA_SESSION_STATE = "state"
+    const val EXTRA_SESSION_TRANSPORT = "transport"
+    const val EXTRA_SESSION_REASON = "reason"
+    const val EXTRA_SESSION_UPTIME_MS = "uptime_ms"
+
+    data class SessionStatePayload(
+        val state: String,
+        val transport: String?,
+        val reason: String?,
+        val uptimeMs: Long
+    )
+
+    fun parseSessionState(
+        stateRaw: String?,
+        transportRaw: String?,
+        reasonRaw: String?,
+        uptimeMsRaw: Long
+    ): SessionStatePayload = SessionStatePayload(
+        state = stateRaw?.trim()?.takeIf { it.isNotEmpty() } ?: "unknown",
+        transport = transportRaw?.trim()?.takeIf { it.isNotEmpty() },
+        reason = reasonRaw?.trim()?.takeIf { it.isNotEmpty() },
+        uptimeMs = uptimeMsRaw.coerceAtLeast(0L)
+    )
 
     // Legacy wire constants mirrored from Open Headunit NavigationStatus.NextTurnDetail
     const val TURN_SIDE_LEFT = 1
@@ -104,6 +126,8 @@ object OpenHeadunitNavContract {
         val remainingDurationSeconds: Int?,
         val estimatedArrivalText: String?,
         val isStopSignal: Boolean,
+        val isExplicitArrivedText: Boolean = false,
+        val isReroutingText: Boolean = false,
         val receivedAtEpochMs: Long
     )
 
@@ -173,6 +197,18 @@ object OpenHeadunitNavContract {
             remSec == null &&
             etaStr == null
 
+        val combinedText = listOfNotNull(action, road).joinToString(" ")
+        val explicitArrived = maneuver == ManeuverType.ARRIVE && (
+            combinedText.contains("您已抵達") ||
+                combinedText.contains("已抵達目的地") ||
+                combinedText.contains("已到达目的地") ||
+                combinedText.contains("You have arrived", ignoreCase = true) ||
+                combinedText.contains("Arrived at", ignoreCase = true)
+            )
+        val rerouting = combinedText.contains("重新規劃") ||
+            combinedText.contains("重新计算") ||
+            combinedText.contains("Rerouting", ignoreCase = true)
+
         return StructuredAaTelemetry(
             maneuver = maneuver,
             distanceMeters = dist,
@@ -187,6 +223,8 @@ object OpenHeadunitNavContract {
             remainingDurationSeconds = remSec,
             estimatedArrivalText = etaStr,
             isStopSignal = isStop,
+            isExplicitArrivedText = explicitArrived,
+            isReroutingText = rerouting,
             receivedAtEpochMs = receivedAtEpochMs
         )
     }
