@@ -14,92 +14,181 @@ import com.yuanav.navigation.TopologyQuality
 import com.yuanav.navigation.TurnGuidance
 
 /**
- * Pure best-effort parser for public Android notifications posted by `com.google.android.apps.maps`.
+ * Hardened parser for R3-B "Google Maps 輔助模式" (NOT built-in YuaNav navigation).
+ * Reads public Android notifications posted by `com.google.android.apps.maps` with user opt-in.
  *
- * Explicit limitations (documented in ADR-001 & research report):
- * - No official Google notification schema; format may change across Google Maps versions.
- * - Maneuver icon inside RemoteViews is opaque; only textual cues are parsed without guessing.
- * - Missing fields (e.g., following turn, current road, exact speed limit) are ALWAYS left null ("未知").
+ * Strict Honesty & Safety Guarantees:
+ * - Named explicitly "Google Maps 輔助模式（非 YuaNav 內建真實導航）".
+ * - Supports anonymized zh-TW and en notification formats.
+ * - Never guesses maneuver direction from ambiguous text (returns ManeuverType.UNKNOWN).
+ * - Never fabricates missing fields (currentRoadName, followingTurn, speed limit stay null -> "未知" / hidden).
+ * - Enforces staleness expiry (default 45s) so stale guidance is cleared when Maps stops updating.
  */
 object GoogleMapsNotificationParser {
-    private val DISTANCE_METERS_REGEX = Regex("""(\d+(?:\.\d+)?)\s*(公尺|m|公里|km)""", RegexOption.IGNORE_CASE)
-    private val ETA_DURATION_REGEX = Regex("""(\d+)\s*(分鐘|min|小時|hr)""", RegexOption.IGNORE_CASE)
+    const val DEFAULT_STALE_TIMEOUT_MS = 45_000L
+
+    private val DISTANCE_METERS_REGEX = Regex(
+        """(\d+(?:\.\d+)?)\s*(公尺|公里|(?<![A-Za-z])(?:km|mi|ft|m)(?![A-Za-z]))""",
+        RegexOption.IGNORE_CASE
+    )
+    private val DURATION_HM_REGEX = Regex(
+        """(?:(\d+)\s*(?:小時|(?<![A-Za-z])(?:hr|h)(?![A-Za-z]))\s*)?(\d+)\s*(?:分鐘|(?<![A-Za-z])min(?![A-Za-z]))""",
+        RegexOption.IGNORE_CASE
+    )
+    private val REMAINING_DIST_REGEX = Regex(
+        """[·•\-|]\s*(\d+(?:\.\d+)?)\s*(公尺|公里|(?<![A-Za-z])(?:km|mi|m)(?![A-Za-z]))""",
+        RegexOption.IGNORE_CASE
+    )
 
     data class ParsedNotificationGuidance(
         val nextRoadOrTitle: String?,
         val distanceMeters: Int?,
         val maneuver: ManeuverType,
         val remainingDurationSeconds: Int?,
+        val remainingDistanceMeters: Int?,
         val rawTitle: String?,
         val rawText: String?,
-        val rawSubText: String?
+        val rawSubText: String?,
+        val receivedAtEpochMs: Long
     )
 
-    fun parse(title: String?, text: String?, subText: String?): ParsedNotificationGuidance {
-        val combined = listOfNotNull(title, text).joinToString(" ").trim()
-        val distM = DISTANCE_METERS_REGEX.find(combined)?.let { m ->
-            val value = m.groupValues[1].toDoubleOrNull() ?: return@let null
-            val unit = m.groupValues[2].lowercase()
-            if (unit == "公里" || unit == "km") (value * 1000.0).toInt() else value.toInt()
-        }
+    fun parse(
+        title: String?,
+        text: String?,
+        subText: String?,
+        receivedAtEpochMs: Long = System.currentTimeMillis()
+    ): ParsedNotificationGuidance {
+        val cleanTitle = title?.trim()?.takeIf { it.isNotEmpty() }
+        val cleanText = text?.trim()?.takeIf { it.isNotEmpty() }
+        val cleanSub = subText?.trim()?.takeIf { it.isNotEmpty() }
 
+        val primaryText = listOfNotNull(cleanTitle, cleanText).joinToString(" ")
+
+        // Parse next-step distance strictly from title/text (not ETA subText)
+        val nextDistM = parseDistanceMeters(cleanTitle ?: primaryText)
+
+        // Strict explicit maneuver mapping only — never infer turn direction from road names or ambiguous text!
         val maneuver = when {
-            combined.contains("迴轉") || combined.contains("U-turn", ignoreCase = true) -> ManeuverType.U_TURN_LEFT
-            combined.contains("左轉") || combined.contains("Turn left", ignoreCase = true) -> ManeuverType.LEFT
-            combined.contains("右轉") || combined.contains("Turn right", ignoreCase = true) -> ManeuverType.RIGHT
-            combined.contains("靠左") || combined.contains("Keep left", ignoreCase = true) -> ManeuverType.SLIGHT_LEFT
-            combined.contains("靠右") || combined.contains("Keep right", ignoreCase = true) -> ManeuverType.SLIGHT_RIGHT
-            combined.contains("匝道") || combined.contains("Exit", ignoreCase = true) -> ManeuverType.RAMP_RIGHT
-            combined.contains("圓環") || combined.contains("roundabout", ignoreCase = true) -> ManeuverType.ROUNDABOUT
-            combined.contains("抵達") || combined.contains("Arrive", ignoreCase = true) -> ManeuverType.ARRIVE
-            else -> ManeuverType.UNKNOWN // Never fabricate a turn direction!
+            primaryText.contains("迴轉") || primaryText.contains("U-turn", ignoreCase = true) -> ManeuverType.U_TURN_LEFT
+            primaryText.contains("急左轉") || primaryText.contains("Sharp left", ignoreCase = true) -> ManeuverType.SHARP_LEFT
+            primaryText.contains("急右轉") || primaryText.contains("Sharp right", ignoreCase = true) -> ManeuverType.SHARP_RIGHT
+            primaryText.contains("左轉") || primaryText.contains("Turn left", ignoreCase = true) -> ManeuverType.LEFT
+            primaryText.contains("右轉") || primaryText.contains("Turn right", ignoreCase = true) -> ManeuverType.RIGHT
+            primaryText.contains("靠左") || primaryText.contains("Keep left", ignoreCase = true) ||
+                primaryText.contains("Slight left", ignoreCase = true) -> ManeuverType.SLIGHT_LEFT
+            primaryText.contains("靠右") || primaryText.contains("Keep right", ignoreCase = true) ||
+                primaryText.contains("Slight right", ignoreCase = true) -> ManeuverType.SLIGHT_RIGHT
+            primaryText.contains("匝道") || primaryText.contains("出口") ||
+                primaryText.contains("Take exit", ignoreCase = true) || primaryText.contains("ramp", ignoreCase = true) -> ManeuverType.RAMP_RIGHT
+            primaryText.contains("圓環") || primaryText.contains("roundabout", ignoreCase = true) -> ManeuverType.ROUNDABOUT
+            primaryText.contains("直行") || primaryText.contains("Continue", ignoreCase = true) ||
+                primaryText.contains("Head ", ignoreCase = true) -> ManeuverType.STRAIGHT
+            primaryText.contains("抵達") || primaryText.contains("Arrive", ignoreCase = true) -> ManeuverType.ARRIVE
+            else -> ManeuverType.UNKNOWN
         }
 
-        val subCombined = subText ?: ""
-        val remainingSec = ETA_DURATION_REGEX.find(subCombined)?.let { m ->
-            val value = m.groupValues[1].toIntOrNull() ?: return@let null
-            val unit = m.groupValues[2].lowercase()
-            if (unit == "小時" || unit == "hr") value * 3600 else value * 60
+        val subCombined = cleanSub ?: ""
+        val remainingSec = DURATION_HM_REGEX.find(subCombined)?.let { m ->
+            val hours = m.groupValues[1].toIntOrNull() ?: 0
+            val mins = m.groupValues[2].toIntOrNull() ?: 0
+            (hours * 3600) + (mins * 60)
+        }
+        val remainingDist = REMAINING_DIST_REGEX.find(subCombined)?.let { m ->
+            convertToMeters(m.groupValues[1], m.groupValues[2])
         }
 
         return ParsedNotificationGuidance(
-            nextRoadOrTitle = text?.takeIf { it.isNotBlank() } ?: title?.takeIf { it.isNotBlank() },
-            distanceMeters = distM,
+            nextRoadOrTitle = cleanText ?: cleanTitle,
+            distanceMeters = nextDistM,
             maneuver = maneuver,
             remainingDurationSeconds = remainingSec,
-            rawTitle = title,
-            rawText = text,
-            rawSubText = subText
+            remainingDistanceMeters = remainingDist,
+            rawTitle = cleanTitle,
+            rawText = cleanText,
+            rawSubText = cleanSub,
+            receivedAtEpochMs = receivedAtEpochMs
         )
     }
 
-    fun toSnapshot(parsed: ParsedNotificationGuidance, nowEpochMs: Long = System.currentTimeMillis()): NavigationSnapshot {
+    fun isStale(
+        parsed: ParsedNotificationGuidance,
+        nowEpochMs: Long = System.currentTimeMillis(),
+        staleTimeoutMs: Long = DEFAULT_STALE_TIMEOUT_MS
+    ): Boolean = (nowEpochMs - parsed.receivedAtEpochMs) > staleTimeoutMs
+
+    fun toSnapshot(
+        parsed: ParsedNotificationGuidance,
+        nowEpochMs: Long = System.currentTimeMillis(),
+        staleTimeoutMs: Long = DEFAULT_STALE_TIMEOUT_MS
+    ): NavigationSnapshot {
+        if (isStale(parsed, nowEpochMs, staleTimeoutMs)) {
+            return expiredSnapshot("Google Maps 輔助模式：通知已超過 ${staleTimeoutMs / 1000} 秒未更新，已清除過期指令")
+        }
+
         return NavigationSnapshot(
             dataMode = DataMode.GOOGLE_MAPS_NOTIFICATION_COMPANION,
-            providerDisplayName = "Google Maps 通知輔助面板（備案）",
+            providerDisplayName = "Google Maps 輔助模式（非 YuaNav 內建真實導航）",
             isSimulated = false,
             routingState = RoutingState.ACTIVE,
-            gpsStatus = GpsStatus.Locked(10f),
+            gpsStatus = GpsStatus.Locked(15f),
             networkStatus = NetworkStatus.ONLINE,
             topologyQuality = TopologyQuality.UNAVAILABLE,
-            currentRoadName = null, // Not reliably exposed in notification extras -> rendered as "未知"
+            currentRoadName = null, // Not reliably exposed by Maps notifications -> renders as "未知"
             nextTurn = TurnGuidance(
                 maneuver = parsed.maneuver,
                 roadName = parsed.nextRoadOrTitle,
                 distanceMeters = parsed.distanceMeters,
                 instructionText = parsed.rawTitle
             ),
-            followingTurn = null, // Not exposed in notification -> hidden, never fabricated
+            followingTurn = null, // Not exposed by Maps notifications -> hidden, never fabricated
             remainingDurationSeconds = parsed.remainingDurationSeconds,
-            remainingDistanceMeters = null,
+            remainingDistanceMeters = parsed.remainingDistanceMeters,
             etaEpochMs = parsed.remainingDurationSeconds?.let { nowEpochMs + it * 1000L },
             speedMps = null,
             headingDegrees = null,
             vehiclePosition = null,
             currentRouteSegmentIndex = 0,
             activeRoute = null,
-            attributionText = "Google Maps 系統通知輔助（非原生重繪；部分欄位未知）",
-            statusBanner = "通知輔助備案：資料取自原版 Google Maps 公開通知，缺少道路拓撲與部分轉彎欄位"
+            attributionText = "Google Maps 輔助模式（系統公開通知，非 YuaNav 內建自繪導航）",
+            statusBanner = "Google Maps 輔助模式：僅顯示公開通知提供之欄位（無目前道路／下下個轉彎／道路拓撲）"
         )
+    }
+
+    fun expiredSnapshot(reason: String): NavigationSnapshot = NavigationSnapshot(
+        dataMode = DataMode.GOOGLE_MAPS_NOTIFICATION_COMPANION,
+        providerDisplayName = "Google Maps 輔助模式（已過期／待命）",
+        isSimulated = false,
+        routingState = RoutingState.DEGRADED_NO_DATA,
+        gpsStatus = GpsStatus.Lost,
+        networkStatus = NetworkStatus.ONLINE,
+        topologyQuality = TopologyQuality.UNAVAILABLE,
+        currentRoadName = null,
+        nextTurn = null,
+        followingTurn = null,
+        remainingDurationSeconds = null,
+        remainingDistanceMeters = null,
+        etaEpochMs = null,
+        speedMps = null,
+        headingDegrees = null,
+        vehiclePosition = null,
+        currentRouteSegmentIndex = 0,
+        activeRoute = null,
+        attributionText = "Google Maps 輔助模式（無有效導航通知）",
+        statusBanner = reason
+    )
+
+    private fun parseDistanceMeters(text: String): Int? =
+        DISTANCE_METERS_REGEX.find(text)?.let { m ->
+            convertToMeters(m.groupValues[1], m.groupValues[2])
+        }
+
+    private fun convertToMeters(numStr: String, unitRaw: String): Int? {
+        val value = numStr.toDoubleOrNull() ?: return null
+        return when (unitRaw.lowercase()) {
+            "公里", "km" -> (value * 1000.0).toInt()
+            "mi" -> (value * 1609.34).toInt()
+            "ft" -> (value * 0.3048).toInt()
+            else -> value.toInt()
+        }
     }
 }

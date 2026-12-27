@@ -1,6 +1,18 @@
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
 }
+
+val signingPropsFile = listOfNotNull(
+    System.getenv("YUANAV_SIGNING_PROPS")?.let { file(it) },
+    file("${System.getProperty("user.home")}/.yuanav-signing/signing.properties")
+).firstOrNull { it.exists() }
+
+val releaseSigningProps = Properties().apply {
+    signingPropsFile?.inputStream()?.use { load(it) }
+}
+val hasExternalReleaseKeystore = releaseSigningProps.getProperty("storeFile")?.let { file(it).exists() } == true
 
 android {
     namespace = "com.yuanav.headunit"
@@ -11,9 +23,20 @@ android {
         applicationId = "com.yuanav.headunit"
         minSdk = 29
         targetSdk = 37
-        versionCode = 1
-        versionName = "0.1.0-alpha.1"
+        versionCode = 2
+        versionName = "0.1.0-alpha.2"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+    }
+
+    signingConfigs {
+        if (hasExternalReleaseKeystore) {
+            create("release") {
+                storeFile = file(releaseSigningProps.getProperty("storeFile"))
+                storePassword = releaseSigningProps.getProperty("storePassword")
+                keyAlias = releaseSigningProps.getProperty("keyAlias")
+                keyPassword = releaseSigningProps.getProperty("keyPassword")
+            }
+        }
     }
 
     buildTypes {
@@ -23,8 +46,11 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
-            // Development signing used when no production release keystore is provisioned.
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = if (hasExternalReleaseKeystore) {
+                signingConfigs.getByName("release")
+            } else {
+                signingConfigs.getByName("debug")
+            }
         }
     }
 
@@ -47,6 +73,7 @@ dependencies {
     implementation(project(":backend-adapter"))
     implementation(project(":map-renderer"))
     implementation(project(":route-filter"))
+    implementation(project(":updater"))
 
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.appcompat)

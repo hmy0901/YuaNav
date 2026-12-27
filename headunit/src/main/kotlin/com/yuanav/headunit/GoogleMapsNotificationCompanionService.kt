@@ -9,17 +9,16 @@ import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import com.yuanav.backend.GoogleMapsIntentHandoffProvider
 import com.yuanav.backend.GoogleMapsNotificationParser
-import com.yuanav.navigation.NavigationSnapshot
 
 /**
- * Optional, opt-in experimental companion listener reading public Android notifications from
- * original Google Maps when user grants Notification Access.
- * Strictly displays "未知" for unexposed fields; never fabricates turns or speed limits.
+ * R3-B Optional "Google Maps 輔助模式" (NOT built-in YuaNav navigation).
+ * Listens for both posted and removed notifications from `com.google.android.apps.maps`
+ * so stale guidance is cleared immediately when Maps navigation ends.
  */
 class GoogleMapsNotificationCompanionService : NotificationListenerService() {
     companion object {
         @Volatile
-        var onCompanionSnapshot: ((NavigationSnapshot) -> Unit)? = null
+        var onCompanionGuidance: ((GoogleMapsNotificationParser.ParsedNotificationGuidance?) -> Unit)? = null
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
@@ -31,7 +30,13 @@ class GoogleMapsNotificationCompanionService : NotificationListenerService() {
         val subText = extras.getCharSequence(Notification.EXTRA_SUB_TEXT)?.toString()
         if (title.isNullOrBlank() && text.isNullOrBlank()) return
 
-        val parsed = GoogleMapsNotificationParser.parse(title, text, subText)
-        onCompanionSnapshot?.invoke(GoogleMapsNotificationParser.toSnapshot(parsed))
+        val parsed = GoogleMapsNotificationParser.parse(title, text, subText, System.currentTimeMillis())
+        onCompanionGuidance?.invoke(parsed)
+    }
+
+    override fun onNotificationRemoved(sbn: StatusBarNotification?) {
+        if (sbn?.packageName == GoogleMapsIntentHandoffProvider.GOOGLE_MAPS_PACKAGE) {
+            onCompanionGuidance?.invoke(null)
+        }
     }
 }

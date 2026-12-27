@@ -1,58 +1,37 @@
 # YuaNav
 
-> **定位與授權聲明（必讀）**
-> - **授權**：YuaNav 自有程式碼採用 **`AGPL-3.0-only`**（見 [LICENSE](LICENSE)）；第三方相依庫保留原授權（見 [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md)），核心 APK 不靜態連結專有 Google SDK 二進位檔。
-> - **Google Maps 整合誠實邊界**：經 P0 官方文件與授權矩陣查核（2026-12-26），在無企業車用合約、零付費且嚴格遵守 Google Maps Platform ToS §3.2.3 與 Additional ToS §2 的前提下，**無法合法取得 Google Maps 渲染前原始結構化道路拓撲並於非 Google 畫布上重繪**。YuaNav **絕不**以 OpenStreetMap 冒充 Google Maps，亦**不**繞過驗證或呼叫私有端點。
-> - **本版（`v0.1.0-alpha.1` PoC）實際交付內容**：完整的手機原生分享接收 -> BLE GATT 加密傳輸（含可選 LAN 備援） -> 車機安全連結解析 -> 拓撲感知路線過濾器（`route-filter`） -> 原生硬體加速向量渲染與 65/35 車機導航 UI（以嚴格隔離、永久標示「模擬導航」的台北高架/平面拓撲資料展示），並提供合法免 API Key 之原版 Google Maps 官方 Intent 移交與可選通知輔助備案。
+> **版本狀態（`v0.1.0-alpha.2` Private Prerelease）**
+> - **本版核心修復**：徹底根治 alpha.1「每次傳送都要重新六位數配對」問題（Wire Protocol v2 永久應用層身分 + 靜默雙向驗證重連 + BLE RPA 抗輪換 + GATT 序列化佇列）、實作 Google Maps 分享後自動傳送與有界待傳佇列、建立持久 Release 簽章（憑證指紋 `E6:D5:86:...`），並新增兩端共享之 Private GitHub 安全更新模組（`:updater`）。
+> - **Google 內建真實導航誠實狀態**：**尚未完成（受授權與帳單阻塞）**。經 2026-12-27 官方條款覆核（見 [docs/research/alpha.2/01-google-navigation-integration-routes.md](docs/research/alpha.2/01-google-navigation-integration-routes.md)），Google Navigation SDK 限商業應用且須信用卡帳單與專有授權例外；Maps SDK + Routes API 組合逐向導航為 ToS 明文禁止；Android 10 起禁止非系統 App 於 VirtualDisplay 劫持第三方 App。YuaNav **絕不**擅自替換為 OSM，亦**絕不**以模擬地圖或 Intent 跳轉冒充內建真實 Google 導航。
+> - **授權**：YuaNav 自有程式碼維持 **`AGPL-3.0-only`**（[LICENSE](LICENSE)）；第三方相依庫保留原授權（[THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md)）。
 
 ---
 
-## 核心特性
-
-1. **雙端原生 Android APK（零 WebView、多 ABI 通用）**：
-   - `headunit`（車機端）與 `mobile`（手機端）皆支援 **Android 10 (API 29) 至 Android 17 (API 37)**，純 Kotlin + AndroidX 位元碼（無特定 ABI 原生 `.so` 相依，通用 `armeabi-v7a` / `arm64-v8a` / `x86` / `x86_64`）。
-   - 繁體中文（台灣）優先，支援英文。
-   - 免 Root、免 Android Auto、免 Shizuku、不修改原版 Google Maps APK、運行期不依賴 ADB。
-2. **原生分享與 BLE GATT 加密傳輸（零通話/音樂干擾）**：
-   - 手機端註冊 `ACTION_SEND` (`text/plain`)，原樣傳送 Google Maps 分享文字與原始 URL 至已授權車機，由車機自行解析與導航（手機斷線後車機以自身 GPS 與網路繼續運作）。
-   - 純 BLE GATT 資料服務，絕不介入 HFP / A2DP / AVRCP 音訊路由。
-   - Wire Protocol v1：ECDH P-256 + HKDF-SHA256 + 6 位數 SAS 配對碼 + AES-256-GCM + Android Keystore + 20-byte 最小 ATT MTU 分片重組 + ACK / 逾時重試 / LRU 去重 / 防重放滑動視窗。
-   - 若車機 MCU 不支援 BLE Peripheral，提供可選 LAN 備援（UI 明確標記「不符合 BLE 原始需求」，並支援 Android 17 `ACCESS_LOCAL_NETWORK` 權限）。
-3. **車機安全連結解析（`link-resolver`）**：
-   - 支援 `maps.app.goo.gl`、`goo.gl/maps`、地點、座標與 `/maps/dir/` 路線連結。
-   - 嚴格區分精準目的地座標（`!3d!4d` / `q=` / `destination=`）與視角中心（`@lat,lng,z`），遇不確定連結時要求確認或提供原版 Google Maps 開啟備案，絕不猜測座標。
-   - HTTPS-only、Google Maps 網域白名單、重導次數上限（5）、長度上限與 SSRF 防護。
-4. **拓撲感知路線過濾與原生向量渲染（`route-filter` + `map-renderer`）**：
-   - 依路段 ID、路口連接關係與高程分層（`zLevel`）區分高架、平面與交流道匝道，優先顯示目前／即將行駛路段、1-hop 直接相鄰路名與沿途商家，預設隱藏相隔 2–3 條街之路名、高架下方未連通平面道路與非沿途商家，並以 2D 碰撞演算法避免標籤重疊。
-   - 橫向預設 65% 左側地圖／35% 右側導航資訊（可調 55/45、65/35、75/25），適配 1024×600、1280×720、1920×720，依序顯示：目前道路 -> 下一個轉彎 -> 下下個轉彎（含明確距離基準） -> 剩餘時間／距離／ETA。
-
----
-
-## 模組架構
+## 模組架構（12 個模組：保留 alpha.1 全數 11 模組 + 新增 `:updater`）
 
 | 模組 | 職責 |
 | :--- | :--- |
-| `core-protocol` | Wire Protocol v1、ECDH P-256 / HKDF / AES-256-GCM、分片重組、ACK/重試/去重/防重放 |
-| `transport-ble` | BLE GATT Central/Peripheral、能力探測器、Android Keystore 配對金鑰封裝 |
-| `transport-lan` | 可選 LAN TCP 備援（複用同加密協定，明確標示非 BLE 原始需求、Android 17 權限） |
-| `link-resolver` | Google Maps 短／長網址與路線安全解析、SSRF/網域/重導防護、視角中心防誤判 |
+| `core-protocol` | Wire Protocol v1/v2、ECDH P-256 / HKDF-SHA256 / HMAC-SHA256 / AES-256-GCM、永久配對與靜默雙向驗證狀態機、20-byte BLE 分片重組、ACK/重試/去重/防重放、有界待傳佇列 |
+| `transport-ble` | BLE GATT v2 Central/Peripheral（零 HFP/A2DP/AVRCP 介入）、6-byte ScanResponse 隱私 hint 抗 RPA 輪換、序列 GATT 佇列、Android Keystore 持久信任庫 |
+| `transport-lan` | 可選 LAN TCP v2 備援（複用相同永久認證與加密協定，明確標示「非 BLE 原始需求」、Android 17 `ACCESS_LOCAL_NETWORK`） |
+| `link-resolver` | Google Maps 短／長網址與路線安全解析、SSRF/網域/重導防護、嚴格區分 `!3d!4d` 與 `@lat,lng` 視角中心 |
 | `navigation-core` | 導航領域模型、道路拓撲圖、GPS 遺失／離線／偏航狀態機與語音播報觸發 |
-| `route-filter` | 路段拓撲／高程分層 route-aware 過濾與 2D 優先級標籤防碰撞求解 |
-| `map-renderer` | 原生硬體加速 Canvas 向量地圖 View（零 WebView）、日夜色盤、FPS 效能追蹤 |
-| `backend-adapter` | 可插拔後端介面（模擬 PoC、官方 Google Maps Intent 移交、通知輔助備案、BYO-Key Routes 骨架） |
+| `route-filter` | 路段拓撲／高程分層（`zLevel`）route-aware 過濾與 2D 優先級標籤防碰撞求解 |
+| `map-renderer` | 原生硬體加速 Canvas 向量地圖 View（零 WebView）、日夜色盤、FPS 追蹤 |
+| `backend-adapter` | 可插拔後端：嚴格隔離之模擬 PoC、官方 Google Maps Intent 移交、強化版 R3-B「Google Maps 輔助模式」（45 秒過期清除）、預設停用之 R1-A Google Navigation SDK 契約原型與 BYO-Key Routes 骨架 |
 | `test-fixtures` | 嚴格隔離的台北高架/平面模擬道路拓撲與連結測試資料 |
-| `headunit` | 車機端 Android APK（API 29–37） |
-| `mobile` | 手機端 Android APK（API 29–37，Google Maps 原生分享目標） |
+| `updater` | **（alpha.2 新增，ADR-006）** 兩端共用 Private GitHub Release 更新檢查器（Stable/Beta、SemVer 2.0、Keystore 加密 PAT、跨主機剝除 Auth、SHA-256 + `applicationId` + `versionCode` + 簽章憑證驗證） |
+| `headunit` | 車機端 Android APK（`com.yuanav.headunit`，API 29–37，`versionCode=2`） |
+| `mobile` | 手機端 Android APK（`com.yuanav.mobile`，API 29–37，`versionCode=2`） |
 
 ---
 
 ## 文件索引
 
-- P0 研究報告與授權矩陣：[docs/research/01-google-maps-licensing-matrix.md](docs/research/01-google-maps-licensing-matrix.md)
-- 六大路線架構比較與概念管線：[docs/research/02-architecture-and-interop-analysis.md](docs/research/02-architecture-and-interop-analysis.md)
-- P0 實驗紀錄與狀態表：[docs/research/03-experiments-and-verification-log.md](docs/research/03-experiments-and-verification-log.md)
-- 架構決策紀錄（ADR）：[docs/research/adr/](docs/research/adr/)
-- 建置、安裝與實機驗收指南：[docs/BUILD_AND_ACCEPTANCE.md](docs/BUILD_AND_ACCEPTANCE.md)
-- 測試與效能實測報告：[docs/TEST_REPORT.md](docs/TEST_REPORT.md)
+- alpha.2 P0-C Google 整合路線深度研究：[docs/research/alpha.2/01-google-navigation-integration-routes.md](docs/research/alpha.2/01-google-navigation-integration-routes.md)
+- alpha.1 P0 授權矩陣與架構研究：[docs/research/](docs/research/)
+- 架構決策紀錄（ADR-001 至 ADR-007）：[docs/research/adr/](docs/research/adr/)
+- 建置、持久簽章遷移、Private 更新與 S25 Ultra + Tab S9 驗收手冊：[docs/BUILD_AND_ACCEPTANCE.md](docs/BUILD_AND_ACCEPTANCE.md)
+- 完整 T01–T15 驗收矩陣與實測報告：[docs/TEST_REPORT.md](docs/TEST_REPORT.md)
 - 第三方授權清單：[THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md)
 - 變更日誌：[CHANGELOG.md](CHANGELOG.md)

@@ -4,13 +4,19 @@
     <string name="share_target_label">傳送到 YuaNav 車機</string>
     <string name="section_share_payload">待傳送之原始分享內容（原樣傳送至車機解析）</string>
     <string name="hint_raw_share">從 Google Maps 分享地點或路線至此，或貼上原始分享文字與連結</string>
-    <string name="section_authorized_headunits">已授權車機清單（Android Keystore 加密保存）</string>
-    <string name="btn_scan_ble">掃描 BLE 車機並配對</string>
+    <string name="section_authorized_headunits">已永久配對車機清單（Android Keystore 加密，免重複六位數）</string>
+    <string name="switch_auto_send">Google Maps 分享後自動傳送至預設車機</string>
+    <string name="btn_scan_ble">首次掃描 BLE 車機配對</string>
     <string name="btn_pair_lan">LAN 備援配對（非 BLE）</string>
     <string name="btn_send_selected">原樣傳送至已選車機</string>
-    <string name="btn_revoke_peer">移除授權</string>
-    <string name="ble_audio_note">BLE GATT 專屬通道：不接管 HFP / A2DP / AVRCP，不影響通話與音樂路由。</string>
+    <string name="btn_cancel_transfer">取消傳送</string>
+    <string name="btn_retry_queue">重試待傳佇列</string>
+    <string name="btn_set_default">設為預設車機</string>
+    <string name="btn_revoke_peer">解除配對</string>
+    <string name="btn_check_update">檢查更新 (GitHub Private)</string>
+    <string name="btn_back_to_maps">返回 Google Maps</string>
+    <string name="ble_audio_note">BLE GATT 專屬通道（Wire v2）：首次六位數驗證一次，之後自動靜默重連；不接管 HFP / A2DP / AVRCP 音訊。</string>
     <string name="lan_fallback_badge">LAN 備援模式（不符合 BLE 原始需求，僅供無 BLE Peripheral 之車機使用）</string>
-    <string name="no_authorized_peers">尚未配對任何車機。請先透過 BLE 掃描（或 LAN 備援）完成 6 位數安全碼驗證。</string>
+    <string name="no_authorized_peers">尚未配對任何車機。請先點擊「首次掃描 BLE 車機配對」完成一次六位數 SAS 安全碼驗證。</string>
     <string name="status_ready">待命中</string>
 </resources>

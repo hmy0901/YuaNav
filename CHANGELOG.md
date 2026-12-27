@@ -4,35 +4,41 @@ All notable changes to YuaNav will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [0.1.0-alpha.1] - 2026-12-26 (PoC / Initial Private Prerelease)
+## [0.1.0-alpha.2] - 2026-12-27 (Private Prerelease — 配對／自動傳送修復、持久簽章與 Private 更新機制；Google 內建真實導航受授權阻塞)
 
-### Added
-- **P0 Google Maps 授權與架構研究（`docs/research/`）**：
-  - 完整官方來源清單（查閱日期 2026-12-26）、授權與計費矩陣、六大技術路線並行比較、渲染管線四層區分（原始向量／已建構場景／GPU 指令／像素）、黑箱 HTTP/2 重導實驗紀錄、已驗證／未驗證／阻塞清單，以及 ADR-001 至 ADR-004。
-  - 誠實揭露公開免費管道取得 Google 原始道路拓撲並脫離 Google 地圖自繪之授權阻塞（Google Maps Platform ToS §3.2.3 與 Automotive 企業合約門檻），絕不以 OSM 替代品冒充 Google Maps。
-- **核心加密與可靠通訊協定（`core-protocol`）**：
-  - YuaNav Wire Protocol v1（版本、訊息 ID、長度、CRC-32C、20-byte BLE 最低 ATT MTU 分片與亂序重組、逾時清理）。
-  - 標準密碼學：ECDH P-256 (`secp256r1`) + HKDF-SHA256 (RFC 5869) + 6 位數 SAS 目視核對碼 + AES-256-GCM (AAD 綁定標頭) + 64-bit 防重放滑動視窗 + 有界 LRU 訊息去重 + 時間戳記新鮮度檢查 + ACK/重試機制。
-- **BLE GATT 與可選 LAN 備援傳輸（`transport-ble`, `transport-lan`）**：
-  - 車機 BLE GATT Peripheral 與手機 BLE GATT Central 實作，零 HFP / A2DP / AVRCP / SCO 音訊路由介入。
-  - Android Keystore AES-256-GCM 封裝已授權配對金鑰（`AndroidKeystorePeerStore`）。
-  - Android 10–17 BLE 能力探測器（`BleCapabilityInspector`）與權限矩陣（含 Android 17 `ACCESS_LOCAL_NETWORK`）。
-  - 可選 LAN TCP 備援（複用相同 ECDH + AES-256-GCM 協定，UI 永久標示「不符合 BLE 原始需求」）。
-- **車機安全連結解析器（`link-resolver`）**：
-  - 解析 `maps.app.goo.gl`、`goo.gl/maps`、地點連結、座標連結與 `/maps/dir/` 路線分享。
-  - 嚴格區分精準座標（`!3d!4d` / `q=` / `destination=`）與視角中心（`@lat,lng,z`），拒絕猜測座標，提供原版 Google Maps 開啟備案。
-  - 強制 HTTPS、Google Maps 網域白名單、重導次數上限（5 次）、長度限制與 SSRF / 私有 IP 防護。
-- **拓撲感知路線過濾與原生向量渲染（`navigation-core`, `route-filter`, `map-renderer`, `test-fixtures`）**：
-  - 基於路段 ID、路口連接圖與高程分層（`zLevel`）的 `RouteAwareMapFilter`，保留道路輪廓、優先顯示目前／即將行駛路段與 1-hop 直接相鄰道路／匝道與沿途商家，預設隱藏相隔 2–3 條街之路名、高架下方未連通平面路名及非沿途商家，並實作優先級 2D 標籤碰撞求解（`LabelCollisionSolver`）。
-  - 缺乏完整拓撲時自動進入並清楚標示「降級模式」。
-  - `YuaNavMapView` 原生硬體加速 Canvas 向量渲染器（零 WebView），支援日夜高對比色盤、高架橋描邊分層、車速自適應縮放、不可移除地圖署名與永久「模擬導航」標示。
-- **可插拔後端與嚴格模擬隔離（`backend-adapter`）**：
-  - `SimulatedTaipeiBackendProvider`（嚴格隔離，`isSimulated = true`）、`GoogleMapsIntentHandoffProvider`（零費用官方 Intent 移交）、`GoogleMapsNotificationParser`（可選通知輔助備案，缺漏欄位顯示「未知」）、`GoogleRoutesApiAdapter`（預設停用之 BYO-API-Key 骨架，內建 ToS §3.2.3 檢核）。
-- **車機端與手機端原生 Android APK（`headunit`, `mobile`）**：
-  - 車機支援 Android 10 (API 29) 至 Android 17 (API 37)，橫向預設 65/35 可調分割，依序顯示目前道路、下一個轉彎、下下個轉彎（含明確距離基準）、剩餘時間／距離／ETA，並支援繁體中文（台灣）優先與英文切換、語音 TTS、字體縮放、背景通知確認（遵守 BAL 限制）。
-  - 手機端註冊 `ACTION_SEND` (`text/plain`)，原樣接收 Google Maps 分享文字與連結並加密傳送至已授權車機。
+### Fixed (P0-A: 根治「每次傳送都要重新六位數配對」)
+- **Wire Protocol v2 永久應用層信任身分（ADR-005）**：
+  - 根因定位並修復 alpha.1 五大成因：(1) 以會輪換的 BLE RPA MAC 作為主鍵、(2) 重連重用靜態 AES-GCM 金鑰並重設 `txCounter = 1` 觸發防重放拒收、(3) 未區分首次 SAS 與後續靜默雙向驗證、(4) 首次配對缺少雙端確認提交、(5) BLE GATT `requestMtu`/`discoverServices`/`writeCharacteristic` 未序列佇列化。
+  - 新增穩定應用層 `LocalDeviceIdentityStore`（128-bit UUID，跨重啟／強關／重開機保留），車機於 BLE ScanResponse 廣播隱私保護之 6-byte SHA-256 `identityHint`（`0x594E`），抗 BLE RPA MAC 輪換。
+  - 首次配對執行一次 6 位數 SAS 核對與雙端原子 `PAIR_COMMIT` / `PAIR_COMMIT_ACK`，以 Android Keystore AES-256-GCM 同步 `commit()` 保存 32-byte 長期 `masterPairKey`。
+  - 後續連線全自動執行 `SESSION_AUTH_INIT` / `SESSION_AUTH_RESP` / `SESSION_AUTH_CONFIRM`（全新臨時 ECDH P-256 + 新 16-byte nonce + HMAC-SHA256 雙向身分證明），衍生全新前向保密 AES-256-GCM 會話金鑰，**零重複 SAS 提示**；未授權、同名冒充、金鑰變更或單端清除資料皆嚴格 **Fail-Closed** 拒絕。
+  - 修正 Samsung S25 Ultra / Android 13–17 BLE GATT 佇列序列（`requestMtu -> onMtuChanged -> discoverServices -> CCCD` 與 `onCharacteristicWrite` 回呼等待）。
+  - LAN 備援同步升級至 Wire Protocol v2（維持「非 BLE 原始需求」明確標示）。
 
-### Known Limitations (PoC)
-- 免費與個人開發者環境無法合法取得 Google 原始道路向量拓撲進行自繪（已於 `docs/research/` 詳述）。
-- 目前 APK 採開發簽章（Debug Signing），尚未配置正式發行私鑰，不可直接升級未來正式簽章版。
-- 實體 Android 10 車機 MCU BLE Peripheral 相容性與藍牙通話（HFP/A2DP/AVRCP）共存尚未在實體車機上實測，已於驗收手冊標為待實機驗證。
+### Added (P0-B / P0-C / P0-D / P1)
+- **P0-B 分享後自動傳送與待傳佇列**：
+  - 支援設定「預設車機」與「Google Maps 分享後自動傳送」開關（預設開啟；多部車機未指定預設時不靜默猜測）。
+  - 僅在收到車機真實加密 ACK 後才顯示成功並提供「返回 Google Maps」按鈕；車機暫時不可達時納入 `BoundedPendingShareQueue`（最多 5 筆、10 分鐘自動過期、同內容去重、可手動重試或取消）。
+  - 車機端在導航進行中收到新分享連結時顯示明確「是否替換目的地」確認，不無提示覆蓋既有路線。
+- **P0-C 真實 Google 導航整合研究與原型（`docs/research/alpha.2/` + ADR-007）**：
+  - 查核 2026-12-27 最新官方文件，明確區分 R1-A（Navigation SDK 技術可行但受商業資格、信用卡帳單與 AGPL 專有連結阻塞）、R1-B（Maps SDK + Routes API 組合即時逐向導航為 ToS 明文禁止）、R2（公開 2D 光柵 / 企業車用向量合約）與 R3（Android 10 禁止第三方 VirtualDisplay 劫持；公開 Intent 移交與通知輔助合規）。
+  - 新增預設停用之 R1-A `GoogleNavigationSdkContract` 契約與 `NavInfo` -> `NavigationSnapshot` 映射原型及單元測試。
+  - 強化 R3-B **「Google Maps 輔助模式（非 YuaNav 內建真實導航）」**：支援繁中（台灣）與英文匿名化通知格式、45 秒資料時效過期自動清除與 `onNotificationRemoved()` 即時清除，不捏造缺漏欄位或方向。
+- **P0-D 車機原生 UI 誠實與可讀性強化**：
+  - 啟動進入乾淨待命模式（`IDLE`），僅由使用者明確選擇才進入「模擬導航」，絕不在真實導航或輔助模式失效時悄悄切換為模擬導航。
+  - 強化長道路名（繁中／英文）與特大字體雙行換行防裁切，通過 1024×600 / 1280×720 / 1920×720 多解析度回歸測試。
+- **P1 正式持久 Release 簽章（ADR-006）**：
+  - `versionCode` 升至 `2`、`versionName` 升至 `0.1.0-alpha.2`（保留原有 `com.yuanav.headunit`、`com.yuanav.mobile`）。
+  - 建立獨立於倉庫外之持久 RSA-4096 Release Keystore（憑證指紋 `E6:D5:86:...`），同步提供一次性開發簽章過渡包（`*-debug-transition.apk`）並清楚標示遷移與備份指引。
+- **P1 新增共享 `:updater` 模組（Private GitHub 版本更新）**：
+  - 支援 Stable / Beta 頻道、SemVer 2.0 排序、Android Keystore 加密保存使用者自備唯讀 PAT（無 PAT 則提示手動下載，不改 Public）、跨主機重導自動剝除 `Authorization` 標頭。
+  - 強制校驗 `SHA256SUMS.txt`、APK `applicationId`、單調遞增 `versionCode`（擋降級）、`minSdk` 與簽章憑證相容性（擋錯簽章與損毀檔），由 Android 官方安裝器經使用者確認安裝，且行駛／導航中不跳出更新提示。
+
+### Known Limitations (Honest Disclosure)
+- **Google 內建真實導航仍未完成（BLOCKED）**：受限於免費／免帳單／非商業授權限制，本版尚未在 YuaNav 前景內建真實 Google 導航；真實免費導航仍由原版 Google Maps Intent 移交或「Google Maps 輔助模式」提供。
+- 實體 S25 Ultra + Tab S9 連發 10 次與重開機驗證、以及實體 Android 10 車機 MCU BLE／通話共存／硬體 GPU FPS 皆列於驗收手冊待實機確認。
+
+---
+
+## [0.1.0-alpha.1] - 2026-12-26 (Initial PoC Private Prerelease)
+- 初版 11 模組專案、P0 授權與架構研究（ADR-001~004）、Wire Protocol v1、BLE/LAN、安全連結解析、`route-filter` 拓撲過濾、`YuaNavMapView` 硬體加速 Canvas 渲染器與開發簽章 APK。

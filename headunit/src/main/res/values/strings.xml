@@ -1,8 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">YuaNav 車機導航</string>
-    <string name="notification_companion_service_label">YuaNav Google Maps 通知輔助備案</string>
+    <string name="notification_companion_service_label">YuaNav Google Maps 輔助模式（非內建真實導航）</string>
     <string name="simulation_banner">模擬導航（本機模擬資料，非 Google 即時圖資）</string>
+    <string name="companion_banner">Google Maps 輔助模式（系統公開通知，非 YuaNav 內建真實導航）</string>
     <string name="label_current_road">目前道路</string>
     <string name="label_next_turn">下一個轉彎</string>
     <string name="label_following_turn">下下個轉彎</string>

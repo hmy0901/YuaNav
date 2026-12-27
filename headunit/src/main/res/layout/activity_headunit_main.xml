@@ -151,7 +151,7 @@
             android:orientation="vertical"
             android:padding="12dp">
 
-            <!-- Permanent Simulation Disclosure Banner (visible whenever isSimulated == true) -->
+            <!-- Permanent Simulation Disclosure Banner (visible ONLY when user explicitly selects Simulation) -->
             <TextView
                 android:id="@+id/tvSimulationBanner"
                 android:layout_width="match_parent"
@@ -163,7 +163,8 @@
                 android:text="@string/simulation_banner"
                 android:textColor="#FFFFFF"
                 android:textSize="12sp"
-                android:textStyle="bold" />
+                android:textStyle="bold"
+                android:visibility="gone" />
 
             <!-- Status / Degraded / Off-route warning banner -->
             <TextView
@@ -200,7 +201,7 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:ellipsize="end"
-                    android:maxLines="1"
+                    android:maxLines="2"
                     android:text="@string/value_unknown"
                     android:textColor="#F8FAFC"
                     android:textSize="19sp"
@@ -310,7 +311,7 @@
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:ellipsize="end"
-                        android:maxLines="1"
+                        android:maxLines="2"
                         android:text="@string/value_unknown"
                         android:textColor="#E2E8F0"
                         android:textSize="15sp"
@@ -422,7 +423,7 @@
                     android:insetTop="0dp"
                     android:insetBottom="0dp"
                     android:padding="4dp"
-                    android:text="@string/btn_sim_pause"
+                    android:text="@string/btn_sim_start"
                     android:textSize="12sp"
                     app:backgroundTint="#0369A1" />
 

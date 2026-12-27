@@ -15,11 +15,13 @@ import android.location.LocationManager
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import android.speech.tts.TextToSpeech
 import android.view.View
-import android.widget.LinearLayout
+import android.widget.EditText
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
@@ -32,6 +34,8 @@ import androidx.lifecycle.lifecycleScope
 import com.google.android.material.button.MaterialButton
 import com.yuanav.backend.BackendRouteOutcome
 import com.yuanav.backend.GoogleMapsIntentHandoffProvider
+import com.yuanav.backend.GoogleMapsNotificationParser
+import com.yuanav.backend.GoogleNavigationSdkPrototypeProvider
 import com.yuanav.backend.GoogleRoutesApiAdapter
 import com.yuanav.backend.SimulatedTaipeiBackendProvider
 import com.yuanav.backend.SimulationDrivePlayer
@@ -49,18 +53,28 @@ import com.yuanav.navigation.NavigationPreferences
 import com.yuanav.navigation.NavigationSessionEngine
 import com.yuanav.navigation.NavigationSnapshot
 import com.yuanav.navigation.NetworkStatus
+import com.yuanav.navigation.RoutingState
 import com.yuanav.navigation.SecondTurnDistanceBasis
 import com.yuanav.navigation.TextScaleLevel
 import com.yuanav.renderer.YuaNavMapView
 import com.yuanav.transport.ble.AndroidKeystorePeerStore
 import com.yuanav.transport.ble.BleCapabilityInspector
+import com.yuanav.transport.ble.LocalDeviceIdentityStore
 import com.yuanav.transport.lan.LanFallbackInfo
+import com.yuanav.updater.AppVariantTarget
+import com.yuanav.updater.AvailableUpdate
+import com.yuanav.updater.GitHubPrivateUpdater
+import com.yuanav.updater.KeystorePatStore
+import com.yuanav.updater.UpdateChannel
+import com.yuanav.updater.UpdateCheckResult
+import com.yuanav.updater.UpdateDownloadResult
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 import java.net.Inet4Address
 import java.net.NetworkInterface
 import java.text.SimpleDateFormat
@@ -95,14 +109,25 @@ class HeadunitMainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     private val linkResolver = GoogleMapsLinkResolver()
     private val simProvider = SimulatedTaipeiBackendProvider()
     private val googleHandoffProvider = GoogleMapsIntentHandoffProvider()
+    private val googleNavSdkPrototype = GoogleNavigationSdkPrototypeProvider()
     private val googleRoutesSkeleton = GoogleRoutesApiAdapter()
     private val sessionEngine = NavigationSessionEngine()
+    private val updater = GitHubPrivateUpdater()
 
+    private lateinit var identityStore: LocalDeviceIdentityStore
     private lateinit var peerStore: AndroidKeystorePeerStore
+    private lateinit var patStore: KeystorePatStore
+
     private var prefs = NavigationPreferences()
     private var simPlayer: SimulationDrivePlayer? = null
     private var simLoopJob: Job? = null
+    private var healthTickJob: Job? = null
     private var isSimRunning = false
+    private var userExplicitlySelectedSimulation = false
+    private var userPausedSimulation = false
+    private var lastAppliedTextScale: Float = -1f
+    private var latestCompanionGuidance: GoogleMapsNotificationParser.ParsedNotificationGuidance? = null
+    private var lastRenderedSnapshot: NavigationSnapshot? = null
     private var lanFallbackActive = false
     private var tts: TextToSpeech? = null
     private var ttsReady = false
@@ -123,21 +148,20 @@ class HeadunitMainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         override fun onAvailable(network: Network) {
             runOnUiThread {
                 val snap = sessionEngine.setNetworkStatus(NetworkStatus.ONLINE)
-                renderSnapshot(snap)
+                if (latestCompanionGuidance == null) renderSnapshot(snap)
             }
         }
 
         override fun onLost(network: Network) {
             runOnUiThread {
                 val snap = sessionEngine.setNetworkStatus(NetworkStatus.OFFLINE)
-                renderSnapshot(snap)
+                if (latestCompanionGuidance == null) renderSnapshot(snap)
             }
         }
     }
 
     private val realGpsListener = object : LocationListener {
         override fun onLocationChanged(location: Location) {
-            // Only feed live GPS into engine when not actively running isolated Simulation PoC
             if (isSimRunning) return
             val fix = LocationFix(
                 position = GeoPoint(location.latitude, location.longitude),
@@ -147,26 +171,30 @@ class HeadunitMainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 timestampEpochMs = location.time,
                 isSimulated = false
             )
-            renderSnapshot(sessionEngine.onLocationUpdate(fix))
+            val snap = sessionEngine.onLocationUpdate(fix)
+            if (latestCompanionGuidance == null) renderSnapshot(snap)
         }
 
         override fun onProviderDisabled(provider: String) {
-            if (!isSimRunning) renderSnapshot(sessionEngine.tickHealthCheck())
+            if (!isSimRunning && latestCompanionGuidance == null) renderSnapshot(sessionEngine.tickHealthCheck())
         }
 
         override fun onProviderEnabled(provider: String) {
-            if (!isSimRunning) renderSnapshot(sessionEngine.tickHealthCheck())
+            if (!isSimRunning && latestCompanionGuidance == null) renderSnapshot(sessionEngine.tickHealthCheck())
         }
 
         @Deprecated("Deprecated in API 29")
-        override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) {
-        }
+        override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) {}
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_headunit_main)
+
+        identityStore = LocalDeviceIdentityStore(this, "YN-HU")
+        identityStore.getOrCreateIdentityId()
         peerStore = AndroidKeystorePeerStore(this)
+        patStore = KeystorePatStore(this)
         tts = TextToSpeech(this, this)
 
         bindViews()
@@ -174,9 +202,27 @@ class HeadunitMainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         setupEngineCallbacks()
         registerNetworkMonitor()
         requestEssentialPermissions()
-        startSimulatedPoC(destinationLabel = null)
 
+        // P0-D Honesty Rule: Start in clean IDLE state — NEVER auto-enter Simulation unless user explicitly chooses!
+        renderSnapshot(buildIdleSnapshot())
         handleIncomingIntent(intent)
+    }
+
+    override fun onStart() {
+        super.onStart()
+        if (userExplicitlySelectedSimulation && !userPausedSimulation && simPlayer != null && !isSimRunning) {
+            resumeSimulation()
+        }
+        startHealthAndStalenessWatcher()
+    }
+
+    override fun onStop() {
+        simLoopJob?.cancel()
+        simLoopJob = null
+        isSimRunning = false
+        healthTickJob?.cancel()
+        healthTickJob = null
+        super.onStop()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -190,15 +236,22 @@ class HeadunitMainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         HeadunitLinkReceiverService.onLinkEventListener = { rawText, rawUrl, _ ->
             runOnUiThread { resolveAndPromptIncomingLink(rawText, rawUrl) }
         }
-        HeadunitLinkReceiverService.onPairingRequestListener = { peerId, peerName, sas, approve ->
-            runOnUiThread { showPairingConfirmDialog(peerId, peerName, sas, approve) }
+        HeadunitLinkReceiverService.onPairingRequestListener = { peerId, peerName, sas, decide ->
+            runOnUiThread { showPairingConfirmDialog(peerId, peerName, sas, decide) }
         }
         HeadunitLinkReceiverService.onTransportStatusListener = { status ->
             runOnUiThread { updateTransportBadge(status) }
         }
-        GoogleMapsNotificationCompanionService.onCompanionSnapshot = { companionSnap ->
+        GoogleMapsNotificationCompanionService.onCompanionGuidance = { parsed ->
             runOnUiThread {
-                if (!isSimRunning) renderSnapshot(companionSnap)
+                latestCompanionGuidance = parsed
+                if (!userExplicitlySelectedSimulation) {
+                    if (parsed != null) {
+                        renderSnapshot(GoogleMapsNotificationParser.toSnapshot(parsed))
+                    } else {
+                        renderSnapshot(GoogleMapsNotificationParser.expiredSnapshot("原版 Google Maps 導航通知已結束"))
+                    }
+                }
             }
         }
         updateTransportBadge(HeadunitLinkReceiverService.currentTransportStatus)
@@ -211,6 +264,7 @@ class HeadunitMainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
     override fun onDestroy() {
         simLoopJob?.cancel()
+        healthTickJob?.cancel()
         try {
             val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
             cm.unregisterNetworkCallback(networkCallback)
@@ -229,6 +283,38 @@ class HeadunitMainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             val preferred = if (Locale.getDefault().language == "en") Locale.US else Locale.TAIWAN
             val res = tts?.setLanguage(preferred) ?: TextToSpeech.LANG_NOT_SUPPORTED
             ttsReady = res != TextToSpeech.LANG_MISSING_DATA && res != TextToSpeech.LANG_NOT_SUPPORTED
+        }
+    }
+
+    private fun buildIdleSnapshot(): NavigationSnapshot {
+        val pairedCount = peerStore.loadAllPeers().size
+        val base = sessionEngine.buildSnapshot()
+        return base.copy(
+            providerDisplayName = "待命中（Wire v2 永久配對就緒）",
+            isSimulated = false,
+            attributionText = "YuaNav 車機待命（已永久配對 $pairedCount 部手機；內建真實 Google 導航受授權阻塞）",
+            statusBanner = "待命中：從手機 Google Maps 分享地點即可自動靜默傳送；或點擊下方「啟動模擬」預覽拓撲過濾 PoC"
+        )
+    }
+
+    private fun startHealthAndStalenessWatcher() {
+        healthTickJob?.cancel()
+        healthTickJob = lifecycleScope.launch {
+            while (isActive) {
+                delay(5_000L)
+                val comp = latestCompanionGuidance
+                if (comp != null && !userExplicitlySelectedSimulation) {
+                    if (GoogleMapsNotificationParser.isStale(comp)) {
+                        renderSnapshot(
+                            GoogleMapsNotificationParser.expiredSnapshot(
+                                "Google Maps 輔助模式：通知已超過 45 秒未更新，已清除過期指令（不推測）"
+                            )
+                        )
+                    }
+                } else if (!userExplicitlySelectedSimulation && lastRenderedSnapshot?.routingState == RoutingState.ACTIVE) {
+                    renderSnapshot(sessionEngine.tickHealthCheck())
+                }
+            }
         }
     }
 
@@ -260,17 +346,21 @@ class HeadunitMainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     private fun setupControls() {
         findViewById<MaterialButton>(R.id.btnZoomIn).setOnClickListener {
             prefs = prefs.copy(zoomLevel = (prefs.zoomLevel + 0.5f).coerceAtMost(19.0f), speedAdaptiveZoom = false)
-            renderSnapshot(sessionEngine.buildSnapshot())
+            rerenderLastSnapshot()
         }
         findViewById<MaterialButton>(R.id.btnZoomOut).setOnClickListener {
             prefs = prefs.copy(zoomLevel = (prefs.zoomLevel - 0.5f).coerceAtLeast(13.0f), speedAdaptiveZoom = false)
-            renderSnapshot(sessionEngine.buildSnapshot())
+            rerenderLastSnapshot()
         }
         findViewById<MaterialButton>(R.id.btnRecenter).setOnClickListener {
             mapView.recenter()
         }
         btnSimToggle.setOnClickListener {
-            if (isSimRunning) {
+            if (!userExplicitlySelectedSimulation) {
+                userExplicitlySelectedSimulation = true
+                userPausedSimulation = false
+                startSimulatedPoC(destinationLabel = null)
+            } else if (isSimRunning) {
                 userPausedSimulation = true
                 pauseSimulation()
             } else {
@@ -292,7 +382,7 @@ class HeadunitMainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             }
             prefs = prefs.copy(dayNightMode = next)
             applyPanelTheme(next)
-            renderSnapshot(sessionEngine.buildSnapshot())
+            rerenderLastSnapshot()
         }
         btnVoiceToggle.setOnClickListener {
             prefs = prefs.copy(voiceGuidanceEnabled = !prefs.voiceGuidanceEnabled)
@@ -314,7 +404,6 @@ class HeadunitMainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             }
         }
         sessionEngine.onOffRouteDetected = { _ ->
-            // In isolated simulation, auto-recover back onto route after brief rerouting demonstration
             if (isSimRunning) {
                 lifecycleScope.launch {
                     delay(2_500L)
@@ -324,7 +413,9 @@ class HeadunitMainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         }
     }
 
-    private fun startSimulatedPoC(destinationLabel: String?) {
+    fun startSimulatedPoC(destinationLabel: String?) {
+        userExplicitlySelectedSimulation = true
+        userPausedSimulation = false
         lifecycleScope.launch {
             val dest = ResolvedDestination(
                 label = destinationLabel ?: "台北 101",
@@ -350,45 +441,22 @@ class HeadunitMainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         }
     }
 
-    private var userPausedSimulation = false
-    private var lastAppliedTextScale: Float = -1f
-
-    override fun onStart() {
-        super.onStart()
-        if (!userPausedSimulation && simPlayer != null && !isSimRunning) {
-            resumeSimulation()
-        }
-    }
-
-    override fun onStop() {
-        // Stop UI simulation loop when not visible so background CPU/battery usage drops to ~0%.
-        simLoopJob?.cancel()
-        simLoopJob = null
-        isSimRunning = false
-        super.onStop()
-    }
-
     private fun resumeSimulation() {
         val player = simPlayer ?: return
         isSimRunning = true
         btnSimToggle.setText(R.string.btn_sim_pause)
         simLoopJob?.cancel()
         simLoopJob = lifecycleScope.launch(Dispatchers.Default) {
-            // Brief settle delay so first Activity frame and service complete cleanly on low-spec Android 10.
-            delay(400L)
-            // Target ~18-20 FPS cadence (55ms); computes route progress off main thread and never starves UI looper.
+            delay(350L)
             val stepMs = 55L
             while (isActive && isSimRunning) {
                 val t0 = System.nanoTime()
                 val fix = player.advance(stepMs / 1000.0)
                 val snap = sessionEngine.onLocationUpdate(fix)
                 withContext(Dispatchers.Main) {
-                    if (isSimRunning) {
-                        renderSnapshot(snap)
-                    }
+                    if (isSimRunning) renderSnapshot(snap)
                 }
                 val elapsedMs = (System.nanoTime() - t0) / 1_000_000L
-                // Always yield at least 16ms so system input & lifecycle messages never experience ANR.
                 delay((stepMs - elapsedMs).coerceAtLeast(16L))
             }
         }
@@ -400,20 +468,35 @@ class HeadunitMainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         btnSimToggle.setText(R.string.btn_sim_start)
     }
 
+    private fun rerenderLastSnapshot() {
+        renderSnapshot(lastRenderedSnapshot ?: buildIdleSnapshot())
+    }
+
     private fun renderSnapshot(snap: NavigationSnapshot) {
+        lastRenderedSnapshot = snap
         mapView.updateState(snap, prefs)
 
-        // Permanent unmistakable Simulation disclosure whenever isSimulated == true
-        tvSimulationBanner.visibility = if (snap.isSimulated) View.VISIBLE else View.GONE
-
-        if (!snap.statusBanner.isNullOrBlank()) {
-            tvStatusBanner.text = snap.statusBanner
-            tvStatusBanner.visibility = View.VISIBLE
+        // Permanent Simulation disclosure ONLY when simulated; Companion mode gets distinct amber disclosure
+        if (snap.isSimulated) {
+            tvSimulationBanner.setText(R.string.simulation_banner)
+            tvSimulationBanner.setBackgroundColor(Color.parseColor("#B91C1C"))
+            tvSimulationBanner.visibility = View.VISIBLE
+        } else if (snap.dataMode == DataMode.GOOGLE_MAPS_NOTIFICATION_COMPANION) {
+            tvSimulationBanner.setText(R.string.companion_banner)
+            tvSimulationBanner.setBackgroundColor(Color.parseColor("#B45309"))
+            tvSimulationBanner.visibility = View.VISIBLE
         } else {
-            tvStatusBanner.visibility = View.GONE
+            tvSimulationBanner.visibility = View.GONE
         }
 
-        // GPS badge
+        val bannerText = snap.statusBanner
+        if (!bannerText.isNullOrBlank()) {
+            setTextIfChanged(tvStatusBanner, bannerText)
+            if (tvStatusBanner.visibility != View.VISIBLE) tvStatusBanner.visibility = View.VISIBLE
+        } else {
+            if (tvStatusBanner.visibility != View.GONE) tvStatusBanner.visibility = View.GONE
+        }
+
         when (snap.gpsStatus) {
             is GpsStatus.Locked -> {
                 tvGpsBadge.setText(R.string.gps_locked)
@@ -433,7 +516,6 @@ class HeadunitMainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             }
         }
 
-        // Network badge
         if (snap.networkStatus == NetworkStatus.ONLINE) {
             tvNetBadge.setText(R.string.net_online)
             tvNetBadge.setTextColor(Color.parseColor("#4ADE80"))
@@ -443,8 +525,7 @@ class HeadunitMainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         }
 
         val scale = prefs.textScale.multiplier
-        val scaleChanged = scale != lastAppliedTextScale
-        if (scaleChanged) {
+        if (scale != lastAppliedTextScale) {
             lastAppliedTextScale = scale
             tvCurrentRoadValue.textSize = 19f * scale
             tvNextTurnDistance.textSize = 27f * scale
@@ -456,11 +537,8 @@ class HeadunitMainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         }
 
         val unknown = getString(R.string.value_unknown)
-
-        // 1. Current Road (unknown if null, never fabricated)
         setTextIfChanged(tvCurrentRoadValue, snap.currentRoadName ?: unknown)
 
-        // 2. Next Turn
         val next = snap.nextTurn
         if (next != null) {
             if (ivNextTurnArrow.maneuver != next.maneuver) ivNextTurnArrow.maneuver = next.maneuver
@@ -472,7 +550,6 @@ class HeadunitMainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             setTextIfChanged(tvNextTurnRoad, unknown)
         }
 
-        // 3. Following Turn with explicit distance basis (hidden cleanly when unavailable)
         val follow = snap.followingTurn
         if (follow != null) {
             if (cardFollowingTurn.visibility != View.VISIBLE) cardFollowingTurn.visibility = View.VISIBLE
@@ -490,16 +567,13 @@ class HeadunitMainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             if (cardFollowingTurn.visibility != View.GONE) cardFollowingTurn.visibility = View.GONE
         }
 
-        // 4. Remaining Time, Distance, ETA
         setTextIfChanged(tvRemainingTime, snap.remainingDurationSeconds?.let { formatDuration(it) } ?: unknown)
         setTextIfChanged(tvRemainingDistance, snap.remainingDistanceMeters?.let { formatDistance(it) } ?: unknown)
         setTextIfChanged(tvEta, snap.etaEpochMs?.let { etaFormatter.format(Date(it)) } ?: unknown)
     }
 
     private fun setTextIfChanged(tv: TextView, value: String) {
-        if (tv.text?.toString() != value) {
-            tv.text = value
-        }
+        if (tv.text?.toString() != value) tv.text = value
     }
 
     private fun applySplitPercent(percent: Int) {
@@ -534,18 +608,22 @@ class HeadunitMainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     }
 
     private fun showResolutionConfirmationDialog(result: LinkResolutionResult) {
+        val isCurrentlyNavigating = lastRenderedSnapshot?.routingState == RoutingState.ACTIVE
+        val replacePrefix = if (isCurrentlyNavigating) "【目前已有進行中的導航，確認是否替換目的地？】\n\n" else ""
+
         when (result) {
             is LinkResolutionResult.Resolved -> {
                 val d = result.destination
                 val pinStr = d.pinCoordinate?.let { String.format("%.6f, %.6f", it.lat, it.lng) } ?: "無精準座標（依地點名稱）"
                 val msg = buildString {
+                    append(replacePrefix)
                     appendLine("目的地：${d.label ?: d.query ?: "未知"}")
                     appendLine("精準座標：$pinStr")
                     appendLine("解析信心：${result.confidence}")
                     if (d.isRouteShare) appendLine("路線模式：${d.travelMode}（途經點 ${d.waypoints.size} 個）")
                     appendLine("重導次數：${result.redirectCount}")
                     appendLine()
-                    append("註：因 Google Maps Platform 授權條款限制，完整即時圖資導航請選擇官方 Google Maps 移交；模擬預覽僅使用本機模擬資料。")
+                    append("說明：受 Google Navigation SDK 商業授權與帳單限制，免費即時導航請使用「原版 Google Maps 導航（官方備案）」；模擬預覽僅使用本機模擬資料。")
                 }
                 AlertDialog.Builder(this)
                     .setTitle(R.string.incoming_link_title)
@@ -554,7 +632,7 @@ class HeadunitMainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                         val uri = GoogleMapsIntentHandoffProvider.buildNavigationUri(d)
                         val launched = GoogleMapsIntentHandoffProvider.launchInGoogleMaps(this, uri)
                         if (!launched) {
-                            Toast.makeText(this, "無法啟動原版 Google Maps（未安裝）", Toast.LENGTH_LONG).show()
+                            Toast.makeText(this, "無法啟動原版 Google Maps（請確認已安裝）", Toast.LENGTH_LONG).show()
                         }
                     }
                     .setNeutralButton(R.string.incoming_link_preview_sim) { _, _ ->
@@ -566,7 +644,7 @@ class HeadunitMainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             is LinkResolutionResult.NeedsConfirmation -> {
                 AlertDialog.Builder(this)
                     .setTitle("連結無法可靠解析（不猜測座標）")
-                    .setMessage("${result.reason}\n\n原始連結：\n${result.originalUrl}")
+                    .setMessage("$replacePrefix${result.reason}\n\n原始連結：\n${result.originalUrl}")
                     .setPositiveButton(R.string.incoming_link_open_google_maps) { _, _ ->
                         GoogleMapsIntentHandoffProvider.launchInGoogleMaps(this, result.fallbackOpenInGoogleMapsUrl)
                     }
@@ -586,13 +664,40 @@ class HeadunitMainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         }
     }
 
-    private fun showPairingConfirmDialog(peerId: String, peerName: String, sasCode: String, approve: () -> Unit) {
-        AlertDialog.Builder(this)
+    private fun showPairingConfirmDialog(
+        peerIdentityId: String,
+        peerName: String,
+        sasCode: String,
+        decide: (Boolean) -> Unit
+    ) {
+        var decided = false
+        val dialog = AlertDialog.Builder(this)
             .setTitle(R.string.pairing_confirm_title)
-            .setMessage("手機裝置：$peerName\n位址：$peerId\n\n請確認手機畫面顯示相同 6 位數驗證碼：\n\n        $sasCode\n\n授權後金鑰將以 Android Keystore 加密保存。")
-            .setPositiveButton(R.string.action_confirm) { _, _ -> approve() }
-            .setNegativeButton(R.string.action_cancel, null)
-            .show()
+            .setMessage(
+                "首次永久配對手機：$peerName\n識別碼：${peerIdentityId.take(16)}...\n\n" +
+                    "請核對手機畫面顯示相同的 6 位數安全碼：\n\n        $sasCode\n\n" +
+                    "授權後長期金鑰將以 Android Keystore 加密保存，後續分享免再確認六位數。"
+            )
+            .setPositiveButton(R.string.action_confirm) { _, _ ->
+                if (!decided) {
+                    decided = true
+                    decide(true)
+                }
+            }
+            .setNegativeButton(R.string.action_cancel) { _, _ ->
+                if (!decided) {
+                    decided = true
+                    decide(false)
+                }
+            }
+            .setOnCancelListener {
+                if (!decided) {
+                    decided = true
+                    decide(false)
+                }
+            }
+            .create()
+        dialog.show()
     }
 
     private fun showTestLinkDialog() {
@@ -619,7 +724,7 @@ class HeadunitMainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     private fun showSettingsDialog() {
         val bleReport = BleCapabilityInspector.inspect(this)
         val localIp = findLocalIpv4Address() ?: "無法取得區域 IP"
-        val pairedCount = peerStore.loadAllPeers().size
+        val pairedPeers = peerStore.loadAllPeers()
         val stats = mapView.metricsTracker.snapshot()
 
         val items = arrayOf(
@@ -627,9 +732,12 @@ class HeadunitMainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             "地圖資訊密度：${prefs.infoDensity.name}（點擊切換）",
             "車速自適應縮放：${if (prefs.speedAdaptiveZoom) "開啟" else "關閉"}",
             "FPS 與過濾效能疊加顯示：${if (mapView.showDebugTelemetry) "開啟" else "關閉"}",
-            "模擬偏航重新規劃測試（僅模擬模式）",
-            if (lanFallbackActive) "停用 LAN 備援模式" else "啟用 LAN 備援模式（非 BLE 原始需求；$localIp:${LanFallbackInfo.DEFAULT_PORT}）",
-            "檢視 BLE 能力、已授權手機 ($pairedCount) 與後端授權矩陣"
+            if (userExplicitlySelectedSimulation) "結束模擬導航並返回待命" else "啟動模擬導航 PoC（本機模擬資料）",
+            "開啟系統「通知存取權」（啟用 Google Maps 輔助模式）",
+            if (lanFallbackActive) "停用 LAN 備援模式" else "啟用 LAN 備援模式（非 BLE；$localIp:${LanFallbackInfo.DEFAULT_PORT}）",
+            "管理已永久配對手機（共 ${pairedPeers.size} 部）",
+            "檢查 Private GitHub 版本更新 (v0.1.0-alpha.2)",
+            "檢視 BLE v2 診斷與 Google 整合授權邊界"
         )
 
         AlertDialog.Builder(this)
@@ -637,40 +745,181 @@ class HeadunitMainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             .setItems(items) { _, which ->
                 when (which) {
                     0 -> {
-                        val next = when (prefs.textScale) {
-                            TextScaleLevel.NORMAL -> TextScaleLevel.LARGE
-                            TextScaleLevel.LARGE -> TextScaleLevel.EXTRA_LARGE
-                            TextScaleLevel.EXTRA_LARGE -> TextScaleLevel.NORMAL
-                        }
-                        prefs = prefs.copy(textScale = next)
-                        renderSnapshot(sessionEngine.buildSnapshot())
+                        prefs = prefs.copy(
+                            textScale = when (prefs.textScale) {
+                                TextScaleLevel.NORMAL -> TextScaleLevel.LARGE
+                                TextScaleLevel.LARGE -> TextScaleLevel.EXTRA_LARGE
+                                TextScaleLevel.EXTRA_LARGE -> TextScaleLevel.NORMAL
+                            }
+                        )
+                        rerenderLastSnapshot()
                     }
                     1 -> {
-                        val next = when (prefs.infoDensity) {
-                            InfoDensity.MINIMAL -> InfoDensity.BALANCED
-                            InfoDensity.BALANCED -> InfoDensity.DETAILED
-                            InfoDensity.DETAILED -> InfoDensity.MINIMAL
-                        }
-                        prefs = prefs.copy(infoDensity = next)
-                        renderSnapshot(sessionEngine.buildSnapshot())
+                        prefs = prefs.copy(
+                            infoDensity = when (prefs.infoDensity) {
+                                InfoDensity.MINIMAL -> InfoDensity.BALANCED
+                                InfoDensity.BALANCED -> InfoDensity.DETAILED
+                                InfoDensity.DETAILED -> InfoDensity.MINIMAL
+                            }
+                        )
+                        rerenderLastSnapshot()
                     }
                     2 -> {
                         prefs = prefs.copy(speedAdaptiveZoom = !prefs.speedAdaptiveZoom)
-                        renderSnapshot(sessionEngine.buildSnapshot())
+                        rerenderLastSnapshot()
                     }
                     3 -> {
                         mapView.showDebugTelemetry = !mapView.showDebugTelemetry
                         mapView.invalidate()
                     }
                     4 -> {
-                        simPlayer?.triggerSimulatedOffRoute(true)
-                        Toast.makeText(this, "已觸發模擬偏航測試", Toast.LENGTH_SHORT).show()
+                        if (userExplicitlySelectedSimulation) {
+                            userExplicitlySelectedSimulation = false
+                            pauseSimulation()
+                            sessionEngine.clearSession()
+                            renderSnapshot(buildIdleSnapshot())
+                        } else {
+                            startSimulatedPoC(null)
+                        }
                     }
-                    5 -> toggleLanFallback()
-                    6 -> showDiagnosticsDialog(bleReport.diagnosticSummary, localIp, stats.fps, stats.avgDrawMs)
+                    5 -> {
+                        try {
+                            startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+                        } catch (_: Exception) {
+                            Toast.makeText(this, "請手動於系統設定開啟「通知存取權」", Toast.LENGTH_LONG).show()
+                        }
+                    }
+                    6 -> toggleLanFallback()
+                    7 -> showManagePairedPhonesDialog()
+                    8 -> showUpdaterDialogSafe()
+                    9 -> showDiagnosticsDialog(bleReport.diagnosticSummary, localIp, stats.fps, stats.avgDrawMs)
                 }
             }
             .setNegativeButton(android.R.string.ok, null)
+            .show()
+    }
+
+    private fun showManagePairedPhonesDialog() {
+        val peers = peerStore.loadAllPeers()
+        if (peers.isEmpty()) {
+            Toast.makeText(this, "尚未配對任何手機", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val labels = peers.map { "${it.displayName} [${it.transportType}] (點擊解除配對)" }.toTypedArray()
+        AlertDialog.Builder(this)
+            .setTitle("已永久配對手機清單")
+            .setItems(labels) { _, idx ->
+                val target = peers[idx]
+                peerStore.revokePeer(target.peerIdentityId)
+                Toast.makeText(this, "已解除「${target.displayName}」配對並刪除金鑰", Toast.LENGTH_SHORT).show()
+            }
+            .setNegativeButton(android.R.string.ok, null)
+            .show()
+    }
+
+    private fun showUpdaterDialogSafe() {
+        // Safety rule: never prompt updates/installations during active navigation!
+        if (lastRenderedSnapshot?.routingState == RoutingState.ACTIVE) {
+            Toast.makeText(this, "導航進行中，基於行車安全已延後版本更新操作", Toast.LENGTH_LONG).show()
+            return
+        }
+        val channelLabel = if (patStore.channel == UpdateChannel.BETA) "Beta（含 alpha/beta/rc）" else "Stable（僅正式版）"
+        val items = arrayOf(
+            "立即檢查 Private GitHub 更新",
+            "切換頻道（目前：$channelLabel）",
+            "設定唯讀 GitHub PAT（Keystore 加密）",
+            "清除已存 GitHub PAT",
+            "手動開啟 Private Releases 頁面"
+        )
+        AlertDialog.Builder(this)
+            .setTitle("YuaNav 車機更新 (目前 v0.1.0-alpha.2)")
+            .setItems(items) { _, which ->
+                when (which) {
+                    0 -> runHeadunitUpdateCheck()
+                    1 -> {
+                        patStore.channel = if (patStore.channel == UpdateChannel.BETA) UpdateChannel.STABLE else UpdateChannel.BETA
+                        Toast.makeText(this, "已切換更新頻道至 ${patStore.channel.name}", Toast.LENGTH_SHORT).show()
+                    }
+                    2 -> {
+                        val input = EditText(this).apply { hint = "github_pat_...（僅需 Contents:Read）" }
+                        AlertDialog.Builder(this)
+                            .setTitle("設定唯讀 GitHub PAT")
+                            .setView(input)
+                            .setPositiveButton("加密保存") { _, _ ->
+                                patStore.saveToken(input.text.toString())
+                                Toast.makeText(this, "已以 Keystore 加密保存 PAT", Toast.LENGTH_SHORT).show()
+                            }
+                            .setNegativeButton(android.R.string.cancel, null)
+                            .show()
+                    }
+                    3 -> {
+                        patStore.clearToken()
+                        Toast.makeText(this, "已清除本機 PAT", Toast.LENGTH_SHORT).show()
+                    }
+                    4 -> startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(GitHubPrivateUpdater.MANUAL_RELEASES_URL)))
+                }
+            }
+            .setNegativeButton(android.R.string.ok, null)
+            .show()
+    }
+
+    private fun runHeadunitUpdateCheck() {
+        lifecycleScope.launch {
+            when (
+                val res = updater.checkForUpdates(
+                    bearerToken = patStore.loadToken(),
+                    currentVersionName = "0.1.0-alpha.2",
+                    channel = patStore.channel,
+                    target = AppVariantTarget.HEADUNIT
+                )
+            ) {
+                is UpdateCheckResult.UpdateAvailable -> promptHeadunitInstall(res.update)
+                is UpdateCheckResult.UpToDate -> Toast.makeText(this@HeadunitMainActivity, "已是最新版 (${res.currentVersion})", Toast.LENGTH_SHORT).show()
+                is UpdateCheckResult.AuthRequired -> Toast.makeText(this@HeadunitMainActivity, res.reason, Toast.LENGTH_LONG).show()
+                is UpdateCheckResult.RateLimited -> Toast.makeText(this@HeadunitMainActivity, res.reason, Toast.LENGTH_LONG).show()
+                is UpdateCheckResult.Error -> Toast.makeText(this@HeadunitMainActivity, res.reason, Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    private fun promptHeadunitInstall(update: AvailableUpdate) {
+        val tagNote = if (update.isPreview) "【測試版預覽】\n" else ""
+        AlertDialog.Builder(this)
+            .setTitle("發現車機更新 ${update.tagName}")
+            .setMessage("$tagNote${update.title}\n檔案：${update.apkAsset.name}\n下載後將驗證 SHA-256、套件名稱與簽章憑證相容性。")
+            .setPositiveButton("下載並驗證") { _, _ ->
+                val token = patStore.loadToken() ?: return@setPositiveButton
+                lifecycleScope.launch {
+                    when (
+                        val dl = updater.downloadAndVerifyUpdate(
+                            context = this@HeadunitMainActivity,
+                            bearerToken = token,
+                            update = update,
+                            target = AppVariantTarget.HEADUNIT,
+                            onProgress = { _, _ -> }
+                        )
+                    ) {
+                        is UpdateDownloadResult.ReadyToInstall -> {
+                            startActivity(
+                                GitHubPrivateUpdater.buildOfficialInstallIntent(
+                                    this@HeadunitMainActivity,
+                                    "$packageName.fileprovider",
+                                    File(dl.apkPath)
+                                )
+                            )
+                        }
+                        is UpdateDownloadResult.Cancelled -> Toast.makeText(this@HeadunitMainActivity, dl.reason, Toast.LENGTH_SHORT).show()
+                        is UpdateDownloadResult.Failed -> {
+                            AlertDialog.Builder(this@HeadunitMainActivity)
+                                .setTitle("更新驗證未通過")
+                                .setMessage(dl.reason)
+                                .setPositiveButton(android.R.string.ok, null)
+                                .show()
+                        }
+                    }
+                }
+            }
+            .setNegativeButton(android.R.string.cancel, null)
             .show()
     }
 
@@ -684,7 +933,11 @@ class HeadunitMainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             val i = Intent(this, HeadunitLinkReceiverService::class.java).apply {
                 action = HeadunitLinkReceiverService.ACTION_START_LAN_FALLBACK
             }
-            ContextCompat.startForegroundService(this, i)
+            try {
+                startService(i)
+            } catch (_: Exception) {
+                ContextCompat.startForegroundService(this, i)
+            }
             lanFallbackActive = true
             Toast.makeText(this, R.string.lan_fallback_warning, Toast.LENGTH_LONG).show()
         } else {
@@ -699,6 +952,9 @@ class HeadunitMainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     private fun showDiagnosticsDialog(bleSummary: String, localIp: String, fps: Float, avgMs: Float) {
         val peers = peerStore.loadAllPeers()
         val msg = buildString {
+            appendLine("【車機應用層永久身分 (Wire v2)】")
+            appendLine("ID: ${identityStore.getOrCreateIdentityId().take(20)}... | Hint: ${identityStore.getIdentityHintHex()}")
+            appendLine()
             appendLine("【BLE 硬體與音訊隔離診斷】")
             appendLine(bleSummary)
             appendLine("音訊 Profile（HFP/A2DP/AVRCP）：未接管（零干擾）")
@@ -709,14 +965,15 @@ class HeadunitMainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             appendLine("【實測渲染效能】")
             appendLine(String.format("FPS: %.1f | 平均繪製: %.2f ms", fps, avgMs))
             appendLine()
-            appendLine("【已授權配對手機 (${peers.size})】")
+            appendLine("【已永久配對手機 (${peers.size})】")
             if (peers.isEmpty()) appendLine("（尚未配對任何手機）")
-            peers.forEach { p -> appendLine("- ${p.displayName} [${p.transportHint}] SAS:${p.sasCode}") }
+            peers.forEach { p -> appendLine("- ${p.displayName} [${p.transportType}]") }
             appendLine()
-            appendLine("【後端能力與授權邊界】")
-            appendLine("1. ${simProvider.capabilities.displayNameZhTw}\n   ${simProvider.capabilities.licenseNotice}")
+            appendLine("【Google 整合能力與授權誠實邊界】")
+            appendLine("1. ${googleNavSdkPrototype.capabilities.displayNameZhTw}\n   ${googleNavSdkPrototype.capabilities.licenseNotice}")
             appendLine("2. ${googleHandoffProvider.capabilities.displayNameZhTw}\n   ${googleHandoffProvider.capabilities.licenseNotice}")
             appendLine("3. ${googleRoutesSkeleton.capabilities.displayNameZhTw}\n   ${googleRoutesSkeleton.capabilities.licenseNotice}")
+            appendLine("4. ${simProvider.capabilities.displayNameZhTw}\n   ${simProvider.capabilities.licenseNotice}")
         }
         AlertDialog.Builder(this)
             .setTitle("系統診斷與授權能力邊界")
@@ -728,9 +985,9 @@ class HeadunitMainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     private fun updateTransportBadge(status: String) {
         tvTransportBadge.text = when {
             lanFallbackActive -> "LAN 備援 (非BLE)"
-            status.contains("廣播中") -> "BLE GATT 待命"
-            status.contains("連線") -> "BLE 已連線"
-            else -> "BLE 檢查中"
+            status.contains("靜默驗證") -> "BLE v2 已認證"
+            status.contains("廣播中") -> "BLE v2 待命"
+            else -> "BLE v2"
         }
     }
 
@@ -756,8 +1013,6 @@ class HeadunitMainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             action = HeadunitLinkReceiverService.ACTION_START_BLE
         }
         try {
-            // Activity is in foreground; startService avoids Android 10's 5s startForegroundService race
-            // on slow low-spec headunits while Service.onStartCommand still promotes to foreground.
             startService(intent)
         } catch (_: Exception) {
             try {

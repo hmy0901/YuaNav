@@ -1,8 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">YuaNav Headunit</string>
-    <string name="notification_companion_service_label">YuaNav Google Maps Notification Companion (Fallback)</string>
+    <string name="notification_companion_service_label">YuaNav Google Maps Companion Mode (NOT Built-In Nav)</string>
     <string name="simulation_banner">SIMULATED NAVIGATION (Local PoC Fixture — NOT Live Google Data)</string>
+    <string name="companion_banner">Google Maps Companion Mode (Public Notification — NOT Built-In YuaNav Navigation)</string>
     <string name="label_current_road">Current Road</string>
     <string name="label_next_turn">Next Turn</string>
     <string name="label_following_turn">Then</string>

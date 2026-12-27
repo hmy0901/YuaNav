@@ -11,7 +11,9 @@ import java.nio.charset.StandardCharsets
 object ProtocolConstants {
     const val MAGIC_0: Byte = 0x59 // 'Y'
     const val MAGIC_1: Byte = 0x4E // 'N'
-    const val PROTOCOL_VERSION: Byte = 1
+    const val PROTOCOL_VERSION_V1: Byte = 1
+    const val PROTOCOL_VERSION_V2: Byte = 2
+    const val PROTOCOL_VERSION: Byte = PROTOCOL_VERSION_V2
     const val ENVELOPE_HEADER_SIZE = 24
     const val ENVELOPE_CRC_SIZE = 4
     const val MAX_PAYLOAD_BYTES = 16_384
@@ -36,7 +38,14 @@ enum class MessageType(val code: Byte) {
     STATUS_PING(6),
     ACK(7),
     NACK(8),
-    ERROR(9);
+    ERROR(9),
+    // Wire Protocol v2 permanent pairing & silent mutual auth
+    PAIR_COMMIT(10),
+    PAIR_COMMIT_ACK(11),
+    SESSION_AUTH_INIT(12),
+    SESSION_AUTH_RESP(13),
+    SESSION_AUTH_CONFIRM(14),
+    AUTH_REJECTED(15);
 
     companion object {
         fun fromCode(code: Byte): MessageType =
@@ -73,10 +82,10 @@ object Crc32C {
 }
 
 /**
- * Versioned YuaNav Wire Envelope v1.
+ * Versioned YuaNav Wire Envelope (supports v1 & v2 with explicit version negotiation).
  * Binary layout (Big Endian):
  * [0..1]   Magic ("YN")
- * [2]      Version (1)
+ * [2]      Version (1 or 2)
  * [3]      Flags
  * [4]      MessageType
  * [5]      Reserved (0)
@@ -156,7 +165,7 @@ data class WireEnvelope(
                 throw ProtocolFormatException("Invalid envelope magic bytes")
             }
             val version = bytes[2]
-            if (version != ProtocolConstants.PROTOCOL_VERSION) {
+            if (version != ProtocolConstants.PROTOCOL_VERSION_V1 && version != ProtocolConstants.PROTOCOL_VERSION_V2) {
                 throw ProtocolFormatException("Unsupported protocol version: $version")
             }
             val buf = ByteBuffer.wrap(bytes).order(ByteOrder.BIG_ENDIAN)
@@ -335,6 +344,141 @@ data class HandshakePayload(
             val arr = ByteArray(len)
             buf.get(arr)
             return arr
+        }
+    }
+}
+
+/**
+ * Atomic pairing confirmation MAC exchanged after user confirms 6-digit SAS.
+ */
+data class PairCommitPayload(
+    val identityId: String,
+    val commitMac: ByteArray
+) {
+    fun encode(): ByteArray {
+        val idBytes = identityId.toByteArray(StandardCharsets.UTF_8)
+        return ByteBuffer.allocate(4 + idBytes.size + 4 + commitMac.size)
+            .order(ByteOrder.BIG_ENDIAN)
+            .putInt(idBytes.size).put(idBytes)
+            .putInt(commitMac.size).put(commitMac)
+            .array()
+    }
+
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is PairCommitPayload) return false
+        return identityId == other.identityId && commitMac.contentEquals(other.commitMac)
+    }
+
+    override fun hashCode(): Int = 31 * identityId.hashCode() + commitMac.contentHashCode()
+
+    companion object {
+        fun decode(bytes: ByteArray): PairCommitPayload {
+            val buf = ByteBuffer.wrap(bytes).order(ByteOrder.BIG_ENDIAN)
+            val idLen = if (buf.remaining() >= 4) buf.getInt() else throw ProtocolFormatException("Truncated PairCommit")
+            if (idLen < 0 || idLen > buf.remaining()) throw ProtocolFormatException("Invalid PairCommit id length")
+            val idBytes = ByteArray(idLen).also { buf.get(it) }
+            val macLen = if (buf.remaining() >= 4) buf.getInt() else throw ProtocolFormatException("Truncated PairCommit mac")
+            if (macLen < 0 || macLen > buf.remaining()) throw ProtocolFormatException("Invalid PairCommit mac length")
+            val mac = ByteArray(macLen).also { buf.get(it) }
+            return PairCommitPayload(String(idBytes, StandardCharsets.UTF_8), mac)
+        }
+    }
+}
+
+/**
+ * Silent reconnection mutual authentication message (v2).
+ * Carries stable application-layer identity, fresh ephemeral ECDH public key, fresh 16-byte nonce,
+ * and an HMAC-SHA256 proof computed with the persistent masterPairKey.
+ */
+data class SessionAuthPayload(
+    val identityId: String,
+    val displayName: String,
+    val ephemeralPublicKeyDer: ByteArray,
+    val nonce: ByteArray,
+    val proofMac: ByteArray
+) {
+    fun encode(): ByteArray {
+        val idBytes = identityId.toByteArray(StandardCharsets.UTF_8)
+        val nameBytes = displayName.toByteArray(StandardCharsets.UTF_8)
+        val total = 4 + idBytes.size + 4 + nameBytes.size + 4 + ephemeralPublicKeyDer.size + 4 + nonce.size + 4 + proofMac.size
+        return ByteBuffer.allocate(total)
+            .order(ByteOrder.BIG_ENDIAN)
+            .putInt(idBytes.size).put(idBytes)
+            .putInt(nameBytes.size).put(nameBytes)
+            .putInt(ephemeralPublicKeyDer.size).put(ephemeralPublicKeyDer)
+            .putInt(nonce.size).put(nonce)
+            .putInt(proofMac.size).put(proofMac)
+            .array()
+    }
+
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is SessionAuthPayload) return false
+        return identityId == other.identityId &&
+            displayName == other.displayName &&
+            ephemeralPublicKeyDer.contentEquals(other.ephemeralPublicKeyDer) &&
+            nonce.contentEquals(other.nonce) &&
+            proofMac.contentEquals(other.proofMac)
+    }
+
+    override fun hashCode(): Int {
+        var r = identityId.hashCode()
+        r = 31 * r + displayName.hashCode()
+        r = 31 * r + ephemeralPublicKeyDer.contentHashCode()
+        r = 31 * r + nonce.contentHashCode()
+        r = 31 * r + proofMac.contentHashCode()
+        return r
+    }
+
+    companion object {
+        fun decode(bytes: ByteArray): SessionAuthPayload {
+            val buf = ByteBuffer.wrap(bytes).order(ByteOrder.BIG_ENDIAN)
+            val id = String(readBytes(buf), StandardCharsets.UTF_8)
+            val name = String(readBytes(buf), StandardCharsets.UTF_8)
+            val pub = readBytes(buf)
+            val nonce = readBytes(buf)
+            val mac = readBytes(buf)
+            return SessionAuthPayload(id, name, pub, nonce, mac)
+        }
+
+        private fun readBytes(buf: ByteBuffer): ByteArray {
+            if (buf.remaining() < 4) throw ProtocolFormatException("Truncated SessionAuthPayload")
+            val len = buf.getInt()
+            if (len < 0 || len > buf.remaining()) throw ProtocolFormatException("Invalid SessionAuthPayload field length: $len")
+            return ByteArray(len).also { buf.get(it) }
+        }
+    }
+}
+
+data class AuthRejectedPayload(
+    val reasonCode: Int,
+    val message: String
+) {
+    fun encode(): ByteArray {
+        val msgBytes = message.toByteArray(StandardCharsets.UTF_8)
+        return ByteBuffer.allocate(4 + 4 + msgBytes.size)
+            .order(ByteOrder.BIG_ENDIAN)
+            .putInt(reasonCode)
+            .putInt(msgBytes.size)
+            .put(msgBytes)
+            .array()
+    }
+
+    companion object {
+        const val REASON_UNKNOWN_PEER = 1
+        const val REASON_INVALID_PROOF = 2
+        const val REASON_PAIRING_CANCELLED = 3
+        const val REASON_KEY_MISMATCH = 4
+
+        fun decode(bytes: ByteArray): AuthRejectedPayload {
+            val buf = ByteBuffer.wrap(bytes).order(ByteOrder.BIG_ENDIAN)
+            if (buf.remaining() < 8) throw ProtocolFormatException("Truncated AuthRejectedPayload")
+            val code = buf.getInt()
+            val len = buf.getInt()
+            if (len < 0 || len > buf.remaining()) throw ProtocolFormatException("Invalid AuthRejected message length")
+            val arr = ByteArray(len).also { buf.get(it) }
+            return AuthRejectedPayload(code, String(arr, StandardCharsets.UTF_8))
         }
     }
 }

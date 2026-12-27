@@ -15,8 +15,10 @@ captures/
 *.keystore
 *.p12
 *.pem
+*.idsig
 secrets.properties
 apikey.properties
+signing.properties
 
 # Build outputs (release artifacts staged explicitly outside git or verified separately)
 dist/

@@ -7,6 +7,7 @@ package com.yuanav.mobile
 import android.content.Intent
 import android.widget.EditText
 import android.widget.TextView
+import com.google.android.material.switchmaterial.SwitchMaterial
 import com.yuanav.transport.ble.BleCapabilityInspector
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -35,6 +36,10 @@ class MobileShareIntentTest {
 
         val preview = activity.findViewById<TextView>(R.id.tvExtractedUrlPreview)
         assertTrue(preview.text.toString().contains("https://maps.app.goo.gl/ExactShareToken123"))
+
+        // Auto-send toggle exists and defaults to enabled
+        val sw = activity.findViewById<SwitchMaterial>(R.id.swAutoSend)
+        assertTrue(sw.isChecked)
 
         // Verify BLE permissions per Android version
         val api29Perms = BleCapabilityInspector.requiredPermissionsForCentral(29)

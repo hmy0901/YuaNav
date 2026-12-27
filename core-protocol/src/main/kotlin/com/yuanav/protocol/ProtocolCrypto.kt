@@ -23,6 +23,7 @@ import javax.crypto.spec.SecretKeySpec
 
 /**
  * Directional authenticated-encryption session keys derived from ECDH P-256 + HKDF-SHA256.
+ * Always freshly derived per connection in Wire Protocol v2 (forward secrecy, unique AEAD nonces).
  */
 data class SessionKeys(
     val mobileToHeadunitKey: ByteArray,
@@ -52,14 +53,42 @@ data class SessionKeys(
 }
 
 /**
- * Standard JCA cryptography primitives (ECDH P-256, HKDF-SHA256 RFC 5869, AES-256-GCM).
+ * First-time SAS pairing output containing persistent 32-byte masterPairKey, atomic commit MACs,
+ * and initial forward-secret session keys.
+ */
+data class PairingMaterial(
+    val masterPairKey: ByteArray,
+    val initialSessionKeys: SessionKeys,
+    val mobileCommitMac: ByteArray,
+    val headunitCommitMac: ByteArray
+) {
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is PairingMaterial) return false
+        return masterPairKey.contentEquals(other.masterPairKey) &&
+            initialSessionKeys == other.initialSessionKeys &&
+            mobileCommitMac.contentEquals(other.mobileCommitMac) &&
+            headunitCommitMac.contentEquals(other.headunitCommitMac)
+    }
+
+    override fun hashCode(): Int {
+        var r = masterPairKey.contentHashCode()
+        r = 31 * r + initialSessionKeys.hashCode()
+        r = 31 * r + mobileCommitMac.contentHashCode()
+        r = 31 * r + headunitCommitMac.contentHashCode()
+        return r
+    }
+}
+
+/**
+ * Standard JCA cryptography primitives (ECDH P-256, HKDF-SHA256 RFC 5869, HMAC-SHA256, AES-256-GCM).
  * No custom cryptographic primitives are invented.
  */
 object ProtocolCrypto {
     private const val EC_CURVE = "secp256r1"
     private const val AES_GCM_ALGO = "AES/GCM/NoPadding"
     private const val GCM_TAG_BITS = 128
-    private const val KEY_BYTES = 32
+    const val KEY_BYTES = 32
     private const val IV_SALT_BYTES = 4
     private const val IV_TOTAL_BYTES = 12
     private val secureRandom = SecureRandom()
@@ -81,6 +110,23 @@ object ProtocolCrypto {
         ka.doPhase(peerPub, true)
         return ka.generateSecret()
     }
+
+    /**
+     * Privacy-safe 6-byte hint advertised in BLE Scan Response manufacturer data.
+     * Lets trusted phones identify their paired headunit across BLE RPA MAC rotations without
+     * leaking device name or raw UUID in broadcast packets.
+     */
+    fun computeIdentityHint6(identityId: String): ByteArray {
+        val digest = MessageDigest.getInstance("SHA-256")
+            .digest("YuaNav-hint-v2:$identityId".toByteArray(StandardCharsets.UTF_8))
+        return digest.copyOfRange(0, 6)
+    }
+
+    fun bytesToHex(bytes: ByteArray): String =
+        bytes.joinToString("") { "%02x".format(it) }
+
+    fun constantTimeEquals(a: ByteArray, b: ByteArray): Boolean =
+        MessageDigest.isEqual(a, b)
 
     /**
      * RFC 5869 HKDF-SHA256 Extract + Expand.
@@ -108,6 +154,9 @@ object ProtocolCrypto {
         return out
     }
 
+    /**
+     * Wire Protocol v1 session derivation (kept intact for v1 compatibility & regression tests).
+     */
     fun deriveSessionKeys(
         sharedSecret: ByteArray,
         mobilePubDer: ByteArray,
@@ -125,39 +174,144 @@ object ProtocolCrypto {
             .array()
 
         val transcriptHash = MessageDigest.getInstance("SHA-256").digest(transcript)
-        val m2hKey = hkdfSha256(
-            sharedSecret,
-            transcriptHash,
-            "YuaNav-v1-m2h-key".toByteArray(StandardCharsets.UTF_8),
-            KEY_BYTES
-        )
-        val h2mKey = hkdfSha256(
-            sharedSecret,
-            transcriptHash,
-            "YuaNav-v1-h2m-key".toByteArray(StandardCharsets.UTF_8),
-            KEY_BYTES
-        )
-        val ivSalts = hkdfSha256(
-            sharedSecret,
-            transcriptHash,
-            "YuaNav-v1-iv-salts".toByteArray(StandardCharsets.UTF_8),
-            IV_SALT_BYTES * 2
-        )
-        val sasBytes = hkdfSha256(
-            sharedSecret,
-            transcriptHash,
-            "YuaNav-v1-sas".toByteArray(StandardCharsets.UTF_8),
-            4
-        )
-        val sasUnsigned = ByteBuffer.wrap(sasBytes).order(ByteOrder.BIG_ENDIAN).getInt().toLong() and 0xFFFFFFFFL
-        val sasCode = String.format("%06d", sasUnsigned % 1_000_000L)
+        return deriveDirectionalSessionKeysFromHash(sharedSecret, transcriptHash, "v1")
+    }
 
-        return SessionKeys(
-            mobileToHeadunitKey = m2hKey,
-            headunitToMobileKey = h2mKey,
-            ivSaltMobileToHeadunit = ivSalts.copyOfRange(0, IV_SALT_BYTES),
-            ivSaltHeadunitToMobile = ivSalts.copyOfRange(IV_SALT_BYTES, IV_SALT_BYTES * 2),
-            sasCode = sasCode
+    /**
+     * Wire Protocol v2 first-time pairing derivation:
+     * Binds both stable application-layer identities, both ephemeral ECDH keys, and both nonces.
+     */
+    fun derivePairingMaterial(
+        sharedSecret: ByteArray,
+        mobileIdentityId: String,
+        headunitIdentityId: String,
+        mobilePubDer: ByteArray,
+        headunitPubDer: ByteArray,
+        mobileNonce: ByteArray,
+        headunitNonce: ByteArray
+    ): PairingMaterial {
+        val transcriptHash = hashTranscript(
+            "YuaNav-v2-pair",
+            mobileIdentityId,
+            headunitIdentityId,
+            mobilePubDer,
+            headunitPubDer,
+            mobileNonce,
+            headunitNonce
+        )
+        val masterPairKey = hkdfSha256(
+            sharedSecret,
+            transcriptHash,
+            "YuaNav-v2-master-pair-key".toByteArray(StandardCharsets.UTF_8),
+            KEY_BYTES
+        )
+        val sessionKeys = deriveDirectionalSessionKeysFromHash(
+            sharedSecret + masterPairKey,
+            transcriptHash,
+            "v2-pair"
+        )
+        val mobileCommitMac = hmacSha256(
+            masterPairKey,
+            "YuaNav-v2-pair-commit-m2h".toByteArray(StandardCharsets.UTF_8) + transcriptHash
+        )
+        val headunitCommitMac = hmacSha256(
+            masterPairKey,
+            "YuaNav-v2-pair-commit-h2m".toByteArray(StandardCharsets.UTF_8) + transcriptHash
+        )
+        return PairingMaterial(
+            masterPairKey = masterPairKey,
+            initialSessionKeys = sessionKeys,
+            mobileCommitMac = mobileCommitMac,
+            headunitCommitMac = headunitCommitMac
+        )
+    }
+
+    /**
+     * Wire Protocol v2 silent reconnection mutual-authentication MACs & fresh forward-secret session keys.
+     */
+    fun computeMobileAuthInitMac(
+        masterPairKey: ByteArray,
+        mobileIdentityId: String,
+        headunitIdentityId: String,
+        mobileEphPubDer: ByteArray,
+        mobileNonce: ByteArray
+    ): ByteArray {
+        val data = hashParts(
+            "YuaNav-v2-auth-init".toByteArray(StandardCharsets.UTF_8),
+            mobileIdentityId.toByteArray(StandardCharsets.UTF_8),
+            headunitIdentityId.toByteArray(StandardCharsets.UTF_8),
+            mobileEphPubDer,
+            mobileNonce
+        )
+        return hmacSha256(masterPairKey, data)
+    }
+
+    fun computeHeadunitAuthRespMac(
+        masterPairKey: ByteArray,
+        mobileIdentityId: String,
+        headunitIdentityId: String,
+        mobileEphPubDer: ByteArray,
+        headunitEphPubDer: ByteArray,
+        mobileNonce: ByteArray,
+        headunitNonce: ByteArray
+    ): ByteArray {
+        val th = hashTranscript(
+            "YuaNav-v2-auth-resp",
+            mobileIdentityId,
+            headunitIdentityId,
+            mobileEphPubDer,
+            headunitEphPubDer,
+            mobileNonce,
+            headunitNonce
+        )
+        return hmacSha256(masterPairKey, th)
+    }
+
+    fun computeMobileAuthConfirmMac(
+        masterPairKey: ByteArray,
+        mobileIdentityId: String,
+        headunitIdentityId: String,
+        mobileEphPubDer: ByteArray,
+        headunitEphPubDer: ByteArray,
+        mobileNonce: ByteArray,
+        headunitNonce: ByteArray
+    ): ByteArray {
+        val th = hashTranscript(
+            "YuaNav-v2-auth-confirm",
+            mobileIdentityId,
+            headunitIdentityId,
+            mobileEphPubDer,
+            headunitEphPubDer,
+            mobileNonce,
+            headunitNonce
+        )
+        return hmacSha256(masterPairKey, th)
+    }
+
+    fun deriveReconnectedSessionKeys(
+        masterPairKey: ByteArray,
+        ephemeralEcdhSecret: ByteArray,
+        mobileIdentityId: String,
+        headunitIdentityId: String,
+        mobileEphPubDer: ByteArray,
+        headunitEphPubDer: ByteArray,
+        mobileNonce: ByteArray,
+        headunitNonce: ByteArray
+    ): SessionKeys {
+        require(masterPairKey.size == KEY_BYTES) { "masterPairKey must be 32 bytes" }
+        val th = hashTranscript(
+            "YuaNav-v2-session",
+            mobileIdentityId,
+            headunitIdentityId,
+            mobileEphPubDer,
+            headunitEphPubDer,
+            mobileNonce,
+            headunitNonce
+        )
+        return deriveDirectionalSessionKeysFromHash(
+            ephemeralEcdhSecret + masterPairKey,
+            th,
+            "v2-session"
         )
     }
 
@@ -222,6 +376,77 @@ object ProtocolCrypto {
         .putLong(counter)
         .array()
 
+    private fun deriveDirectionalSessionKeysFromHash(
+        ikm: ByteArray,
+        transcriptHash: ByteArray,
+        labelPrefix: String
+    ): SessionKeys {
+        val m2hKey = hkdfSha256(
+            ikm,
+            transcriptHash,
+            "YuaNav-$labelPrefix-m2h-key".toByteArray(StandardCharsets.UTF_8),
+            KEY_BYTES
+        )
+        val h2mKey = hkdfSha256(
+            ikm,
+            transcriptHash,
+            "YuaNav-$labelPrefix-h2m-key".toByteArray(StandardCharsets.UTF_8),
+            KEY_BYTES
+        )
+        val ivSalts = hkdfSha256(
+            ikm,
+            transcriptHash,
+            "YuaNav-$labelPrefix-iv-salts".toByteArray(StandardCharsets.UTF_8),
+            IV_SALT_BYTES * 2
+        )
+        val sasBytes = hkdfSha256(
+            ikm,
+            transcriptHash,
+            "YuaNav-$labelPrefix-sas".toByteArray(StandardCharsets.UTF_8),
+            4
+        )
+        val sasUnsigned = ByteBuffer.wrap(sasBytes).order(ByteOrder.BIG_ENDIAN).getInt().toLong() and 0xFFFFFFFFL
+        val sasCode = String.format("%06d", sasUnsigned % 1_000_000L)
+
+        return SessionKeys(
+            mobileToHeadunitKey = m2hKey,
+            headunitToMobileKey = h2mKey,
+            ivSaltMobileToHeadunit = ivSalts.copyOfRange(0, IV_SALT_BYTES),
+            ivSaltHeadunitToMobile = ivSalts.copyOfRange(IV_SALT_BYTES, IV_SALT_BYTES * 2),
+            sasCode = sasCode
+        )
+    }
+
+    private fun hashTranscript(
+        domain: String,
+        mobileId: String,
+        headunitId: String,
+        mobilePub: ByteArray,
+        headunitPub: ByteArray,
+        mobileNonce: ByteArray,
+        headunitNonce: ByteArray
+    ): ByteArray = hashParts(
+        domain.toByteArray(StandardCharsets.UTF_8),
+        mobileId.toByteArray(StandardCharsets.UTF_8),
+        headunitId.toByteArray(StandardCharsets.UTF_8),
+        mobilePub,
+        headunitPub,
+        mobileNonce,
+        headunitNonce
+    )
+
+    private fun hashParts(vararg parts: ByteArray): ByteArray {
+        val md = MessageDigest.getInstance("SHA-256")
+        val lenBuf = ByteBuffer.allocate(4).order(ByteOrder.BIG_ENDIAN)
+        for (p in parts) {
+            lenBuf.clear()
+            lenBuf.putInt(p.size)
+            md.update(lenBuf.array())
+            md.update(p)
+        }
+        return md.digest()
+    }
+
     private fun buildIv(salt4: ByteArray, counter: Long): ByteArray =
         ByteBuffer.allocate(IV_TOTAL_BYTES)
             .order(ByteOrder.BIG_ENDIAN)
@@ -229,7 +454,7 @@ object ProtocolCrypto {
             .putLong(counter)
             .array()
 
-    private fun hmacSha256(key: ByteArray, data: ByteArray): ByteArray {
+    fun hmacSha256(key: ByteArray, data: ByteArray): ByteArray {
         val mac = Mac.getInstance("HmacSHA256")
         mac.init(SecretKeySpec(key, "HmacSHA256"))
         return mac.doFinal(data)

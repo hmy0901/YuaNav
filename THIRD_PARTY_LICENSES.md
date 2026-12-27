@@ -1,7 +1,7 @@
 # YuaNav 第三方授權與依賴清單（Third-Party Licenses）
 
 > **YuaNav 自有程式碼授權**：`AGPL-3.0-only`（見根目錄 [LICENSE](LICENSE)）
-> **核對日期**：2026-12-26
+> **核對日期**：2026-12-27（`v0.1.0-alpha.2` 新增 `:updater` 模組，沿用既有 `OkHttp 4.12.0` 與 `AndroidX Core 1.15.0`，未新增第三方閉源依賴）
 > **合規原則**：YuaNav 核心編譯與打包 APK 僅相依於與 `AGPL-3.0-only` 單向相容之寬鬆開源程式庫（Apache-2.0 / MIT / BSD）。不靜態連結任何專有 Google Play Services / Maps SDK / Navigation SDK 二進位檔；第三方資料與外部 SDK 維持其原授權。
 
 ---
@@ -34,5 +34,6 @@
 
 ## 3. 外部系統與第三方資料服務授權聲明
 
-- **Google Maps / Google Maps Platform**：YuaNav 不打包任何 Google 專有 SDK 二進位檔，亦不擷取或快取 Google 圖資。若使用者選擇透過 Android 公開 Intent（`google.navigation:` / Maps URLs）開啟原版 Google Maps App，或於外部自行申請 Google Cloud API Key，該服務與圖資均受 Google Maps Additional Terms of Service 及 Google Maps Platform Terms of Service（含 §3.2.3）規範。
-- **本機模擬資料（`test-fixtures`）**：為 YuaNav 自製台北道路拓撲合成測試資料，僅供架構與 UI 驗證（畫面永久標示「模擬導航」），與專案同採 `AGPL-3.0-only`。
+- **Google Maps / Google Maps Platform / Navigation SDK**：YuaNav 不打包任何 Google 專有 SDK 二進位檔（`GoogleNavigationSdkContract.kt` 僅為純 Kotlin 介面契約，未連結 `com.google.android.libraries.navigation`），亦不擷取或快取 Google 圖資。若使用者選擇透過 Android 公開 Intent（`google.navigation:` / Maps URLs）開啟原版 Google Maps App，或於外部自行申請 Google Cloud API Key，該服務與圖資均受 Google Maps Additional Terms of Service 及 Google Maps Platform Terms of Service（含 §3.2.3）規範。
+- **GitHub REST API（Private Release 更新）**：`:updater` 模組使用 GitHub 官方 HTTPS API 讀取使用者授權之 Private Repository Release 元資料與資產，不將個人 Token 硬編碼於程式碼中，也不要求變更倉庫可見性。
+- **本機模擬資料（`test-fixtures`）**：為 YuaNav 自製台北道路拓撲合成測試資料，僅供架構與 UI 驗證（畫面永久標示「模擬導航」，僅由使用者手動啟動），與專案同採 `AGPL-3.0-only`。

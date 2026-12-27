@@ -13,18 +13,19 @@ import android.content.Intent
 import android.os.Build
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
-import com.yuanav.protocol.SessionKeys
+import com.yuanav.protocol.ProtocolCrypto
 import com.yuanav.protocol.ShareLinkPayload
 import com.yuanav.transport.ble.AndroidKeystorePeerStore
-import com.yuanav.transport.ble.AuthorizedPeerRecord
 import com.yuanav.transport.ble.BleHeadunitGattServer
+import com.yuanav.transport.ble.LocalDeviceIdentityStore
+import com.yuanav.transport.ble.TrustedPeerRecord
 import com.yuanav.transport.lan.LanFallbackInfo
 import com.yuanav.transport.lan.LanHeadunitFallbackServer
 
 /**
- * Foreground service hosting Headunit BLE GATT Peripheral (primary) and optional LAN fallback.
- * Respects Android 10-17 Background Activity Launch (BAL) restrictions: when a share link arrives
- * in background, posts a high-priority confirmation notification instead of attempting BAL bypass.
+ * Foreground service hosting Headunit BLE GATT Peripheral v2 (primary) and optional LAN v2 fallback.
+ * Uses stable persisted application-layer identity UUID (RPA-rotation immune) and respects
+ * Android 10-17 Background Activity Launch (BAL) restrictions via high-priority confirmation notification.
  */
 class HeadunitLinkReceiverService : Service() {
     companion object {
@@ -45,24 +46,26 @@ class HeadunitLinkReceiverService : Service() {
         var isForegroundUiVisible: Boolean = false
 
         @Volatile
-        var currentTransportStatus: String = "待命"
+        var currentTransportStatus: String = "BLE v2 待命"
 
         @Volatile
-        var onLinkEventListener: ((rawText: String, rawUrl: String?, peerId: String) -> Unit)? = null
+        var onLinkEventListener: ((rawText: String, rawUrl: String?, peerIdentityId: String) -> Unit)? = null
 
         @Volatile
-        var onPairingRequestListener: ((peerId: String, peerName: String, sasCode: String, approve: () -> Unit) -> Unit)? = null
+        var onPairingRequestListener: ((peerIdentityId: String, peerName: String, sasCode: String, decide: (Boolean) -> Unit) -> Unit)? = null
 
         @Volatile
         var onTransportStatusListener: ((String) -> Unit)? = null
     }
 
+    private lateinit var identityStore: LocalDeviceIdentityStore
     private lateinit var peerStore: AndroidKeystorePeerStore
     private var bleServer: BleHeadunitGattServer? = null
     private var lanServer: LanHeadunitFallbackServer? = null
 
     override fun onCreate() {
         super.onCreate()
+        identityStore = LocalDeviceIdentityStore(this, "YN-HU")
         peerStore = AndroidKeystorePeerStore(this)
         ensureChannels()
         ensureForegroundNotification()
@@ -85,29 +88,29 @@ class HeadunitLinkReceiverService : Service() {
                 NotificationCompat.Builder(this, CHANNEL_SERVICE)
                     .setSmallIcon(R.drawable.ic_yuanav_launcher)
                     .setContentTitle(getString(R.string.app_name))
-                    .setContentText("YuaNav BLE GATT 接收服務運行中（不影響通話/音樂）")
+                    .setContentText("YuaNav BLE GATT v2 待命中（自動重連就緒，不影響通話/音樂）")
                     .setOngoing(true)
                     .build()
             )
         } catch (_: SecurityException) {
-            // On Android 14+ if connectedDevice permission is not yet granted, keep running safely without crashing.
+            // Keep running gracefully on API 34+ if connectedDevice permission isn't granted yet
         }
     }
 
     private fun startBleServer() {
         if (bleServer != null) return
-        val deviceId = "HU-${Build.MODEL.replace(" ", "_")}"
+        val identityId = identityStore.getOrCreateIdentityId()
         val server = BleHeadunitGattServer(
             context = this,
-            headunitDeviceId = deviceId,
+            headunitIdentityId = identityId,
             headunitDisplayName = "YuaNav 車機 (${Build.MODEL})",
             peerStore = peerStore,
             onStateChanged = { status ->
                 currentTransportStatus = status
                 onTransportStatusListener?.invoke(status)
             },
-            onPairingPending = { peerId, peerName, sas, approve ->
-                onPairingRequestListener?.invoke(peerId, peerName, sas, approve)
+            onPairingPending = { peerId, peerName, sas, decide ->
+                onPairingRequestListener?.invoke(peerId, peerName, sas, decide)
             },
             onShareLinkReceived = { peerId, payload, isDuplicate ->
                 if (!isDuplicate) {
@@ -121,26 +124,32 @@ class HeadunitLinkReceiverService : Service() {
 
     private fun startLanFallback() {
         if (lanServer != null) return
-        val deviceId = "HU-${Build.MODEL.replace(" ", "_")}"
+        val identityId = identityStore.getOrCreateIdentityId()
         val server = LanHeadunitFallbackServer(
-            headunitDeviceId = deviceId,
+            headunitIdentityId = identityId,
             headunitDisplayName = "YuaNav 車機 (${Build.MODEL})",
             port = LanFallbackInfo.DEFAULT_PORT,
-            resolveAuthorizedPeerKeys = { peerId -> peerStore.findPeer(peerId)?.sessionKeys },
-            onPairingPending = { peerId, peerName, sas, keys ->
-                val approve = {
-                    peerStore.saveAuthorizedPeer(
-                        AuthorizedPeerRecord(
-                            peerId = peerId,
-                            displayName = peerName,
-                            transportHint = "LAN:$peerId",
-                            sasCode = sas,
-                            pairedAtEpochMs = System.currentTimeMillis(),
-                            sessionKeys = keys
+            lookupTrustedPeer = { mobileId -> peerStore.findByIdentityId(mobileId)?.toCredential() },
+            onPairingPending = { peerId, peerName, sas, masterPairKey, decide ->
+                onPairingRequestListener?.invoke(peerId, peerName, sas) { approved ->
+                    if (approved) {
+                        val hintHex = ProtocolCrypto.bytesToHex(ProtocolCrypto.computeIdentityHint6(peerId))
+                        peerStore.saveTrustedPeer(
+                            TrustedPeerRecord(
+                                peerIdentityId = peerId,
+                                displayName = peerName,
+                                transportType = "LAN",
+                                lastKnownAddress = "LAN:$peerId",
+                                identityHintHex = hintHex,
+                                pairedAtEpochMs = System.currentTimeMillis(),
+                                lastConnectedAtEpochMs = System.currentTimeMillis(),
+                                isDefault = false,
+                                masterPairKey = masterPairKey
+                            )
                         )
-                    )
+                    }
+                    decide(approved)
                 }
-                onPairingRequestListener?.invoke(peerId, peerName, sas, approve)
             },
             onShareLinkReceived = { peerId, payload, isDuplicate ->
                 if (!isDuplicate) {
@@ -172,7 +181,6 @@ class HeadunitLinkReceiverService : Service() {
         if (isForegroundUiVisible && onLinkEventListener != null) {
             onLinkEventListener?.invoke(payload.rawText, payload.rawUrl, peerId)
         } else {
-            // Respect Android 10+ / Android 17 BAL restrictions: notify user to tap & confirm.
             postIncomingLinkNotification(peerId, payload)
         }
     }
