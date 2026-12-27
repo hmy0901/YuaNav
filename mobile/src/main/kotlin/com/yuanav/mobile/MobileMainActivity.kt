@@ -6,15 +6,13 @@ package com.yuanav.mobile
 
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.net.Uri
-import android.os.Build
+import android.content.res.ColorStateList
 import android.os.Bundle
-import android.text.Editable
-import android.text.TextWatcher
+import android.util.TypedValue
+import android.view.LayoutInflater
 import android.view.View
 import android.widget.EditText
-import android.widget.RadioButton
-import android.widget.RadioGroup
+import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
@@ -23,151 +21,241 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
 import com.google.android.material.button.MaterialButton
-import com.google.android.material.switchmaterial.SwitchMaterial
+import com.google.android.material.card.MaterialCardView
 import com.yuanav.linkresolver.GoogleMapsLinkResolver
-import com.yuanav.protocol.BoundedPendingShareQueue
 import com.yuanav.protocol.ProtocolCrypto
 import com.yuanav.protocol.SendResult
 import com.yuanav.protocol.ShareLinkPayload
 import com.yuanav.transport.ble.AndroidKeystorePeerStore
 import com.yuanav.transport.ble.BleCapabilityInspector
+import com.yuanav.transport.ble.BleLinkUiState
 import com.yuanav.transport.ble.BleMobileGattClient
+import com.yuanav.transport.ble.BleRadioState
 import com.yuanav.transport.ble.BleSendOutcome
+import com.yuanav.transport.ble.BluetoothRadioLifecycleMonitor
 import com.yuanav.transport.ble.DiscoveredBleHeadunit
 import com.yuanav.transport.ble.LocalDeviceIdentityStore
 import com.yuanav.transport.ble.TrustedPeerRecord
 import com.yuanav.transport.lan.LanFallbackInfo
 import com.yuanav.transport.lan.LanMobileFallbackClient
-import com.yuanav.updater.AppVariantTarget
-import com.yuanav.updater.AvailableUpdate
-import com.yuanav.updater.GitHubPrivateUpdater
-import com.yuanav.updater.KeystorePatStore
-import com.yuanav.updater.UpdateChannel
-import com.yuanav.updater.UpdateCheckResult
-import com.yuanav.updater.UpdateDownloadResult
+import com.yuanav.ui.YuaNavAppearanceStore
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import java.io.File
 
 /**
- * YuaNav Mobile companion app (v0.1.0-alpha.2).
+ * YuaNav Mobile companion app (v0.1.0-alpha.3).
  *
- * - Receives Google Maps ACTION_SEND (text/plain) raw text & URL verbatim.
- * - Permanently pairs once via 6-digit SAS + atomic PAIR_COMMIT/ACK; subsequent shares
- *   automatically locate the default headunit across BLE RPA rotations, authenticate silently
- *   with fresh forward-secret SessionKeys, and show success ONLY after encrypted ACK.
- * - Includes bounded, expiring, cancellable pending-share queue & Private GitHub updater.
+ * - Redesigned Material 3 native UI with clear hierarchy and independent per-app language/theme/font.
+ * - Observes BluetoothAdapter ACTION_STATE_CHANGED cleanly: tears down stale runtime GATT handles
+ *   on radio OFF (preserving Keystore trust), reflects honest Bluetooth state pills, and auto-resumes
+ *   non-expired pending queue items once Bluetooth turns back ON.
+ * - Lightweight share flow: auto-sends verbatim Google Maps link to default headunit, confirms ONLY
+ *   after encrypted ACK, and provides one-tap Return to Google Maps.
  */
 class MobileMainActivity : AppCompatActivity() {
 
-    private lateinit var etRawShareText: EditText
-    private lateinit var tvExtractedUrlPreview: TextView
-    private lateinit var rgAuthorizedPeers: RadioGroup
-    private lateinit var tvEmptyPeers: TextView
+    private lateinit var cardShareTransfer: MaterialCardView
     private lateinit var tvStatusLog: TextView
-    private lateinit var tvPendingQueueBanner: TextView
-    private lateinit var swAutoSend: SwitchMaterial
+    private lateinit var tvExtractedUrlPreview: TextView
+    private lateinit var etRawShareText: EditText
     private lateinit var btnSendToHeadunit: MaterialButton
     private lateinit var btnCancelTransfer: MaterialButton
     private lateinit var btnBackToMaps: MaterialButton
-    private lateinit var btnRetryQueue: MaterialButton
 
+    private lateinit var tvConnectionPill: TextView
+    private lateinit var tvDefaultHeadunitName: TextView
+    private lateinit var tvDefaultHeadunitSub: TextView
+    private lateinit var btnHeroPrimaryAction: MaterialButton
+
+    private lateinit var cardPendingQueue: MaterialCardView
+    private lateinit var tvPendingQueueTitle: TextView
+    private lateinit var containerPairedList: LinearLayout
+    private lateinit var tvRecentStatus: TextView
+
+    private lateinit var appearanceStore: YuaNavAppearanceStore
     private lateinit var identityStore: LocalDeviceIdentityStore
     private lateinit var peerStore: AndroidKeystorePeerStore
-    private lateinit var patStore: KeystorePatStore
     private lateinit var bleClient: BleMobileGattClient
     private lateinit var lanClient: LanMobileFallbackClient
+    private lateinit var radioMonitor: BluetoothRadioLifecycleMonitor
+
     private val linkPreviewHelper = GoogleMapsLinkResolver()
-    private val pendingQueue = BoundedPendingShareQueue(maxItems = 5, ttlMs = 10 * 60_000L)
-    private val updater = GitHubPrivateUpdater()
+    private val pendingQueue get() = MobileTransferStateHolder.pendingQueue
 
     private var trustedPeers: List<TrustedPeerRecord> = emptyList()
     private var selectedPeerIdentityId: String? = null
     private var activeTransferJob: Job? = null
+    private var radioRecoveryFlushJob: Job? = null
     private var launchedFromShareSheet: Boolean = false
+    private var currentUiState: BleLinkUiState = BleLinkUiState.READY_STANDBY
 
     private val permissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
     ) { results ->
         val denied = results.filterValues { !it }.keys
         if (denied.isNotEmpty()) {
-            setStatus("缺少必要權限：${denied.joinToString()}")
+            showTransferStatus(getString(R.string.msg_missing_perms_fmt, denied.joinToString()))
         }
+        refreshHeroAndPills()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        appearanceStore = YuaNavAppearanceStore(this)
+        appearanceStore.applyThemeAndLocale(applyLocaleNow = false)
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_mobile_main)
 
         identityStore = LocalDeviceIdentityStore(this, "YN-MOB")
-        val localId = identityStore.getOrCreateIdentityId()
+        identityStore.getOrCreateIdentityId()
         peerStore = AndroidKeystorePeerStore(this)
-        patStore = KeystorePatStore(this)
-        bleClient = BleMobileGattClient(this, localId, Build.MODEL, peerStore)
-        lanClient = LanMobileFallbackClient(localId, Build.MODEL)
+        bleClient = MobileTransferStateHolder.bleClient(this)
+        lanClient = MobileTransferStateHolder.lanClient(this)
 
         bindViews()
         setupListeners()
+        applyUiFontScale()
+
+        radioMonitor = BluetoothRadioLifecycleMonitor(this) { radioState ->
+            runOnUiThread { onBluetoothRadioStateChanged(radioState) }
+        }
+        radioMonitor.register()
+
         refreshPeerList()
         refreshQueueUi()
+        refreshRecentDeliveryUi()
         handleShareIntent(intent)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        applyUiFontScale()
+        refreshPeerList()
+        refreshQueueUi()
+        refreshRecentDeliveryUi()
+        refreshHeroAndPills()
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        setIntent(intent)
         handleShareIntent(intent)
     }
 
     override fun onDestroy() {
+        radioRecoveryFlushJob?.cancel()
         activeTransferJob?.cancel()
+        try {
+            radioMonitor.unregister()
+        } catch (_: Exception) {
+        }
         bleClient.stopScan()
-        bleClient.disconnect()
         super.onDestroy()
     }
 
     private fun bindViews() {
-        etRawShareText = findViewById(R.id.etRawShareText)
-        tvExtractedUrlPreview = findViewById(R.id.tvExtractedUrlPreview)
-        rgAuthorizedPeers = findViewById(R.id.rgAuthorizedPeers)
-        tvEmptyPeers = findViewById(R.id.tvEmptyPeers)
+        cardShareTransfer = findViewById(R.id.cardShareTransfer)
         tvStatusLog = findViewById(R.id.tvStatusLog)
-        tvPendingQueueBanner = findViewById(R.id.tvPendingQueueBanner)
-        swAutoSend = findViewById(R.id.swAutoSend)
+        tvExtractedUrlPreview = findViewById(R.id.tvExtractedUrlPreview)
+        etRawShareText = findViewById(R.id.etRawShareText)
         btnSendToHeadunit = findViewById(R.id.btnSendToHeadunit)
         btnCancelTransfer = findViewById(R.id.btnCancelTransfer)
         btnBackToMaps = findViewById(R.id.btnBackToMaps)
-        btnRetryQueue = findViewById(R.id.btnRetryQueue)
 
-        swAutoSend.isChecked = peerStore.autoSendToDefaultEnabled
+        tvConnectionPill = findViewById(R.id.tvConnectionPill)
+        tvDefaultHeadunitName = findViewById(R.id.tvDefaultHeadunitName)
+        tvDefaultHeadunitSub = findViewById(R.id.tvDefaultHeadunitSub)
+        btnHeroPrimaryAction = findViewById(R.id.btnHeroPrimaryAction)
+
+        cardPendingQueue = findViewById(R.id.cardPendingQueue)
+        tvPendingQueueTitle = findViewById(R.id.tvPendingQueueTitle)
+        containerPairedList = findViewById(R.id.containerPairedList)
+        tvRecentStatus = findViewById(R.id.tvRecentStatus)
     }
 
     private fun setupListeners() {
-        etRawShareText.addTextChangedListener(object : TextWatcher {
-            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
-            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
-            override fun afterTextChanged(s: Editable?) {
-                updateUrlPreview(s?.toString() ?: "")
-            }
-        })
-
-        swAutoSend.setOnCheckedChangeListener { _, isChecked ->
-            peerStore.autoSendToDefaultEnabled = isChecked
+        findViewById<MaterialButton>(R.id.btnOpenSettings).setOnClickListener {
+            startActivity(Intent(this, MobileSettingsActivity::class.java))
         }
-
+        btnHeroPrimaryAction.setOnClickListener {
+            if (!hasBlePermissions()) {
+                ensureBlePermissions()
+            } else {
+                startBleDiscoveryDialog()
+            }
+        }
+        findViewById<MaterialButton>(R.id.btnAddDevice).setOnClickListener {
+            showAddDeviceMethodDialog()
+        }
+        findViewById<MaterialButton>(R.id.btnManualPasteLink).setOnClickListener {
+            showManualLinkDialog()
+        }
         btnSendToHeadunit.setOnClickListener { sendCurrentPayloadToSelectedPeer() }
         btnCancelTransfer.setOnClickListener {
             activeTransferJob?.cancel()
             bleClient.disconnect()
             setTransferUiBusy(false)
-            setStatus("已取消傳送")
+            showTransferStatus(getString(R.string.msg_transfer_cancelled))
+            refreshHeroAndPills()
         }
         btnBackToMaps.setOnClickListener { finish() }
-        btnRetryQueue.setOnClickListener { flushPendingQueue() }
-        findViewById<MaterialButton>(R.id.btnScanBle).setOnClickListener { startBleDiscoveryDialog() }
-        findViewById<MaterialButton>(R.id.btnPairLan).setOnClickListener { showLanFallbackPairDialog() }
-        findViewById<MaterialButton>(R.id.btnSetDefault).setOnClickListener { setSelectedAsDefault() }
-        findViewById<MaterialButton>(R.id.btnRevokePeer).setOnClickListener { revokeSelectedPeer() }
-        findViewById<MaterialButton>(R.id.btnCheckUpdate).setOnClickListener { showUpdaterDialog() }
+        findViewById<MaterialButton>(R.id.btnRetryQueue).setOnClickListener { flushPendingQueue() }
+        findViewById<MaterialButton>(R.id.btnClearQueue).setOnClickListener {
+            pendingQueue.clear()
+            refreshQueueUi()
+            refreshHeroAndPills()
+        }
+    }
+
+    private fun applyUiFontScale() {
+        val m = appearanceStore.uiFontScale.multiplier
+        findViewById<TextView>(R.id.tvBrandTitle).setTextSize(TypedValue.COMPLEX_UNIT_SP, 22f * m)
+        findViewById<TextView>(R.id.tvBrandSubtitle).setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f * m)
+        tvDefaultHeadunitName.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f * m)
+        tvDefaultHeadunitSub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f * m)
+        tvStatusLog.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f * m)
+        tvRecentStatus.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f * m)
+    }
+
+    private fun onBluetoothRadioStateChanged(radioState: BleRadioState) {
+        val prev = MobileTransferStateHolder.lastRadioState
+        MobileTransferStateHolder.lastRadioState = radioState
+        when (radioState) {
+            BleRadioState.TURNING_OFF, BleRadioState.OFF -> {
+                radioRecoveryFlushJob?.cancel()
+                bleClient.onBluetoothRadioOff()
+                currentUiState = BleLinkUiState.RADIO_OFF
+                refreshHeroAndPills()
+            }
+            BleRadioState.TURNING_ON -> {
+                currentUiState = BleLinkUiState.RECOVERING
+                refreshHeroAndPills()
+            }
+            BleRadioState.ON -> {
+                currentUiState = BleLinkUiState.READY_STANDBY
+                refreshHeroAndPills()
+                // Auto-resume non-expired pending queue once BT HAL stabilizes after OFF -> ON
+                if (prev != BleRadioState.ON && pendingQueue.activeItems().isNotEmpty()) {
+                    radioRecoveryFlushJob?.cancel()
+                    radioRecoveryFlushJob = lifecycleScope.launch {
+                        currentUiState = BleLinkUiState.RECOVERING
+                        refreshHeroAndPills()
+                        delay(1_200L)
+                        if (bleClient.isBluetoothEnabled() && pendingQueue.activeItems().isNotEmpty()) {
+                            showTransferStatus(getString(R.string.msg_bt_recovered_flushing))
+                            flushPendingQueue()
+                        } else {
+                            currentUiState = BleLinkUiState.READY_STANDBY
+                            refreshHeroAndPills()
+                        }
+                    }
+                }
+            }
+            BleRadioState.UNAVAILABLE -> {
+                currentUiState = BleLinkUiState.ERROR
+                refreshHeroAndPills()
+            }
+        }
     }
 
     private fun handleShareIntent(intent: Intent?) {
@@ -180,28 +268,33 @@ class MobileMainActivity : AppCompatActivity() {
                 sharedText
             }
             launchedFromShareSheet = true
+            cardShareTransfer.visibility = View.VISIBLE
             btnBackToMaps.visibility = View.GONE
             etRawShareText.setText(fullRaw)
             updateUrlPreview(fullRaw)
 
-            // P0-B: Automatic verbatim transfer to explicit default headunit if auto-send enabled!
             val defaultPeer = peerStore.getDefaultPeer()
             if (peerStore.autoSendToDefaultEnabled && defaultPeer != null) {
                 selectedPeerIdentityId = defaultPeer.peerIdentityId
                 val hasPerms = defaultPeer.transportType == "LAN" || hasBlePermissions()
                 if (hasPerms) {
-                    setStatus("已收到分享，正自動靜默連線預設車機「${defaultPeer.displayName}」...")
+                    btnSendToHeadunit.visibility = View.GONE
+                    showTransferStatus(getString(R.string.msg_auto_sending_fmt, defaultPeer.displayName))
                     transmitToPeer(defaultPeer, buildVerbatimPayload(fullRaw))
                 } else {
-                    setStatus("已收到分享；請先授予藍牙權限以自動傳送至「${defaultPeer.displayName}」")
+                    btnSendToHeadunit.visibility = View.VISIBLE
+                    showTransferStatus(getString(R.string.pill_perm_needed))
                     ensureBlePermissions()
                 }
             } else if (trustedPeers.isEmpty()) {
-                setStatus("已收到原始分享內容；請先配對一台車機（僅首次需核對六位數）")
+                btnSendToHeadunit.visibility = View.GONE
+                showTransferStatus(getString(R.string.msg_share_need_pair))
             } else if (defaultPeer == null && trustedPeers.size > 1) {
-                setStatus("已偵測到多台車機且未設預設值；請選擇目標車機並點擊傳送（不靜默猜測）")
+                btnSendToHeadunit.visibility = View.VISIBLE
+                showTransferStatus(getString(R.string.msg_share_choose_device))
             } else {
-                setStatus("已收到 Google Maps 原始分享內容（自動傳送已關閉，請點擊傳送）")
+                btnSendToHeadunit.visibility = View.VISIBLE
+                showTransferStatus(getString(R.string.msg_share_auto_off))
             }
         }
     }
@@ -217,75 +310,219 @@ class MobileMainActivity : AppCompatActivity() {
 
     private fun updateUrlPreview(raw: String) {
         val extracted = linkPreviewHelper.extractShareInput(raw)
-        tvExtractedUrlPreview.text = if (extracted.rawUrl != null) {
-            "偵測原始連結（原樣傳送）：${extracted.rawUrl}"
-        } else if (raw.isBlank()) {
-            ""
-        } else {
-            "未偵測到 https:// 連結（仍可原樣傳送文字由車機處理）"
+        tvExtractedUrlPreview.text = when {
+            extracted.rawUrl != null -> getString(R.string.msg_url_detected_fmt, extracted.rawUrl)
+            raw.isBlank() -> ""
+            else -> getString(R.string.msg_url_text_only)
         }
     }
 
     private fun refreshPeerList() {
         trustedPeers = peerStore.loadAllPeers()
-        rgAuthorizedPeers.removeAllViews()
-        tvEmptyPeers.visibility = if (trustedPeers.isEmpty()) View.VISIBLE else View.GONE
+        containerPairedList.removeAllViews()
 
         val currentDefault = peerStore.getDefaultPeer()?.peerIdentityId
-        trustedPeers.forEachIndexed { index, peer ->
-            val rb = RadioButton(this).apply {
-                id = View.generateViewId()
-                val defTag = if (peer.peerIdentityId == currentDefault) " ★預設" else ""
-                val modeTag = if (peer.transportType == "LAN") " [LAN 備援 — 非BLE]" else " [BLE GATT v2]"
-                text = "${peer.displayName}$defTag$modeTag"
-                setOnCheckedChangeListener { _, isChecked ->
-                    if (isChecked) selectedPeerIdentityId = peer.peerIdentityId
+        if (selectedPeerIdentityId == null || trustedPeers.none { it.peerIdentityId == selectedPeerIdentityId }) {
+            selectedPeerIdentityId = currentDefault ?: trustedPeers.firstOrNull()?.peerIdentityId
+        }
+
+        val inflater = LayoutInflater.from(this)
+        val scale = appearanceStore.uiFontScale.multiplier
+        trustedPeers.forEach { peer ->
+            val row = inflater.inflate(R.layout.item_paired_headunit, containerPairedList, false)
+            val tvName = row.findViewById<TextView>(R.id.tvPeerName)
+            val tvDef = row.findViewById<TextView>(R.id.tvPeerDefaultBadge)
+            val tvMeta = row.findViewById<TextView>(R.id.tvPeerMeta)
+            val btnAction = row.findViewById<MaterialButton>(R.id.btnPeerAction)
+
+            val isDefault = peer.peerIdentityId == currentDefault
+            tvName.text = peer.displayName
+            tvName.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f * scale)
+            tvDef.visibility = if (isDefault) View.VISIBLE else View.GONE
+            tvMeta.text = if (peer.transportType == "LAN") getString(R.string.badge_lan) else getString(R.string.badge_ble)
+
+            btnAction.text = if (isDefault) getString(R.string.action_unpair) else getString(R.string.action_set_default)
+            btnAction.setOnClickListener {
+                if (isDefault) {
+                    confirmRevokePeer(peer)
+                } else {
+                    peerStore.setDefaultPeer(peer.peerIdentityId)
+                    selectedPeerIdentityId = peer.peerIdentityId
+                    refreshPeerList()
+                    Toast.makeText(this, R.string.msg_default_updated, Toast.LENGTH_SHORT).show()
                 }
             }
-            rgAuthorizedPeers.addView(rb)
-            if (peer.peerIdentityId == currentDefault || (currentDefault == null && index == 0)) {
-                rb.isChecked = true
+            row.setOnClickListener {
                 selectedPeerIdentityId = peer.peerIdentityId
+                showPeerOptionsDialog(peer, isDefault)
+            }
+            containerPairedList.addView(row)
+        }
+        refreshHeroAndPills()
+    }
+
+    private fun showPeerOptionsDialog(peer: TrustedPeerRecord, isDefault: Boolean) {
+        val options = mutableListOf<String>()
+        if (!isDefault) options.add(getString(R.string.action_set_default))
+        if (!etRawShareText.text.isNullOrBlank()) options.add(getString(R.string.action_send_to_this))
+        options.add(getString(R.string.action_unpair))
+
+        AlertDialog.Builder(this)
+            .setTitle(peer.displayName)
+            .setItems(options.toTypedArray()) { _, which ->
+                when (options[which]) {
+                    getString(R.string.action_set_default) -> {
+                        peerStore.setDefaultPeer(peer.peerIdentityId)
+                        selectedPeerIdentityId = peer.peerIdentityId
+                        refreshPeerList()
+                        Toast.makeText(this, R.string.msg_default_updated, Toast.LENGTH_SHORT).show()
+                    }
+                    getString(R.string.action_send_to_this) -> {
+                        selectedPeerIdentityId = peer.peerIdentityId
+                        sendCurrentPayloadToSelectedPeer()
+                    }
+                    getString(R.string.action_unpair) -> confirmRevokePeer(peer)
+                }
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+    }
+
+    private fun confirmRevokePeer(peer: TrustedPeerRecord) {
+        AlertDialog.Builder(this)
+            .setTitle(getString(R.string.action_unpair))
+            .setMessage(peer.displayName)
+            .setPositiveButton(R.string.action_unpair) { _, _ ->
+                bleClient.disconnect()
+                peerStore.revokePeer(peer.peerIdentityId)
+                refreshPeerList()
+                Toast.makeText(this, R.string.msg_unpaired_done, Toast.LENGTH_SHORT).show()
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+    }
+
+    private fun refreshHeroAndPills() {
+        val defaultPeer = peerStore.getDefaultPeer() ?: trustedPeers.firstOrNull()
+        val radioState = MobileTransferStateHolder.lastRadioState
+
+        if (defaultPeer == null) {
+            tvDefaultHeadunitName.text = getString(R.string.no_default_headunit_title)
+            tvDefaultHeadunitSub.text = getString(R.string.no_default_headunit_desc)
+            btnHeroPrimaryAction.visibility = View.VISIBLE
+            btnHeroPrimaryAction.text = if (hasBlePermissions()) {
+                getString(R.string.btn_pair_ble_primary)
+            } else {
+                getString(R.string.btn_grant_ble_permission)
+            }
+        } else {
+            tvDefaultHeadunitName.text = defaultPeer.displayName
+            tvDefaultHeadunitSub.text = if (defaultPeer.transportType == "LAN") {
+                getString(R.string.badge_lan)
+            } else {
+                getString(R.string.badge_ble)
+            }
+            btnHeroPrimaryAction.visibility = if (defaultPeer.transportType == "BLE" && !hasBlePermissions()) {
+                btnHeroPrimaryAction.text = getString(R.string.btn_grant_ble_permission)
+                View.VISIBLE
+            } else {
+                View.GONE
             }
         }
+
+        // Honest status pill reflecting actual radio + transfer state (NEVER mislabel paired as connected when BT off)
+        val (pillText, bgColorRes, fgColorRes) = when {
+            radioState == BleRadioState.OFF || radioState == BleRadioState.TURNING_OFF ->
+                Triple(getString(R.string.pill_bt_off), com.yuanav.ui.R.color.yn_status_err_bg, com.yuanav.ui.R.color.yn_status_err_fg)
+            radioState == BleRadioState.TURNING_ON || currentUiState == BleLinkUiState.RECOVERING ->
+                Triple(getString(R.string.pill_bt_recovering), com.yuanav.ui.R.color.yn_status_warn_bg, com.yuanav.ui.R.color.yn_status_warn_fg)
+            !hasBlePermissions() && (defaultPeer == null || defaultPeer.transportType == "BLE") ->
+                Triple(getString(R.string.pill_perm_needed), com.yuanav.ui.R.color.yn_status_warn_bg, com.yuanav.ui.R.color.yn_status_warn_fg)
+            currentUiState == BleLinkUiState.SENDING ->
+                Triple(getString(R.string.pill_sending), com.yuanav.ui.R.color.yn_primary_container, com.yuanav.ui.R.color.yn_on_primary_container)
+            currentUiState == BleLinkUiState.CONNECTING ->
+                Triple(getString(R.string.pill_connecting), com.yuanav.ui.R.color.yn_primary_container, com.yuanav.ui.R.color.yn_on_primary_container)
+            currentUiState == BleLinkUiState.DELIVERED ->
+                Triple(getString(R.string.pill_delivered), com.yuanav.ui.R.color.yn_status_ok_bg, com.yuanav.ui.R.color.yn_status_ok_fg)
+            pendingQueue.activeItems().isNotEmpty() ->
+                Triple(getString(R.string.pill_pending), com.yuanav.ui.R.color.yn_status_warn_bg, com.yuanav.ui.R.color.yn_status_warn_fg)
+            defaultPeer != null ->
+                Triple(getString(R.string.pill_paired_ready), com.yuanav.ui.R.color.yn_status_ok_bg, com.yuanav.ui.R.color.yn_status_ok_fg)
+            else ->
+                Triple(getString(R.string.pill_unpaired), com.yuanav.ui.R.color.yn_status_neutral_bg, com.yuanav.ui.R.color.yn_status_neutral_fg)
+        }
+        tvConnectionPill.text = pillText
+        tvConnectionPill.backgroundTintList = ColorStateList.valueOf(ContextCompat.getColor(this, bgColorRes))
+        tvConnectionPill.setTextColor(ContextCompat.getColor(this, fgColorRes))
     }
 
     private fun refreshQueueUi() {
         val active = pendingQueue.activeItems()
         if (active.isEmpty()) {
-            tvPendingQueueBanner.visibility = View.GONE
-            btnRetryQueue.visibility = View.GONE
+            cardPendingQueue.visibility = View.GONE
         } else {
-            tvPendingQueueBanner.visibility = View.VISIBLE
-            btnRetryQueue.visibility = View.VISIBLE
-            tvPendingQueueBanner.text = "待傳佇列：${active.size} 筆目的地（10 分鐘內有效，避免過期誤啟動）"
+            cardPendingQueue.visibility = View.VISIBLE
+            tvPendingQueueTitle.text = getString(R.string.queue_title_fmt, active.size)
         }
+    }
+
+    private fun refreshRecentDeliveryUi() {
+        tvRecentStatus.text = MobileTransferStateHolder.recentDeliverySummary
+            ?: getString(R.string.recent_delivery_none)
+    }
+
+    private fun showManualLinkDialog() {
+        val input = EditText(this).apply {
+            hint = getString(R.string.hint_raw_share)
+            setText(etRawShareText.text?.toString().orEmpty())
+            minLines = 2
+        }
+        AlertDialog.Builder(this)
+            .setTitle(R.string.manual_link_dialog_title)
+            .setView(input)
+            .setPositiveButton(R.string.btn_send_selected) { _, _ ->
+                val raw = input.text?.toString()?.trim().orEmpty()
+                if (raw.isNotEmpty()) {
+                    etRawShareText.setText(raw)
+                    updateUrlPreview(raw)
+                    sendCurrentPayloadToSelectedPeer()
+                }
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
     }
 
     private fun sendCurrentPayloadToSelectedPeer() {
         val rawText = etRawShareText.text?.toString()?.trim().orEmpty()
         if (rawText.isEmpty()) {
-            Toast.makeText(this, "請先從 Google Maps 分享或輸入連結", Toast.LENGTH_SHORT).show()
+            showManualLinkDialog()
             return
         }
         val peer = trustedPeers.firstOrNull { it.peerIdentityId == selectedPeerIdentityId }
+            ?: peerStore.getDefaultPeer()
         if (peer == null) {
-            Toast.makeText(this, "請先配對並選擇已授權車機", Toast.LENGTH_SHORT).show()
+            showAddDeviceMethodDialog()
             return
         }
         if (peer.transportType == "BLE" && !ensureBlePermissions()) return
         transmitToPeer(peer, buildVerbatimPayload(rawText))
     }
 
-    private fun transmitToPeer(peer: TrustedPeerRecord, payload: ShareLinkPayload, queueIdToRemoveOnSuccess: Long? = null) {
+    private fun transmitToPeer(
+        peer: TrustedPeerRecord,
+        payload: ShareLinkPayload,
+        queueIdToRemoveOnSuccess: Long? = null
+    ) {
         activeTransferJob?.cancel()
+        cardShareTransfer.visibility = View.VISIBLE
         setTransferUiBusy(true)
         btnBackToMaps.visibility = View.GONE
+        currentUiState = BleLinkUiState.SENDING
+        refreshHeroAndPills()
 
         activeTransferJob = lifecycleScope.launch {
             val startMs = System.currentTimeMillis()
             if (peer.transportType == "LAN") {
-                setStatus("正在透過 LAN 備援（非 BLE）靜默驗證並傳送至 ${peer.displayName}...")
                 val hostPort = peer.lastKnownAddress.split(":")
                 val host = hostPort[0]
                 val port = hostPort.getOrNull(1)?.toIntOrNull() ?: LanFallbackInfo.DEFAULT_PORT
@@ -296,22 +533,33 @@ class MobileMainActivity : AppCompatActivity() {
                         queueIdToRemoveOnSuccess?.let { pendingQueue.remove(it) }
                         refreshQueueUi()
                         val elapsed = (System.currentTimeMillis() - startMs) / 1000.0
-                        setStatus("已送達並收到車機加密 ACK（LAN 備援，%.1f 秒）".format(elapsed))
+                        val msg = getString(R.string.msg_delivered_lan_fmt, elapsed)
+                        MobileTransferStateHolder.recentDeliverySummary =
+                            getString(R.string.recent_delivery_ok_fmt, peer.displayName, elapsed)
+                        currentUiState = BleLinkUiState.DELIVERED
+                        showTransferStatus(msg)
+                        refreshRecentDeliveryUi()
+                        refreshHeroAndPills()
                         if (launchedFromShareSheet) btnBackToMaps.visibility = View.VISIBLE
                     }
                     else -> {
                         if (queueIdToRemoveOnSuccess == null) pendingQueue.enqueue(peer.peerIdentityId, payload)
                         refreshQueueUi()
-                        val msg = if (res is SendResult.Failed) res.reason else "逾時未收到車機加密 ACK"
-                        setStatus("LAN 備援傳送失敗（已加入待傳佇列）：$msg")
+                        currentUiState = BleLinkUiState.PENDING_QUEUE
+                        val err = if (res is SendResult.Failed) res.reason else "ACK timeout"
+                        showTransferStatus(getString(R.string.msg_unreachable_queued_fmt, err))
+                        refreshHeroAndPills()
                     }
                 }
                 return@launch
             }
 
-            // Primary BLE GATT v2 silent mutual auth + reliable encrypted transfer
             val outcome = bleClient.sendShareLinkToTrustedPeer(peer, payload) { progress ->
-                runOnUiThread { setStatus(progress) }
+                runOnUiThread {
+                    currentUiState = BleLinkUiState.CONNECTING
+                    showTransferStatus(progress)
+                    refreshHeroAndPills()
+                }
             }
             setTransferUiBusy(false)
             when (outcome) {
@@ -319,27 +567,43 @@ class MobileMainActivity : AppCompatActivity() {
                     queueIdToRemoveOnSuccess?.let { pendingQueue.remove(it) }
                     refreshQueueUi()
                     val sec = outcome.elapsedMs / 1000.0
-                    setStatus("傳送成功！已收到車機加密 ACK（%.1f 秒，無須重新配對）".format(sec))
-                    if (launchedFromShareSheet) {
-                        btnBackToMaps.visibility = View.VISIBLE
-                    }
+                    MobileTransferStateHolder.recentDeliverySummary =
+                        getString(R.string.recent_delivery_ok_fmt, peer.displayName, sec)
+                    currentUiState = BleLinkUiState.DELIVERED
+                    showTransferStatus(getString(R.string.msg_delivered_fmt, sec))
+                    refreshRecentDeliveryUi()
+                    refreshHeroAndPills()
+                    if (launchedFromShareSheet) btnBackToMaps.visibility = View.VISIBLE
+                }
+                is BleSendOutcome.BluetoothOff -> {
+                    if (queueIdToRemoveOnSuccess == null) pendingQueue.enqueue(peer.peerIdentityId, payload)
+                    refreshQueueUi()
+                    currentUiState = BleLinkUiState.RADIO_OFF
+                    showTransferStatus(getString(R.string.msg_bt_off_queued))
+                    refreshHeroAndPills()
                 }
                 is BleSendOutcome.RePairRequired -> {
-                    setStatus("需重新配對：${outcome.reason}")
+                    currentUiState = BleLinkUiState.ERROR
+                    showTransferStatus(outcome.reason)
+                    refreshHeroAndPills()
                     AlertDialog.Builder(this@MobileMainActivity)
-                        .setTitle("車機信任憑證已失效")
-                        .setMessage("${outcome.reason}\n\n（常見原因：車機清除 App 資料或手動解除配對。正常重連不會觸發此畫面。）")
-                        .setPositiveButton("重新掃描配對") { _, _ -> startBleDiscoveryDialog() }
+                        .setTitle(R.string.msg_repair_title)
+                        .setMessage(getString(R.string.msg_repair_body_fmt, outcome.reason))
+                        .setPositiveButton(R.string.btn_repair_now) { _, _ -> startBleDiscoveryDialog() }
                         .setNegativeButton(android.R.string.cancel, null)
                         .show()
                 }
                 is BleSendOutcome.HeadunitUnreachable -> {
                     if (queueIdToRemoveOnSuccess == null) pendingQueue.enqueue(peer.peerIdentityId, payload)
                     refreshQueueUi()
-                    setStatus("車機暫時無法連線（已暫存至待傳佇列，10 分鐘後自動過期）：${outcome.reason}")
+                    currentUiState = BleLinkUiState.PENDING_QUEUE
+                    showTransferStatus(getString(R.string.msg_unreachable_queued_fmt, outcome.reason))
+                    refreshHeroAndPills()
                 }
                 is BleSendOutcome.Failed -> {
-                    setStatus("傳送失敗：${outcome.reason}")
+                    currentUiState = BleLinkUiState.ERROR
+                    showTransferStatus(getString(R.string.msg_send_failed_fmt, outcome.reason))
+                    refreshHeroAndPills()
                 }
             }
         }
@@ -354,7 +618,6 @@ class MobileMainActivity : AppCompatActivity() {
         if (peer == null) {
             pendingQueue.remove(next.queueId)
             refreshQueueUi()
-            setStatus("待傳項目的目標車機已解除配對，已安全移除")
             return
         }
         pendingQueue.markAttempt(next.queueId)
@@ -367,12 +630,25 @@ class MobileMainActivity : AppCompatActivity() {
         btnCancelTransfer.visibility = if (busy) View.VISIBLE else View.GONE
     }
 
+    private fun showAddDeviceMethodDialog() {
+        val items = arrayOf(
+            getString(R.string.pair_method_ble),
+            getString(R.string.pair_method_lan)
+        )
+        AlertDialog.Builder(this)
+            .setTitle(R.string.pair_method_title)
+            .setItems(items) { _, which ->
+                if (which == 0) startBleDiscoveryDialog() else showLanFallbackPairDialog()
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+    }
+
     private fun startBleDiscoveryDialog() {
         if (!ensureBlePermissions()) return
         val found = LinkedHashMap<String, DiscoveredBleHeadunit>()
         val names = ArrayList<String>()
 
-        setStatus("BLE 掃描 YuaNav 車機中（首次配對，不影響通話/媒體音訊）...")
         bleClient.startScan(
             onFound = { hu ->
                 if (!found.containsKey(hu.address)) {
@@ -381,20 +657,20 @@ class MobileMainActivity : AppCompatActivity() {
                     names.add("${hu.name} [ID:$hintLabel, ${hu.rssi} dBm]")
                 }
             },
-            onError = { err -> runOnUiThread { setStatus(err) } }
+            onError = { err -> runOnUiThread { showTransferStatus(err) } }
         )
 
         AlertDialog.Builder(this)
-            .setTitle("BLE GATT 首次配對掃描中")
-            .setMessage("請確認車機已開啟 YuaNav 並顯示「BLE v2 待命」。等待 2–3 秒後點擊「檢視結果」。")
-            .setPositiveButton("檢視掃描結果") { _, _ ->
+            .setTitle(R.string.ble_scan_title)
+            .setMessage(R.string.ble_scan_body)
+            .setPositiveButton(R.string.btn_view_scan_results) { _, _ ->
                 bleClient.stopScan()
                 if (found.isEmpty()) {
-                    setStatus("未掃描到 YuaNav BLE 車機。若車機 MCU 不支援 BLE Peripheral，可改用 LAN 備援。")
+                    showTransferStatus(getString(R.string.ble_scan_empty))
                 } else {
                     val list = found.values.toList()
                     AlertDialog.Builder(this)
-                        .setTitle("選擇要永久配對的 BLE 車機")
+                        .setTitle(R.string.ble_pick_device_title)
                         .setItems(names.toTypedArray()) { _, idx -> pairOverBle(list[idx]) }
                         .setNegativeButton(android.R.string.cancel, null)
                         .show()
@@ -405,35 +681,30 @@ class MobileMainActivity : AppCompatActivity() {
     }
 
     private fun pairOverBle(target: DiscoveredBleHeadunit) {
-        setStatus("連線並進行首次 ECDH P-256 金鑰協商...")
+        showTransferStatus(getString(R.string.pill_connecting))
         lifecycleScope.launch {
             val prompt = bleClient.initiateFirstTimePairing(target.address, target.name)
             if (prompt == null) {
-                setStatus("BLE 首次配對握手失敗或逾時")
+                showTransferStatus(getString(R.string.msg_pair_aborted))
                 return@launch
             }
             AlertDialog.Builder(this@MobileMainActivity)
-                .setTitle("首次配對：確認 6 位數安全碼 (SAS)")
-                .setMessage(
-                    "車機：${prompt.headunitDisplayName}\n\n" +
-                        "請核對車機畫面顯示相同的 6 位數安全碼：\n\n        ${prompt.sasCode}\n\n" +
-                        "完成後長期信任金鑰將以 Android Keystore 加密保存，後續分享免再輸入或確認六位數。"
-                )
-                .setPositiveButton("驗證碼一致，永久授權") { _, _ ->
-                    setStatus("等待車機端確認提交（原子配對提交中）...")
+                .setTitle(R.string.sas_title)
+                .setMessage(getString(R.string.sas_body_fmt, prompt.headunitDisplayName, prompt.sasCode))
+                .setPositiveButton(R.string.btn_sas_confirm) { _, _ ->
                     lifecycleScope.launch {
                         val committed = prompt.confirmAndCommit()
                         if (committed) {
                             refreshPeerList()
-                            setStatus("已完成永久 BLE 配對：${prompt.headunitDisplayName}（之後將自動靜默重連）")
+                            showTransferStatus(getString(R.string.msg_pair_committed_fmt, prompt.headunitDisplayName))
                         } else {
-                            setStatus("配對未完成（車機端取消、逾時或驗證碼不符），未保存任何信任紀錄")
+                            showTransferStatus(getString(R.string.msg_pair_aborted))
                         }
                     }
                 }
                 .setNegativeButton(android.R.string.cancel) { _, _ ->
                     bleClient.disconnect()
-                    setStatus("已取消配對")
+                    showTransferStatus(getString(R.string.msg_pair_aborted))
                 }
                 .show()
         }
@@ -447,35 +718,37 @@ class MobileMainActivity : AppCompatActivity() {
         }
 
         val input = EditText(this).apply {
-            hint = "車機區域 IP（例如 192.168.1.100）"
+            hint = getString(R.string.lan_pair_hint)
         }
         AlertDialog.Builder(this)
-            .setTitle("LAN 備援首次配對")
-            .setMessage("${getString(R.string.lan_fallback_badge)}\n\n請輸入車機設定畫面顯示的區域 IP：")
+            .setTitle(R.string.lan_pair_title)
+            .setMessage(getString(R.string.lan_fallback_badge))
             .setView(input)
-            .setPositiveButton("開始 ECDH 配對") { _, _ ->
+            .setPositiveButton(R.string.btn_start_pair) { _, _ ->
                 val host = input.text.toString().trim()
-                if (host.isEmpty()) return@setPositiveButton
-                pairOverLan(host, LanFallbackInfo.DEFAULT_PORT)
+                if (host.isNotEmpty()) pairOverLan(host, LanFallbackInfo.DEFAULT_PORT)
             }
             .setNegativeButton(android.R.string.cancel, null)
             .show()
     }
 
     private fun pairOverLan(host: String, port: Int) {
-        setStatus("透過 LAN 備援連線 $host:$port 進行首次 ECDH 配對...")
+        showTransferStatus(getString(R.string.pill_connecting))
         lifecycleScope.launch {
             val res = try {
                 lanClient.startFirstPairOverLan(host, port)
             } catch (e: Exception) {
-                setStatus("LAN 備援配對失敗：${e.message}")
+                showTransferStatus(getString(R.string.msg_send_failed_fmt, e.message ?: "LAN"))
                 null
             } ?: return@launch
 
             AlertDialog.Builder(this@MobileMainActivity)
-                .setTitle("確認 LAN 備援安全碼 (SAS)")
-                .setMessage("${getString(R.string.lan_fallback_badge)}\n\n車機：${res.headunitDisplayName}\n請核對車機顯示相同 6 位數安全碼：\n\n        ${res.sasCode}")
-                .setPositiveButton("確認永久授權") { _, _ ->
+                .setTitle(R.string.sas_title)
+                .setMessage(
+                    "${getString(R.string.lan_fallback_badge)}\n\n" +
+                        getString(R.string.sas_body_fmt, res.headunitDisplayName, res.sasCode)
+                )
+                .setPositiveButton(R.string.btn_sas_confirm) { _, _ ->
                     lifecycleScope.launch {
                         val committed = res.confirmAndCommit()
                         if (committed) {
@@ -494,155 +767,14 @@ class MobileMainActivity : AppCompatActivity() {
                                 )
                             )
                             refreshPeerList()
-                            setStatus("已完成 LAN 備援永久授權：${res.headunitDisplayName}")
+                            showTransferStatus(getString(R.string.msg_pair_committed_fmt, res.headunitDisplayName))
                         } else {
-                            setStatus("LAN 備援配對未完成（車機端未確認）")
+                            showTransferStatus(getString(R.string.msg_pair_aborted))
                         }
                     }
                 }
                 .setNegativeButton(android.R.string.cancel, null)
                 .show()
-        }
-    }
-
-    private fun setSelectedAsDefault() {
-        val peerId = selectedPeerIdentityId ?: return
-        if (peerStore.setDefaultPeer(peerId)) {
-            refreshPeerList()
-            setStatus("已更新預設車機（Google Maps 分享時將自動傳送至此車機）")
-        }
-    }
-
-    private fun revokeSelectedPeer() {
-        val peerId = selectedPeerIdentityId ?: return
-        bleClient.disconnect()
-        peerStore.revokePeer(peerId)
-        refreshPeerList()
-        setStatus("已解除該車機配對並清除 Android Keystore 金鑰")
-    }
-
-    private fun showUpdaterDialog() {
-        val channelLabel = if (patStore.channel == UpdateChannel.BETA) "Beta（含 alpha/beta/rc 測試版）" else "Stable（僅正式版）"
-        val patStatus = if (patStore.hasToken()) "已設定（Android Keystore 加密保存）" else "未設定（需唯讀 PAT 或改手動下載）"
-        val items = arrayOf(
-            "立即檢查 Private GitHub 更新",
-            "切換更新頻道（目前：$channelLabel）",
-            "設定／更新 GitHub 唯讀 PAT（$patStatus）",
-            "撤銷並清除已存 GitHub PAT",
-            "手動開啟 Private Releases 頁面"
-        )
-        AlertDialog.Builder(this)
-            .setTitle("YuaNav 版本更新 (目前 v0.1.0-alpha.2)")
-            .setItems(items) { _, which ->
-                when (which) {
-                    0 -> runUpdateCheck()
-                    1 -> {
-                        patStore.channel = if (patStore.channel == UpdateChannel.BETA) UpdateChannel.STABLE else UpdateChannel.BETA
-                        Toast.makeText(this, "已切換頻道至 ${patStore.channel.name}", Toast.LENGTH_SHORT).show()
-                    }
-                    2 -> promptForGitHubPat()
-                    3 -> {
-                        patStore.clearToken()
-                        Toast.makeText(this, "已撤銷並清除本機 GitHub PAT", Toast.LENGTH_SHORT).show()
-                    }
-                    4 -> startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(GitHubPrivateUpdater.MANUAL_RELEASES_URL)))
-                }
-            }
-            .setNegativeButton(android.R.string.ok, null)
-            .show()
-    }
-
-    private fun promptForGitHubPat() {
-        val input = EditText(this).apply {
-            hint = "github_pat_...（僅需 hmy0901/YuaNav Contents:Read 唯讀權限）"
-        }
-        AlertDialog.Builder(this)
-            .setTitle("設定最小權限唯讀 GitHub PAT")
-            .setMessage("PAT 僅保存於本機 Android Keystore，絕不上傳、不寫入日誌，隨時可一鍵撤銷。")
-            .setView(input)
-            .setPositiveButton("加密保存") { _, _ ->
-                patStore.saveToken(input.text.toString())
-                Toast.makeText(this, "已以 Android Keystore 加密保存 PAT", Toast.LENGTH_SHORT).show()
-            }
-            .setNegativeButton(android.R.string.cancel, null)
-            .show()
-    }
-
-    private fun runUpdateCheck() {
-        setStatus("正在透過 GitHub API 檢查 Private 更新（頻道：${patStore.channel.name}）...")
-        lifecycleScope.launch {
-            val result = updater.checkForUpdates(
-                bearerToken = patStore.loadToken(),
-                currentVersionName = "0.1.0-alpha.2",
-                channel = patStore.channel,
-                target = AppVariantTarget.MOBILE
-            )
-            when (result) {
-                is UpdateCheckResult.UpdateAvailable -> promptInstallUpdate(result.update)
-                is UpdateCheckResult.UpToDate -> setStatus("目前已是最新版本 (${result.currentVersion})")
-                is UpdateCheckResult.AuthRequired -> {
-                    setStatus(result.reason)
-                    AlertDialog.Builder(this@MobileMainActivity)
-                        .setTitle("需要 Private 倉庫存取權限")
-                        .setMessage(result.reason)
-                        .setPositiveButton("設定唯讀 PAT") { _, _ -> promptForGitHubPat() }
-                        .setNeutralButton("手動前往下載") { _, _ ->
-                            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(result.manualReleaseUrl)))
-                        }
-                        .setNegativeButton(android.R.string.cancel, null)
-                        .show()
-                }
-                is UpdateCheckResult.RateLimited -> setStatus(result.reason)
-                is UpdateCheckResult.Error -> setStatus(result.reason)
-            }
-        }
-    }
-
-    private fun promptInstallUpdate(update: AvailableUpdate) {
-        val previewWarning = if (update.isPreview) "【測試版預覽 / Prerelease】\n" else ""
-        AlertDialog.Builder(this)
-            .setTitle("發現新版本 ${update.tagName}")
-            .setMessage("$previewWarning${update.title}\n檔案：${update.apkAsset.name}\n\n下載後將自動驗證 SHA-256、套件名稱、版本號與簽章憑證相容性，由您確認後透過 Android 官方安裝器安裝。")
-            .setPositiveButton("下載並驗證") { _, _ -> downloadAndVerify(update) }
-            .setNegativeButton(android.R.string.cancel, null)
-            .show()
-    }
-
-    private fun downloadAndVerify(update: AvailableUpdate) {
-        val token = patStore.loadToken() ?: return
-        lifecycleScope.launch {
-            setStatus("正在下載 ${update.apkAsset.name} 並核對 SHA-256 與簽章...")
-            when (
-                val res = updater.downloadAndVerifyUpdate(
-                    context = this@MobileMainActivity,
-                    bearerToken = token,
-                    update = update,
-                    target = AppVariantTarget.MOBILE,
-                    onProgress = { dl, total ->
-                        val pct = if (total > 0) (dl * 100 / total) else 0
-                        runOnUiThread { setStatus("下載更新中：$pct% ($dl bytes)") }
-                    }
-                )
-            ) {
-                is UpdateDownloadResult.ReadyToInstall -> {
-                    setStatus("驗證通過！SHA-256 與簽章相容，正在開啟官方安裝確認畫面...")
-                    val intent = GitHubPrivateUpdater.buildOfficialInstallIntent(
-                        this@MobileMainActivity,
-                        "$packageName.fileprovider",
-                        File(res.apkPath)
-                    )
-                    startActivity(intent)
-                }
-                is UpdateDownloadResult.Cancelled -> setStatus(res.reason)
-                is UpdateDownloadResult.Failed -> {
-                    setStatus("更新遭安全攔截：${res.reason}")
-                    AlertDialog.Builder(this@MobileMainActivity)
-                        .setTitle("更新驗證未通過")
-                        .setMessage(res.reason)
-                        .setPositiveButton(android.R.string.ok, null)
-                        .show()
-                }
-            }
         }
     }
 
@@ -660,7 +792,8 @@ class MobileMainActivity : AppCompatActivity() {
         return false
     }
 
-    private fun setStatus(msg: String) {
+    private fun showTransferStatus(msg: String) {
+        cardShareTransfer.visibility = View.VISIBLE
         tvStatusLog.text = msg
     }
 }

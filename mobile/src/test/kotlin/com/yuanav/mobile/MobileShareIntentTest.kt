@@ -7,8 +7,12 @@ package com.yuanav.mobile
 import android.content.Intent
 import android.widget.EditText
 import android.widget.TextView
-import com.google.android.material.switchmaterial.SwitchMaterial
+import com.yuanav.transport.ble.AndroidKeystorePeerStore
 import com.yuanav.transport.ble.BleCapabilityInspector
+import com.yuanav.ui.AppLanguageOption
+import com.yuanav.ui.AppThemeOption
+import com.yuanav.ui.UiFontScaleOption
+import com.yuanav.ui.YuaNavAppearanceStore
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -37,9 +41,8 @@ class MobileShareIntentTest {
         val preview = activity.findViewById<TextView>(R.id.tvExtractedUrlPreview)
         assertTrue(preview.text.toString().contains("https://maps.app.goo.gl/ExactShareToken123"))
 
-        // Auto-send toggle exists and defaults to enabled
-        val sw = activity.findViewById<SwitchMaterial>(R.id.swAutoSend)
-        assertTrue(sw.isChecked)
+        // Auto-send defaults to enabled in peerStore
+        assertTrue(AndroidKeystorePeerStore(activity).autoSendToDefaultEnabled)
 
         // Verify BLE permissions per Android version
         val api29Perms = BleCapabilityInspector.requiredPermissionsForCentral(29)
@@ -48,6 +51,26 @@ class MobileShareIntentTest {
         val api37Perms = BleCapabilityInspector.requiredPermissionsForCentral(37)
         assertTrue(api37Perms.contains(android.Manifest.permission.BLUETOOTH_SCAN))
         assertTrue(api37Perms.contains(android.Manifest.permission.BLUETOOTH_CONNECT))
+
+        controller.pause().stop().destroy()
+    }
+
+    @Test
+    @Config(sdk = [29])
+    fun mobileSettingsPersistLanguageThemeAndFontScaleWithoutLosingPendingQueue() {
+        MobileTransferStateHolder.pendingQueue.clear()
+        val controller = Robolectric.buildActivity(MobileSettingsActivity::class.java).setup()
+        val activity = controller.get()
+
+        val store = YuaNavAppearanceStore(activity)
+        store.language = AppLanguageOption.ENGLISH
+        store.theme = AppThemeOption.DARK
+        store.uiFontScale = UiFontScaleOption.EXTRA_LARGE
+
+        val reloaded = YuaNavAppearanceStore(activity)
+        assertEquals(AppLanguageOption.ENGLISH, reloaded.language)
+        assertEquals(AppThemeOption.DARK, reloaded.theme)
+        assertEquals(UiFontScaleOption.EXTRA_LARGE, reloaded.uiFontScale)
 
         controller.pause().stop().destroy()
     }

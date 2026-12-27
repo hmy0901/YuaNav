@@ -17,21 +17,24 @@ import com.yuanav.protocol.ProtocolCrypto
 import com.yuanav.protocol.ShareLinkPayload
 import com.yuanav.transport.ble.AndroidKeystorePeerStore
 import com.yuanav.transport.ble.BleHeadunitGattServer
+import com.yuanav.transport.ble.BleLinkUiState
 import com.yuanav.transport.ble.LocalDeviceIdentityStore
 import com.yuanav.transport.ble.TrustedPeerRecord
 import com.yuanav.transport.lan.LanFallbackInfo
 import com.yuanav.transport.lan.LanHeadunitFallbackServer
+import com.yuanav.ui.YuaNavAppearanceStore
 
 /**
- * Foreground service hosting Headunit BLE GATT Peripheral v2 (primary) and optional LAN v2 fallback.
- * Uses stable persisted application-layer identity UUID (RPA-rotation immune) and respects
- * Android 10-17 Background Activity Launch (BAL) restrictions via high-priority confirmation notification.
+ * Foreground service hosting Headunit BLE GATT Peripheral v2 (with alpha.3 BluetoothAdapter
+ * radio OFF/ON auto-recovery & generation-token isolation) and optional LAN v2 fallback.
  */
 class HeadunitLinkReceiverService : Service() {
     companion object {
         const val ACTION_START_BLE = "com.yuanav.headunit.START_BLE"
+        const val ACTION_RETRY_BLE = "com.yuanav.headunit.RETRY_BLE"
         const val ACTION_START_LAN_FALLBACK = "com.yuanav.headunit.START_LAN_FALLBACK"
         const val ACTION_STOP_LAN_FALLBACK = "com.yuanav.headunit.STOP_LAN_FALLBACK"
+        const val ACTION_REFRESH_LOCALE = "com.yuanav.headunit.REFRESH_LOCALE"
         const val ACTION_INCOMING_SHARE_LINK = "com.yuanav.headunit.INCOMING_SHARE_LINK"
         const val EXTRA_RAW_TEXT = "raw_text"
         const val EXTRA_RAW_URL = "raw_url"
@@ -46,7 +49,10 @@ class HeadunitLinkReceiverService : Service() {
         var isForegroundUiVisible: Boolean = false
 
         @Volatile
-        var currentTransportStatus: String = "BLE v2 待命"
+        var currentLifecycleState: BleLinkUiState = BleLinkUiState.READY_STANDBY
+
+        @Volatile
+        var currentTransportStatus: String = "BLE v2"
 
         @Volatile
         var onLinkEventListener: ((rawText: String, rawUrl: String?, peerIdentityId: String) -> Unit)? = null
@@ -55,11 +61,12 @@ class HeadunitLinkReceiverService : Service() {
         var onPairingRequestListener: ((peerIdentityId: String, peerName: String, sasCode: String, decide: (Boolean) -> Unit) -> Unit)? = null
 
         @Volatile
-        var onTransportStatusListener: ((String) -> Unit)? = null
+        var onTransportStatusListener: ((BleLinkUiState, String) -> Unit)? = null
     }
 
     private lateinit var identityStore: LocalDeviceIdentityStore
     private lateinit var peerStore: AndroidKeystorePeerStore
+    private lateinit var appearanceStore: YuaNavAppearanceStore
     private var bleServer: BleHeadunitGattServer? = null
     private var lanServer: LanHeadunitFallbackServer? = null
 
@@ -67,6 +74,7 @@ class HeadunitLinkReceiverService : Service() {
         super.onCreate()
         identityStore = LocalDeviceIdentityStore(this, "YN-HU")
         peerStore = AndroidKeystorePeerStore(this)
+        appearanceStore = YuaNavAppearanceStore(this)
         ensureChannels()
         ensureForegroundNotification()
     }
@@ -76,19 +84,29 @@ class HeadunitLinkReceiverService : Service() {
         when (intent?.action) {
             ACTION_START_LAN_FALLBACK -> startLanFallback()
             ACTION_STOP_LAN_FALLBACK -> stopLanFallback()
+            ACTION_RETRY_BLE -> {
+                if (bleServer == null) startBleServer() else bleServer?.retryAfterPermissionGranted()
+            }
+            ACTION_REFRESH_LOCALE -> {
+                ensureChannels()
+                ensureForegroundNotification()
+            }
             else -> startBleServer()
         }
         return START_STICKY
     }
 
+    private fun localizedCtx(): Context = appearanceStore.localizedContext(this)
+
     private fun ensureForegroundNotification() {
+        val lctx = localizedCtx()
         try {
             startForeground(
                 NOTIF_SERVICE_ID,
                 NotificationCompat.Builder(this, CHANNEL_SERVICE)
                     .setSmallIcon(R.drawable.ic_yuanav_launcher)
-                    .setContentTitle(getString(R.string.app_name))
-                    .setContentText("YuaNav BLE GATT v2 待命中（自動重連就緒，不影響通話/音樂）")
+                    .setContentTitle(lctx.getString(R.string.app_name))
+                    .setContentText(lctx.getString(R.string.notif_service_running))
                     .setOngoing(true)
                     .build()
             )
@@ -98,16 +116,23 @@ class HeadunitLinkReceiverService : Service() {
     }
 
     private fun startBleServer() {
-        if (bleServer != null) return
+        if (bleServer != null) {
+            bleServer?.retryAfterPermissionGranted()
+            return
+        }
         val identityId = identityStore.getOrCreateIdentityId()
         val server = BleHeadunitGattServer(
             context = this,
             headunitIdentityId = identityId,
-            headunitDisplayName = "YuaNav 車機 (${Build.MODEL})",
+            headunitDisplayName = "YuaNav (${Build.MODEL})",
             peerStore = peerStore,
             onStateChanged = { status ->
                 currentTransportStatus = status
-                onTransportStatusListener?.invoke(status)
+                onTransportStatusListener?.invoke(currentLifecycleState, status)
+            },
+            onLifecycleStateChanged = { uiState, _ ->
+                currentLifecycleState = uiState
+                onTransportStatusListener?.invoke(uiState, currentTransportStatus)
             },
             onPairingPending = { peerId, peerName, sas, decide ->
                 onPairingRequestListener?.invoke(peerId, peerName, sas, decide)
@@ -127,7 +152,7 @@ class HeadunitLinkReceiverService : Service() {
         val identityId = identityStore.getOrCreateIdentityId()
         val server = LanHeadunitFallbackServer(
             headunitIdentityId = identityId,
-            headunitDisplayName = "YuaNav 車機 (${Build.MODEL})",
+            headunitDisplayName = "YuaNav (${Build.MODEL})",
             port = LanFallbackInfo.DEFAULT_PORT,
             lookupTrustedPeer = { mobileId -> peerStore.findByIdentityId(mobileId)?.toCredential() },
             onPairingPending = { peerId, peerName, sas, masterPairKey, decide ->
@@ -158,23 +183,23 @@ class HeadunitLinkReceiverService : Service() {
             },
             onStatus = { status ->
                 currentTransportStatus = status
-                onTransportStatusListener?.invoke(status)
+                onTransportStatusListener?.invoke(currentLifecycleState, status)
             }
         )
         try {
             server.start()
             lanServer = server
         } catch (e: Exception) {
-            currentTransportStatus = "LAN 備援啟動失敗：${e.message}"
-            onTransportStatusListener?.invoke(currentTransportStatus)
+            currentTransportStatus = "LAN fallback failed: ${e.message}"
+            onTransportStatusListener?.invoke(BleLinkUiState.ERROR, currentTransportStatus)
         }
     }
 
     private fun stopLanFallback() {
         lanServer?.stop()
         lanServer = null
-        currentTransportStatus = "LAN 備援已停用"
-        onTransportStatusListener?.invoke(currentTransportStatus)
+        currentTransportStatus = localizedCtx().getString(R.string.lan_stopped)
+        onTransportStatusListener?.invoke(currentLifecycleState, currentTransportStatus)
     }
 
     private fun deliverIncomingShareLink(peerId: String, payload: ShareLinkPayload) {
@@ -186,6 +211,7 @@ class HeadunitLinkReceiverService : Service() {
     }
 
     private fun postIncomingLinkNotification(peerId: String, payload: ShareLinkPayload) {
+        val lctx = localizedCtx()
         val openIntent = Intent(this, HeadunitMainActivity::class.java).apply {
             action = ACTION_INCOMING_SHARE_LINK
             putExtra(EXTRA_RAW_TEXT, payload.rawText)
@@ -199,7 +225,7 @@ class HeadunitLinkReceiverService : Service() {
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         val notif = NotificationCompat.Builder(this, CHANNEL_LINKS)
             .setSmallIcon(R.drawable.ic_yuanav_launcher)
-            .setContentTitle(getString(R.string.incoming_link_title))
+            .setContentTitle(lctx.getString(R.string.incoming_link_title))
             .setContentText(payload.rawText.lines().firstOrNull()?.take(80) ?: payload.rawUrl ?: "")
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setAutoCancel(true)
@@ -209,18 +235,19 @@ class HeadunitLinkReceiverService : Service() {
     }
 
     private fun ensureChannels() {
+        val lctx = localizedCtx()
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         nm.createNotificationChannel(
             NotificationChannel(
                 CHANNEL_SERVICE,
-                getString(R.string.notif_channel_service),
+                lctx.getString(R.string.notif_channel_service),
                 NotificationManager.IMPORTANCE_LOW
             )
         )
         nm.createNotificationChannel(
             NotificationChannel(
                 CHANNEL_LINKS,
-                getString(R.string.notif_channel_links),
+                lctx.getString(R.string.notif_channel_links),
                 NotificationManager.IMPORTANCE_HIGH
             )
         )

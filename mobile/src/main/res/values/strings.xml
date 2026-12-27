@@ -1,22 +1,145 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">YuaNav 手機傳送</string>
+    <string name="app_name">YuaNav 手機端</string>
+    <string name="brand_title">YuaNav</string>
+    <string name="brand_subtitle">手機導航傳送端</string>
     <string name="share_target_label">傳送到 YuaNav 車機</string>
-    <string name="section_share_payload">待傳送之原始分享內容（原樣傳送至車機解析）</string>
-    <string name="hint_raw_share">從 Google Maps 分享地點或路線至此，或貼上原始分享文字與連結</string>
-    <string name="section_authorized_headunits">已永久配對車機清單（Android Keystore 加密，免重複六位數）</string>
-    <string name="switch_auto_send">Google Maps 分享後自動傳送至預設車機</string>
-    <string name="btn_scan_ble">首次掃描 BLE 車機配對</string>
-    <string name="btn_pair_lan">LAN 備援配對（非 BLE）</string>
-    <string name="btn_send_selected">原樣傳送至已選車機</string>
-    <string name="btn_cancel_transfer">取消傳送</string>
-    <string name="btn_retry_queue">重試待傳佇列</string>
-    <string name="btn_set_default">設為預設車機</string>
-    <string name="btn_revoke_peer">解除配對</string>
-    <string name="btn_check_update">檢查更新 (GitHub Private)</string>
+    <string name="cd_open_settings">開啟設定</string>
+    <string name="cd_back">返回</string>
+
+    <!-- Status Pills -->
+    <string name="pill_bt_off">藍牙已關閉</string>
+    <string name="pill_bt_recovering">藍牙恢復中…</string>
+    <string name="pill_paired_ready">已配對 · 免重配就緒</string>
+    <string name="pill_connecting">連線中…</string>
+    <string name="pill_sending">加密傳送中…</string>
+    <string name="pill_delivered">已送達（加密 ACK）</string>
+    <string name="pill_pending">待傳佇列中</string>
+    <string name="pill_unpaired">尚未配對車機</string>
+    <string name="pill_perm_needed">需要藍牙權限</string>
+
+    <!-- Home Sections -->
+    <string name="section_default_headunit">預設車機</string>
+    <string name="no_default_headunit_title">尚未配對車機</string>
+    <string name="no_default_headunit_desc">首次僅須核對一次 6 位數安全碼；完成後每次從 Google Maps 分享皆自動靜默傳送，不影響通話與音樂。</string>
+    <string name="btn_pair_ble_primary">掃描並配對 BLE 車機</string>
+    <string name="btn_grant_ble_permission">授予藍牙權限</string>
+    <string name="section_paired_devices">已配對車機</string>
+    <string name="btn_add_device">新增車機</string>
+    <string name="btn_manual_paste_link">手動貼上連結傳送</string>
+    <string name="badge_default">預設</string>
+    <string name="badge_ble">BLE GATT v2</string>
+    <string name="badge_lan">LAN 備援（非 BLE）</string>
+    <string name="action_set_default">設為預設</string>
+    <string name="action_unpair">解除配對</string>
+    <string name="action_send_to_this">傳送到此車機</string>
+
+    <!-- Share & Queue -->
+    <string name="share_card_title">分享至車機</string>
+    <string name="btn_send_selected">傳送到車機</string>
+    <string name="btn_cancel_transfer">取消</string>
     <string name="btn_back_to_maps">返回 Google Maps</string>
-    <string name="ble_audio_note">BLE GATT 專屬通道（Wire v2）：首次六位數驗證一次，之後自動靜默重連；不接管 HFP / A2DP / AVRCP 音訊。</string>
-    <string name="lan_fallback_badge">LAN 備援模式（不符合 BLE 原始需求，僅供無 BLE Peripheral 之車機使用）</string>
-    <string name="no_authorized_peers">尚未配對任何車機。請先點擊「首次掃描 BLE 車機配對」完成一次六位數 SAS 安全碼驗證。</string>
-    <string name="status_ready">待命中</string>
+    <string name="btn_dismiss">關閉</string>
+    <string name="queue_title_fmt">待傳佇列（%1$d 筆，10 分鐘內有效）</string>
+    <string name="queue_desc">藍牙恢復或車機回到範圍後可自動重送，過期目的地將自動清除。</string>
+    <string name="btn_retry_queue">立即重送</string>
+    <string name="btn_clear_queue">全部取消</string>
+    <string name="recent_delivery_title">最近傳送狀態</string>
+    <string name="recent_delivery_none">尚無本次傳送紀錄</string>
+    <string name="recent_delivery_ok_fmt">已送達「%1$s」（加密 ACK，%2$.1f 秒，免重配）</string>
+    <string name="manual_link_dialog_title">手動傳送 Google Maps 連結</string>
+    <string name="hint_raw_share">貼上 Google Maps 分享文字或原始連結（原樣不改寫）</string>
+
+    <!-- Transfer / BLE Messages -->
+    <string name="msg_bt_off_queued">藍牙已關閉，已暫存待傳佇列，重開藍牙後將自動靜默恢復。</string>
+    <string name="msg_bt_recovered_flushing">藍牙已恢復，正在自動續傳未過期目的地…</string>
+    <string name="msg_auto_sending_fmt">正在靜默連線預設車機「%1$s」並加密傳送…</string>
+    <string name="msg_share_need_pair">已收到 Google Maps 分享內容，請先配對一台車機（僅首次需 6 位數驗證）。</string>
+    <string name="msg_share_choose_device">已偵測到多台車機且未設預設，請選擇要傳送的目標車機。</string>
+    <string name="msg_share_auto_off">已收到分享連結（自動傳送已關閉），請點擊傳送。</string>
+    <string name="msg_transfer_cancelled">已取消傳送</string>
+    <string name="msg_delivered_fmt">傳送成功！已收到車機加密 ACK（%1$.1f 秒，免重新配對）</string>
+    <string name="msg_delivered_lan_fmt">傳送成功！已收到車機加密 ACK（LAN 備援，%1$.1f 秒）</string>
+    <string name="msg_unreachable_queued_fmt">車機暫時無法連線（已暫存待傳佇列）：%1$s</string>
+    <string name="msg_send_failed_fmt">傳送失敗：%1$s</string>
+    <string name="msg_repair_title">車機信任憑證已失效</string>
+    <string name="msg_repair_body_fmt">%1$s\n\n常見原因：車機清除資料或手動解除配對。正常開關藍牙與重開機不會觸發此提示。</string>
+    <string name="btn_repair_now">重新配對</string>
+    <string name="msg_missing_perms_fmt">缺少必要權限：%1$s</string>
+    <string name="msg_url_detected_fmt">原始連結（原樣傳送）：%1$s</string>
+    <string name="msg_url_text_only">純文字地點（原樣傳送由車機處理）</string>
+
+    <!-- Pairing Dialogs -->
+    <string name="pair_method_title">選擇配對方式</string>
+    <string name="pair_method_ble">BLE GATT 配對（建議，不干擾通話與音樂）</string>
+    <string name="pair_method_lan">LAN 區域網路備援配對（非 BLE）</string>
+    <string name="ble_scan_title">正在搜尋 YuaNav 車機</string>
+    <string name="ble_scan_body">請確認車機已開啟 YuaNav 且藍牙為開啟狀態，等待 2–3 秒後點擊「檢視結果」。</string>
+    <string name="btn_view_scan_results">檢視結果</string>
+    <string name="ble_scan_empty">未掃描到 YuaNav BLE 車機。請確認車機藍牙已開啟，或改用 LAN 備援。</string>
+    <string name="ble_pick_device_title">選擇要永久配對的車機</string>
+    <string name="sas_title">首次配對：核對 6 位數安全碼</string>
+    <string name="sas_body_fmt">車機：%1$s\n\n請確認車機畫面顯示相同安全碼：\n\n        %2$s\n\n授權後將以 Android Keystore 加密保存長期金鑰，之後開關藍牙或重開機皆免再輸入。</string>
+    <string name="btn_sas_confirm">一致，永久授權</string>
+    <string name="msg_pair_committed_fmt">永久配對完成：「%1$s」（之後自動靜默重連）</string>
+    <string name="msg_pair_aborted">配對未完成（已取消或驗證失敗，未保存信任）</string>
+    <string name="lan_pair_title">LAN 備援首次配對</string>
+    <string name="lan_fallback_badge">LAN TCP 備援模式（非 BLE 原始需求）</string>
+    <string name="lan_pair_hint">車機區域 IP（例如 192.168.1.100）</string>
+    <string name="btn_start_pair">開始配對</string>
+    <string name="msg_default_updated">已設為預設車機</string>
+    <string name="msg_unpaired_done">已解除配對並清除 Android Keystore 金鑰</string>
+
+    <!-- Settings Screen -->
+    <string name="settings_title">設定</string>
+    <string name="settings_group_general">一般與外觀</string>
+    <string name="settings_group_connection">連線與傳送</string>
+    <string name="settings_group_updates">版本更新與關於</string>
+    <string name="pref_language">應用程式語言</string>
+    <string name="pref_theme">佈景主題</string>
+    <string name="pref_font_size">介面字體大小</string>
+    <string name="pref_reset_defaults">恢復預設外觀設定</string>
+    <string name="pref_auto_send">分享後自動傳送至預設車機</string>
+    <string name="pref_auto_send_desc">從 Google Maps 分享時立即靜默連線並傳送，無須手動再按一次</string>
+    <string name="pref_lan_pair">新增 LAN 備援車機</string>
+    <string name="pref_diagnostics">連線與配對診斷資訊</string>
+    <string name="pref_check_update">檢查 Private GitHub 版本更新</string>
+    <string name="pref_about_version">版本與授權資訊</string>
+    <string name="lang_system">跟隨系統</string>
+    <string name="lang_zh_tw">繁體中文（台灣）</string>
+    <string name="lang_zh_cn">簡體中文</string>
+    <string name="lang_en">English</string>
+    <string name="theme_system">跟隨系統</string>
+    <string name="theme_light">淺色</string>
+    <string name="theme_dark">深色</string>
+    <string name="font_standard">標準（100%）</string>
+    <string name="font_large">大（125%）</string>
+    <string name="font_xlarge">特大（150%）</string>
+    <string name="msg_defaults_restored">已恢復預設語言、主題與字體大小</string>
+
+    <!-- Updater -->
+    <string name="updater_title_fmt">YuaNav 版本更新（目前 %1$s）</string>
+    <string name="updater_check_now">立即檢查 Private GitHub 更新</string>
+    <string name="updater_switch_channel_fmt">更新頻道：%1$s</string>
+    <string name="updater_channel_beta">Beta（含 alpha/beta/rc 測試版）</string>
+    <string name="updater_channel_stable">Stable（僅正式版）</string>
+    <string name="updater_set_pat_fmt">設定唯讀 GitHub PAT（%1$s）</string>
+    <string name="updater_pat_saved">已加密保存</string>
+    <string name="updater_pat_empty">未設定</string>
+    <string name="updater_clear_pat">撤銷並清除已存 PAT</string>
+    <string name="updater_open_manual">手動開啟 Private Releases 頁面</string>
+    <string name="updater_pat_title">設定最小權限唯讀 PAT</string>
+    <string name="updater_pat_desc">僅需單一倉庫 hmy0901/YuaNav 的 Contents:Read 唯讀權限。將以 Android Keystore 加密保存，隨時可撤銷。</string>
+    <string name="updater_pat_hint">github_pat_...（僅需 Contents:Read）</string>
+    <string name="btn_save_encrypted">加密保存</string>
+    <string name="msg_pat_saved">已以 Android Keystore 加密保存 PAT</string>
+    <string name="msg_pat_cleared">已撤銷並清除本機 PAT</string>
+    <string name="msg_up_to_date_fmt">目前已是最新版本（%1$s）</string>
+    <string name="updater_auth_title">需要 Private 倉庫授權</string>
+    <string name="btn_manual_download">手動下載</string>
+    <string name="updater_found_title_fmt">發現新版本 %1$s</string>
+    <string name="updater_preview_badge">【測試版預覽 / Prerelease】\n</string>
+    <string name="updater_found_desc_fmt">%1$s%2$s\n檔案：%3$s\n\n下載後將驗證 SHA-256、套件名稱、版本號與簽章憑證，由您確認後以 Android 官方安裝器原地升級並保留配對。</string>
+    <string name="btn_download_verify">下載並驗證</string>
+    <string name="updater_blocked_title">更新遭安全驗證攔截</string>
 </resources>

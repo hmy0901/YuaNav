@@ -1,12 +1,4 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <style name="Theme.YuaNav.Headunit" parent="Theme.MaterialComponents.DayNight.NoActionBar">
-        <item name="colorPrimary">#0284C7</item>
-        <item name="colorPrimaryVariant">#0369A1</item>
-        <item name="colorOnPrimary">#FFFFFF</item>
-        <item name="colorSecondary">#25C6FF</item>
-        <item name="android:windowBackground">#0B121C</item>
-        <item name="android:statusBarColor">#0B121C</item>
-        <item name="android:navigationBarColor">#0B121C</item>
-    </style>
+    <style name="Theme.YuaNav.Headunit" parent="Theme.YuaNav.Base" />
 </resources>

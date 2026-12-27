@@ -16,11 +16,12 @@
     <!-- Android 17 (API 37) Local Network permission for optional LAN fallback -->
     <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
 
-    <!-- Foreground service, confirmation notification (BAL compliant), and official update install -->
+    <!-- Foreground service, BAL-compliant notification, official update install, optional A4 overlay -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
 
     <uses-feature android:name="android.hardware.bluetooth_le" android:required="false" />
     <uses-feature android:name="android.hardware.location.gps" android:required="false" />
@@ -46,22 +47,43 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.YuaNav.Headunit">
 
-        <!-- No locked orientation: adapts to 1024x600, 1280x720, 1920x720 and Android 17 large-screen rules -->
+        <!-- AndroidX per-app language persistence on Android 10-12 (API 29-32) -->
+        <service
+            android:name="androidx.appcompat.app.AppLocalesMetadataHolderService"
+            android:enabled="false"
+            android:exported="false">
+            <meta-data
+                android:name="autoStoreLocales"
+                android:value="true" />
+        </service>
+
+        <!-- Resizeable for A3 Multi-Window / Split-Screen companion alongside original Google Maps -->
         <activity
             android:name=".HeadunitMainActivity"
-            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|uiMode"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize"
             android:exported="true"
-            android:launchMode="singleTop">
+            android:launchMode="singleTop"
+            android:resizeableActivity="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
 
+        <activity
+            android:name=".HeadunitSettingsActivity"
+            android:exported="false"
+            android:parentActivityName=".HeadunitMainActivity"
+            android:resizeableActivity="true" />
+
         <service
             android:name=".HeadunitLinkReceiverService"
             android:exported="false"
             android:foregroundServiceType="connectedDevice" />
+
+        <service
+            android:name=".LargeFontNavigationOverlayService"
+            android:exported="false" />
 
         <service
             android:name=".GoogleMapsNotificationCompanionService"

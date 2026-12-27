@@ -18,8 +18,10 @@ import android.bluetooth.le.AdvertiseCallback
 import android.bluetooth.le.AdvertiseData
 import android.bluetooth.le.AdvertiseSettings
 import android.content.Context
+import android.content.pm.PackageManager
 import android.os.Build
 import android.os.ParcelUuid
+import androidx.core.content.ContextCompat
 import com.yuanav.protocol.ChunkReassembler
 import com.yuanav.protocol.FrameFragmenter
 import com.yuanav.protocol.HeadunitPairingAndAuthServer
@@ -43,16 +45,18 @@ import kotlinx.coroutines.withTimeoutOrNull
 import java.nio.charset.StandardCharsets
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 
 /**
- * Headunit BLE GATT Peripheral server (Wire Protocol v2).
+ * Headunit BLE GATT Peripheral server (Wire Protocol v2 + alpha.3 radio off/on recovery).
  *
- * Key upgrades over alpha.1:
- * - Advertises privacy-safe 6-byte SHA-256 identityHint in ScanResponse manufacturer data (0x594E)
- *   so phones reliably locate this headunit across BLE RPA MAC rotations.
- * - Separates first-time SAS pairing (atomic PAIR_COMMIT / PAIR_COMMIT_ACK) from silent mutual
- *   reconnection (SESSION_AUTH_INIT / RESP / CONFIRM) producing fresh forward-secret SessionKeys.
- * - Strict fail-closed authentication; never touches HFP, A2DP, AVRCP, or OS Bluetooth bonding.
+ * Key guarantees:
+ * - Strictly separates ephemeral GATT/radio sessions from long-term trust persisted in [peerStore].
+ * - Generation-guarded callbacks ignore stale GATT/advertise events from pre-toggle radio cycles.
+ * - Awaits onServiceAdded() before starting BLE advertising (eliminates Android 10-17 / Samsung
+ *   post-STATE_ON service-discovery races).
+ * - Bounded exponential backoff restart upon BluetoothAdapter STATE_ON or transient HAL failure.
+ * - NEVER touches HFP, A2DP, AVRCP, or OS Bluetooth bonding.
  */
 class BleHeadunitGattServer(
     private val context: Context,
@@ -60,6 +64,7 @@ class BleHeadunitGattServer(
     private val headunitDisplayName: String,
     private val peerStore: AndroidKeystorePeerStore,
     private val onStateChanged: (String) -> Unit,
+    private val onLifecycleStateChanged: (BleLinkUiState, String) -> Unit = { _, _ -> },
     private val onPairingPending: (peerIdentityId: String, peerName: String, sasCode: String, decide: (Boolean) -> Unit) -> Unit,
     private val onShareLinkReceived: (peerIdentityId: String, payload: ShareLinkPayload, isDuplicate: Boolean) -> Unit
 ) {
@@ -67,47 +72,137 @@ class BleHeadunitGattServer(
         const val MANUFACTURER_ID_YUANAV = 0x594E // "YN"
     }
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val lifecycleScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var sessionScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val authServer = HeadunitPairingAndAuthServer(
         localIdentityId = headunitIdentityId,
         localDisplayName = headunitDisplayName,
         lookupTrustedPeer = { mobileId -> peerStore.findByIdentityId(mobileId)?.toCredential() }
     )
 
+    private val activeGeneration = AtomicLong(0L)
+    @Volatile
     private var gattServer: BluetoothGattServer? = null
+    @Volatile
     private var txCharacteristic: BluetoothGattCharacteristic? = null
+    @Volatile
+    private var activeAdvertiseCallback: AdvertiseCallback? = null
+    @Volatile
+    private var serviceAddedDeferred: CompletableDeferred<Boolean>? = null
+    @Volatile
+    private var isAdvertising = false
+
     private val deviceMtus = ConcurrentHashMap<String, Int>()
     private val controlReassemblers = ConcurrentHashMap<String, ChunkReassembler>()
-    private val activeChannels = ConcurrentHashMap<String, Pair<String, ReliableEncryptedChannel>>() // addr -> (peerIdentityId, channel)
+    private val activeChannels = ConcurrentHashMap<String, Pair<String, ReliableEncryptedChannel>>()
     private val pendingPairs = ConcurrentHashMap<String, Pair<HeadunitPairingAndAuthServer.PendingHeadunitPair, CompletableDeferred<Boolean>>>()
     private val pendingSilentAuths = ConcurrentHashMap<String, HeadunitPairingAndAuthServer.PendingHeadunitSilentAuth>()
     private val transferSeq = AtomicInteger(1)
-    private var isAdvertising = false
 
-    private val advertiseCallback = object : AdvertiseCallback() {
-        override fun onStartSuccess(settingsInEffect: AdvertiseSettings?) {
-            isAdvertising = true
-            onStateChanged("BLE v2 廣播中（自動重連就緒，不干擾通話/音樂）")
+    private val recoveryController = BleRadioRecoveryController(
+        scope = lifecycleScope,
+        hasRequiredPermissions = { hasPeripheralPermissions() },
+        teardownRuntimeSession = { teardownRuntimeOnly() },
+        startRuntimeStack = { gen -> startStackForGeneration(gen) },
+        onStateTransition = { uiState, code ->
+            onLifecycleStateChanged(uiState, code)
+            val msg = when (uiState) {
+                BleLinkUiState.RADIO_OFF -> "藍牙已關閉（配對信任保留，重開後將自動恢復）"
+                BleLinkUiState.RECOVERING -> "藍牙恢復中，正在重啟 BLE v2 廣播..."
+                BleLinkUiState.PERMISSION_REQUIRED -> "缺少藍牙權限，請授權以啟用 BLE 自動連線"
+                BleLinkUiState.READY_STANDBY -> "BLE v2 待命中（免重新配對，不干擾通話/音樂）"
+                BleLinkUiState.ERROR -> "BLE Peripheral 啟動失敗，可暫用 LAN 備援"
+                else -> code
+            }
+            onStateChanged(msg)
+        }
+    )
+
+    private val radioMonitor = BluetoothRadioLifecycleMonitor(context) { radioState ->
+        recoveryController.onRadioStateChanged(radioState)
+    }
+
+    fun start(): Boolean {
+        radioMonitor.register()
+        return radioMonitor.currentRadioState() == BleRadioState.ON
+    }
+
+    fun retryAfterPermissionGranted() {
+        val radio = radioMonitor.currentRadioState()
+        recoveryController.onRadioStateChanged(radio)
+    }
+
+    fun stop() {
+        radioMonitor.unregister()
+        recoveryController.shutdown()
+        teardownRuntimeOnly()
+        lifecycleScope.cancel()
+    }
+
+    private fun hasPeripheralPermissions(): Boolean =
+        BleCapabilityInspector.requiredPermissionsForPeripheral().all { perm ->
+            ContextCompat.checkSelfPermission(context, perm) == PackageManager.PERMISSION_GRANTED
         }
 
-        override fun onStartFailure(errorCode: Int) {
-            isAdvertising = false
-            onStateChanged("BLE Peripheral 廣播失敗 (code=$errorCode)，建議切換 LAN 備援")
+    @SuppressLint("MissingPermission")
+    private fun teardownRuntimeOnly() {
+        activeGeneration.incrementAndGet()
+        val btManager = context.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager
+        val advCb = activeAdvertiseCallback
+        if (isAdvertising && advCb != null) {
+            try {
+                btManager?.adapter?.bluetoothLeAdvertiser?.stopAdvertising(advCb)
+            } catch (_: Exception) {
+            }
         }
+        isAdvertising = false
+        activeAdvertiseCallback = null
+        serviceAddedDeferred?.complete(false)
+        serviceAddedDeferred = null
+
+        try {
+            gattServer?.close()
+        } catch (_: Exception) {
+        }
+        gattServer = null
+        txCharacteristic = null
+
+        pendingPairs.values.forEach { (_, deferred) -> deferred.complete(false) }
+        pendingPairs.clear()
+        pendingSilentAuths.clear()
+        activeChannels.clear()
+        controlReassemblers.clear()
+        deviceMtus.clear()
+
+        // Reset session-scoped coroutines cleanly without killing lifecycleScope
+        sessionScope.cancel()
+        sessionScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     }
 
     @SuppressLint("MissingPermission")
-    fun start(): Boolean {
+    private suspend fun startStackForGeneration(generation: Long): Boolean {
+        if (!recoveryController.isCurrentGeneration(generation)) return false
         val capability = BleCapabilityInspector.inspect(context)
-        if (!capability.bluetoothEnabled) {
-            onStateChanged(capability.diagnosticSummary)
-            return false
-        }
+        if (!capability.bluetoothEnabled) return false
+
         val btManager = context.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager
             ?: return false
 
-        val server = btManager.openGattServer(context, gattCallback) ?: run {
-            onStateChanged("無法建立 BluetoothGattServer")
+        activeGeneration.set(generation)
+        val callback = createGattServerCallback(generation)
+        val server = try {
+            btManager.openGattServer(context, callback)
+        } catch (_: SecurityException) {
+            return false
+        } catch (_: Exception) {
+            return false
+        } ?: return false
+
+        if (activeGeneration.get() != generation) {
+            try {
+                server.close()
+            } catch (_: Exception) {
+            }
             return false
         }
         gattServer = server
@@ -143,72 +238,99 @@ class BleHeadunitGattServer(
         service.addCharacteristic(rxChar)
         service.addCharacteristic(txChar)
         service.addCharacteristic(infoChar)
-        server.addService(service)
+
+        val addedDef = CompletableDeferred<Boolean>()
+        serviceAddedDeferred = addedDef
+        val addRequested = try {
+            server.addService(service)
+        } catch (_: Exception) {
+            false
+        }
+        if (!addRequested) return false
+
+        // Wait for async onServiceAdded before advertising so Samsung/Android 10 central sees full GATT table
+        withTimeoutOrNull(1_500L) { addedDef.await() }
+        if (activeGeneration.get() != generation) return false
 
         val advertiser = btManager.adapter?.bluetoothLeAdvertiser
-        if (advertiser != null && capability.supportsPeripheralAdvertising) {
-            val settings = AdvertiseSettings.Builder()
-                .setAdvertiseMode(AdvertiseSettings.ADVERTISE_MODE_LOW_LATENCY)
-                .setConnectable(true)
-                .setTxPowerLevel(AdvertiseSettings.ADVERTISE_TX_POWER_HIGH)
-                .build()
-            // Primary packet stays <= 21 bytes (strict 31-byte legacy BLE compatibility)
-            val advData = AdvertiseData.Builder()
-                .setIncludeDeviceName(false)
-                .addServiceUuid(ParcelUuid(BleProtocolUuids.SERVICE_UUID))
-                .build()
-            // ScanResponse carries privacy-safe 6-byte SHA-256 identityHint for RPA-proof matching
-            val hint6 = ProtocolCrypto.computeIdentityHint6(headunitIdentityId)
-            val scanResponse = AdvertiseData.Builder()
-                .setIncludeDeviceName(false)
-                .addManufacturerData(MANUFACTURER_ID_YUANAV, hint6)
-                .build()
-            advertiser.startAdvertising(settings, advData, scanResponse, advertiseCallback)
-        } else {
-            onStateChanged("GATT 伺服器已啟動，但車機不支援 BLE Peripheral 廣播；建議啟用 LAN 備援")
+        if (advertiser == null || !capability.supportsPeripheralAdvertising) {
+            // GATT server itself is up, report MCU limitation honestly without looping forever
+            onStateChanged("GATT 伺服器已啟動，但此裝置不支援 BLE Peripheral 廣播；建議使用 LAN 備援")
+            return true
         }
-        return true
-    }
 
-    @SuppressLint("MissingPermission")
-    fun stop() {
-        val btManager = context.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager
-        if (isAdvertising) {
-            try {
-                btManager?.adapter?.bluetoothLeAdvertiser?.stopAdvertising(advertiseCallback)
-            } catch (_: Exception) {
+        val advStartedDef = CompletableDeferred<Boolean>()
+        val advCb = object : AdvertiseCallback() {
+            override fun onStartSuccess(settingsInEffect: AdvertiseSettings?) {
+                if (activeGeneration.get() != generation) return
+                isAdvertising = true
+                advStartedDef.complete(true)
+                onLifecycleStateChanged(BleLinkUiState.READY_STANDBY, "advertising_ok")
+                onStateChanged("BLE v2 廣播中（自動重連就緒，不干擾通話/音樂）")
             }
-            isAdvertising = false
+
+            override fun onStartFailure(errorCode: Int) {
+                if (activeGeneration.get() != generation) return
+                isAdvertising = false
+                advStartedDef.complete(false)
+                recoveryController.onTransientStackFailure(generation, "adv_err_$errorCode")
+            }
         }
+        activeAdvertiseCallback = advCb
+
+        val settings = AdvertiseSettings.Builder()
+            .setAdvertiseMode(AdvertiseSettings.ADVERTISE_MODE_LOW_LATENCY)
+            .setConnectable(true)
+            .setTxPowerLevel(AdvertiseSettings.ADVERTISE_TX_POWER_HIGH)
+            .build()
+        val advData = AdvertiseData.Builder()
+            .setIncludeDeviceName(false)
+            .addServiceUuid(ParcelUuid(BleProtocolUuids.SERVICE_UUID))
+            .build()
+        val hint6 = ProtocolCrypto.computeIdentityHint6(headunitIdentityId)
+        val scanResponse = AdvertiseData.Builder()
+            .setIncludeDeviceName(false)
+            .addManufacturerData(MANUFACTURER_ID_YUANAV, hint6)
+            .build()
+
         try {
-            gattServer?.close()
+            advertiser.startAdvertising(settings, advData, scanResponse, advCb)
         } catch (_: Exception) {
+            return false
         }
-        gattServer = null
-        activeChannels.clear()
-        controlReassemblers.clear()
-        pendingPairs.clear()
-        pendingSilentAuths.clear()
-        scope.cancel()
+
+        return withTimeoutOrNull(2_500L) { advStartedDef.await() } == true
     }
 
-    private val gattCallback = object : BluetoothGattServerCallback() {
+    private fun createGattServerCallback(generation: Long) = object : BluetoothGattServerCallback() {
+        override fun onServiceAdded(status: Int, service: BluetoothGattService?) {
+            if (activeGeneration.get() != generation) return
+            serviceAddedDeferred?.complete(status == BluetoothGatt.GATT_SUCCESS)
+        }
+
         @SuppressLint("MissingPermission")
         override fun onConnectionStateChange(device: BluetoothDevice, status: Int, newState: Int) {
+            if (activeGeneration.get() != generation) return
             val addr = device.address
             if (newState == BluetoothProfile.STATE_CONNECTED) {
                 deviceMtus.putIfAbsent(addr, ProtocolConstants.MIN_BLE_ATT_PAYLOAD_BYTES)
-                onStateChanged("BLE 連線建立，等待身分驗證...")
+                controlReassemblers.remove(addr)
+                onLifecycleStateChanged(BleLinkUiState.CONNECTING, "peer_connected")
+                onStateChanged("BLE 連線建立，正在驗證信任憑證...")
             } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
                 activeChannels.remove(addr)
                 controlReassemblers.remove(addr)
                 pendingPairs.remove(addr)?.second?.complete(false)
                 pendingSilentAuths.remove(addr)
-                onStateChanged("BLE 連線已中斷（已配對信任保留，導航不受影響）")
+                deviceMtus.remove(addr)
+                val uiState = if (isAdvertising) BleLinkUiState.READY_STANDBY else BleLinkUiState.RECOVERING
+                onLifecycleStateChanged(uiState, "peer_disconnected")
+                onStateChanged("BLE 已回到待命（已配對信任保留，導航不受影響）")
             }
         }
 
         override fun onMtuChanged(device: BluetoothDevice, mtu: Int) {
+            if (activeGeneration.get() != generation) return
             deviceMtus[device.address] = maxOf(ProtocolConstants.MIN_BLE_ATT_PAYLOAD_BYTES, mtu - 3)
         }
 
@@ -219,6 +341,7 @@ class BleHeadunitGattServer(
             offset: Int,
             characteristic: BluetoothGattCharacteristic
         ) {
+            if (activeGeneration.get() != generation) return
             if (characteristic.uuid == BleProtocolUuids.CHAR_INFO_READ_UUID) {
                 val info = "YuaNav|v2|$headunitIdentityId|$headunitDisplayName".toByteArray(StandardCharsets.UTF_8)
                 val slice = if (offset < info.size) info.copyOfRange(offset, info.size) else ByteArray(0)
@@ -238,6 +361,7 @@ class BleHeadunitGattServer(
             offset: Int,
             value: ByteArray?
         ) {
+            if (activeGeneration.get() != generation) return
             if (responseNeeded) {
                 gattServer?.sendResponse(device, requestId, BluetoothGatt.GATT_SUCCESS, offset, value)
             }
@@ -253,6 +377,7 @@ class BleHeadunitGattServer(
             offset: Int,
             value: ByteArray?
         ) {
+            if (activeGeneration.get() != generation) return
             if (characteristic.uuid != BleProtocolUuids.CHAR_RX_WRITE_UUID || value == null) {
                 if (responseNeeded) {
                     gattServer?.sendResponse(device, requestId, BluetoothGatt.GATT_FAILURE, offset, null)
@@ -263,24 +388,29 @@ class BleHeadunitGattServer(
                 gattServer?.sendResponse(device, requestId, BluetoothGatt.GATT_SUCCESS, offset, null)
             }
             val payloadCopy = value.copyOf()
-            scope.launch {
-                handleIncomingChunk(device, payloadCopy)
+            sessionScope.launch {
+                if (activeGeneration.get() == generation) {
+                    handleIncomingChunk(generation, device, payloadCopy)
+                }
             }
         }
     }
 
-    private fun createChannel(device: BluetoothDevice, keys: SessionKeys): ReliableEncryptedChannel =
+    private fun createChannel(generation: Long, device: BluetoothDevice, keys: SessionKeys): ReliableEncryptedChannel =
         ReliableEncryptedChannel(
             role = SessionRole.HEADUNIT,
             sessionKeys = keys,
             maxTransportFrameBytes = { deviceMtus[device.address] ?: ProtocolConstants.MIN_BLE_ATT_PAYLOAD_BYTES },
             sendRawChunk = { chunk ->
-                notifyDevice(device, chunk)
-                delay(10L)
+                if (activeGeneration.get() == generation) {
+                    notifyDevice(device, chunk)
+                    delay(10L)
+                }
             }
         )
 
-    private suspend fun handleIncomingChunk(device: BluetoothDevice, rawChunk: ByteArray) {
+    private suspend fun handleIncomingChunk(generation: Long, device: BluetoothDevice, rawChunk: ByteArray) {
+        if (activeGeneration.get() != generation) return
         val addr = device.address
         val activeEntry = activeChannels[addr]
         if (activeEntry != null) {
@@ -292,7 +422,7 @@ class BleHeadunitGattServer(
                 }
                 return
             } catch (_: SecurityException) {
-                // Fall through ONLY if client initiated a fresh control handshake/auth message.
+                // Fall through ONLY if peer initiated a fresh control handshake/auth message.
             } catch (_: Exception) {
                 return
             }
@@ -312,23 +442,24 @@ class BleHeadunitGattServer(
         }
 
         when (envelope.type) {
-            MessageType.HANDSHAKE_INIT -> handleFirstTimePairingInit(device, envelope)
-            MessageType.PAIR_COMMIT -> handleFirstTimePairCommit(device, envelope)
-            MessageType.SESSION_AUTH_INIT -> handleSilentAuthInit(device, envelope)
-            MessageType.SESSION_AUTH_CONFIRM -> handleSilentAuthConfirm(device, envelope)
+            MessageType.HANDSHAKE_INIT -> handleFirstTimePairingInit(generation, device, envelope)
+            MessageType.PAIR_COMMIT -> handleFirstTimePairCommit(generation, device, envelope)
+            MessageType.SESSION_AUTH_INIT -> handleSilentAuthInit(generation, device, envelope)
+            MessageType.SESSION_AUTH_CONFIRM -> handleSilentAuthConfirm(generation, device, envelope)
             else -> {
-                // Reject unexpected unauthenticated data frames (fail-closed)
+                // Fail-closed: drop unauthenticated non-control frames
             }
         }
     }
 
-    private suspend fun handleFirstTimePairingInit(device: BluetoothDevice, envelope: WireEnvelope) {
+    private suspend fun handleFirstTimePairingInit(generation: Long, device: BluetoothDevice, envelope: WireEnvelope) {
+        if (activeGeneration.get() != generation) return
         val addr = device.address
         val pending = authServer.handleFirstPairInit(envelope)
         val decisionDeferred = CompletableDeferred<Boolean>()
         pendingPairs[addr] = pending to decisionDeferred
 
-        sendControlEnvelope(device, pending.respEnvelope)
+        sendControlEnvelope(generation, device, pending.respEnvelope)
         onStateChanged("首次配對請求：${pending.mobileDisplayName}（等待 SAS 驗證）")
 
         onPairingPending(
@@ -340,13 +471,14 @@ class BleHeadunitGattServer(
         }
     }
 
-    private suspend fun handleFirstTimePairCommit(device: BluetoothDevice, envelope: WireEnvelope) {
+    private suspend fun handleFirstTimePairCommit(generation: Long, device: BluetoothDevice, envelope: WireEnvelope) {
+        if (activeGeneration.get() != generation) return
         val addr = device.address
         val pairState = pendingPairs[addr] ?: return
         val (pending, decisionDeferred) = pairState
-        // Wait up to 45s for the headunit user to tap "Confirm" on the SAS dialog
         val approved = withTimeoutOrNull(45_000L) { decisionDeferred.await() } == true
         pendingPairs.remove(addr)
+        if (activeGeneration.get() != generation) return
 
         val (ok, ackOrReject) = authServer.verifyAndAckPairCommit(pending, envelope, approved)
         if (ok) {
@@ -364,15 +496,17 @@ class BleHeadunitGattServer(
                     masterPairKey = pending.material.masterPairKey
                 )
             )
-            activeChannels[addr] = pending.mobileIdentityId to createChannel(device, pending.material.initialSessionKeys)
+            activeChannels[addr] = pending.mobileIdentityId to createChannel(generation, device, pending.material.initialSessionKeys)
+            onLifecycleStateChanged(BleLinkUiState.CONNECTED, "paired_ok")
             onStateChanged("永久配對完成：${pending.mobileDisplayName}（之後將自動靜默重連）")
         } else {
             onStateChanged("配對已取消或驗證失敗（未保存信任）")
         }
-        sendControlEnvelope(device, ackOrReject)
+        sendControlEnvelope(generation, device, ackOrReject)
     }
 
-    private suspend fun handleSilentAuthInit(device: BluetoothDevice, envelope: WireEnvelope) {
+    private suspend fun handleSilentAuthInit(generation: Long, device: BluetoothDevice, envelope: WireEnvelope) {
+        if (activeGeneration.get() != generation) return
         val addr = device.address
         val (pending, respOrReject) = authServer.handleSilentAuthInit(envelope)
         if (pending != null) {
@@ -381,16 +515,18 @@ class BleHeadunitGattServer(
             activeChannels.remove(addr)
             onStateChanged("已拒絕未授權或金鑰不符之裝置連線")
         }
-        sendControlEnvelope(device, respOrReject)
+        sendControlEnvelope(generation, device, respOrReject)
     }
 
-    private fun handleSilentAuthConfirm(device: BluetoothDevice, envelope: WireEnvelope) {
+    private fun handleSilentAuthConfirm(generation: Long, device: BluetoothDevice, envelope: WireEnvelope) {
+        if (activeGeneration.get() != generation) return
         val addr = device.address
         val pending = pendingSilentAuths.remove(addr) ?: return
         when (val outcome = authServer.verifySilentAuthConfirm(pending, envelope)) {
             is SessionAuthOutcome.Authenticated -> {
                 peerStore.updateLastKnownAddress(outcome.peerIdentityId, addr)
-                activeChannels[addr] = outcome.peerIdentityId to createChannel(device, outcome.freshSessionKeys)
+                activeChannels[addr] = outcome.peerIdentityId to createChannel(generation, device, outcome.freshSessionKeys)
+                onLifecycleStateChanged(BleLinkUiState.CONNECTED, "silent_auth_ok")
                 onStateChanged("已自動靜默驗證：${outcome.peerDisplayName}（免 SAS，全新加密會話）")
             }
             is SessionAuthOutcome.Rejected -> {
@@ -400,9 +536,11 @@ class BleHeadunitGattServer(
         }
     }
 
-    private suspend fun sendControlEnvelope(device: BluetoothDevice, envelope: WireEnvelope) {
+    private suspend fun sendControlEnvelope(generation: Long, device: BluetoothDevice, envelope: WireEnvelope) {
+        if (activeGeneration.get() != generation) return
         val mtu = deviceMtus[device.address] ?: ProtocolConstants.MIN_BLE_ATT_PAYLOAD_BYTES
         for (chunk in FrameFragmenter.fragment(envelope.encode(), transferSeq.getAndIncrement(), mtu)) {
+            if (activeGeneration.get() != generation) return
             notifyDevice(device, chunk.encode())
             delay(12L)
         }
@@ -412,13 +550,16 @@ class BleHeadunitGattServer(
     private fun notifyDevice(device: BluetoothDevice, chunk: ByteArray) {
         val server = gattServer ?: return
         val tx = txCharacteristic ?: return
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            server.notifyCharacteristicChanged(device, tx, false, chunk)
-        } else {
-            @Suppress("DEPRECATION")
-            tx.value = chunk
-            @Suppress("DEPRECATION")
-            server.notifyCharacteristicChanged(device, tx, false)
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                server.notifyCharacteristicChanged(device, tx, false, chunk)
+            } else {
+                @Suppress("DEPRECATION")
+                tx.value = chunk
+                @Suppress("DEPRECATION")
+                server.notifyCharacteristicChanged(device, tx, false)
+            }
+        } catch (_: Exception) {
         }
     }
 }

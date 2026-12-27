@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.YuaNav.Base" parent="Theme.Material3.DayNight.NoActionBar">
+        <item name="colorPrimary">@color/yn_primary</item>
+        <item name="colorOnPrimary">@color/yn_on_primary</item>
+        <item name="colorPrimaryContainer">@color/yn_primary_container</item>
+        <item name="colorOnPrimaryContainer">@color/yn_on_primary_container</item>
+        <item name="colorSurface">@color/yn_surface</item>
+        <item name="colorOnSurface">@color/yn_text_primary</item>
+        <item name="colorOnSurfaceVariant">@color/yn_text_secondary</item>
+        <item name="colorOutline">@color/yn_stroke</item>
+        <item name="android:colorBackground">@color/yn_bg</item>
+        <item name="android:windowBackground">@color/yn_bg</item>
+        <item name="android:statusBarColor">@color/yn_bg</item>
+        <item name="android:navigationBarColor">@color/yn_bg</item>
+    </style>
+
+    <style name="Widget.YuaNav.Card" parent="Widget.Material3.CardView.Outlined">
+        <item name="cardBackgroundColor">@color/yn_surface</item>
+        <item name="strokeColor">@color/yn_stroke</item>
+        <item name="strokeWidth">@dimen/yn_stroke_width</item>
+        <item name="cardCornerRadius">@dimen/yn_card_radius</item>
+        <item name="cardElevation">0dp</item>
+    </style>
+
+    <style name="Widget.YuaNav.Card.Subtle" parent="Widget.Material3.CardView.Filled">
+        <item name="cardBackgroundColor">@color/yn_surface_subtle</item>
+        <item name="cardCornerRadius">@dimen/yn_card_radius</item>
+        <item name="cardElevation">0dp</item>
+    </style>
+
+    <style name="Widget.YuaNav.Button.Primary" parent="Widget.Material3.Button">
+        <item name="cornerRadius">@dimen/yn_button_radius</item>
+        <item name="backgroundTint">@color/yn_primary</item>
+        <item name="android:textColor">@color/yn_on_primary</item>
+        <item name="android:textAllCaps">false</item>
+        <item name="android:minHeight">@dimen/yn_touch_min_mobile</item>
+    </style>
+
+    <style name="Widget.YuaNav.Button.Tonal" parent="Widget.Material3.Button.TonalButton">
+        <item name="cornerRadius">@dimen/yn_button_radius</item>
+        <item name="backgroundTint">@color/yn_primary_container</item>
+        <item name="android:textColor">@color/yn_on_primary_container</item>
+        <item name="android:textAllCaps">false</item>
+        <item name="android:minHeight">@dimen/yn_touch_min_mobile</item>
+    </style>
+
+    <style name="Widget.YuaNav.Button.Outlined" parent="Widget.Material3.Button.OutlinedButton">
+        <item name="cornerRadius">@dimen/yn_button_radius</item>
+        <item name="strokeColor">@color/yn_stroke</item>
+        <item name="android:textColor">@color/yn_text_primary</item>
+        <item name="android:textAllCaps">false</item>
+        <item name="android:minHeight">@dimen/yn_touch_min_mobile</item>
+    </style>
+</resources>

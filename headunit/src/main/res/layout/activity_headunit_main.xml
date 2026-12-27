@@ -1,505 +1,961 @@
 <?xml version="1.0" encoding="utf-8"?>
-<androidx.constraintlayout.widget.ConstraintLayout
+<LinearLayout
     xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
     android:id="@+id/rootContainer"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="#0B121C"
-    android:keepScreenOn="true">
+    android:background="@color/yn_bg"
+    android:fitsSystemWindows="true"
+    android:keepScreenOn="true"
+    android:orientation="vertical">
 
-    <!-- Adjustable split guideline: default 65% left Map, 35% right Guidance Panel -->
-    <androidx.constraintlayout.widget.Guideline
-        android:id="@+id/guidelineSplit"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:orientation="vertical"
-        app:layout_constraintGuide_percent="0.65" />
+    <!-- Minimal Clean Automotive Top Strip -->
+    <LinearLayout
+        android:id="@+id/topAutomotiveBar"
+        android:layout_width="match_parent"
+        android:layout_height="56dp"
+        android:background="@color/yn_surface"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingHorizontal="16dp">
 
-    <!-- Left 65%: Native Hardware-Accelerated Vector Map Canvas (ZERO WebView) -->
-    <FrameLayout
-        android:id="@+id/mapContainer"
-        android:layout_width="0dp"
-        android:layout_height="0dp"
-        app:layout_constraintBottom_toBottomOf="parent"
-        app:layout_constraintEnd_toStartOf="@id/guidelineSplit"
-        app:layout_constraintStart_toStartOf="parent"
-        app:layout_constraintTop_toTopOf="parent">
+        <ImageView
+            android:layout_width="22dp"
+            android:layout_height="22dp"
+            android:layout_marginEnd="8dp"
+            android:contentDescription="@string/brand_title"
+            android:src="@drawable/ic_yn_navigation"
+            app:tint="@color/yn_primary" />
 
-        <com.yuanav.renderer.YuaNavMapView
-            android:id="@+id/mapView"
-            android:layout_width="match_parent"
-            android:layout_height="match_parent" />
-
-        <!-- Top-right compact status chips (GPS, Network, Transport) -->
-        <LinearLayout
+        <TextView
+            android:id="@+id/tvTopBrand"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_gravity="top|end"
-            android:layout_margin="10dp"
-            android:orientation="horizontal">
+            android:text="@string/brand_title"
+            android:textColor="@color/yn_text_primary"
+            android:textSize="18sp"
+            android:textStyle="bold" />
 
-            <TextView
-                android:id="@+id/tvGpsBadge"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginEnd="6dp"
-                android:background="#CC1E293B"
-                android:paddingHorizontal="8dp"
-                android:paddingVertical="4dp"
-                android:text="@string/gps_simulated"
-                android:textColor="#38BDF8"
-                android:textSize="12sp"
-                android:textStyle="bold" />
-
-            <TextView
-                android:id="@+id/tvNetBadge"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginEnd="6dp"
-                android:background="#CC1E293B"
-                android:paddingHorizontal="8dp"
-                android:paddingVertical="4dp"
-                android:text="@string/net_online"
-                android:textColor="#4ADE80"
-                android:textSize="12sp"
-                android:textStyle="bold" />
-
-            <TextView
-                android:id="@+id/tvTransportBadge"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:background="#CC1E293B"
-                android:paddingHorizontal="8dp"
-                android:paddingVertical="4dp"
-                android:text="BLE"
-                android:textColor="#E2E8F0"
-                android:textSize="12sp"
-                android:textStyle="bold" />
-        </LinearLayout>
-
-        <!-- Bottom-right automotive map controls (large high-contrast touch targets) -->
-        <LinearLayout
+        <TextView
+            android:id="@+id/tvModePill"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_gravity="bottom|end"
-            android:layout_margin="12dp"
-            android:orientation="vertical">
+            android:layout_marginStart="12dp"
+            android:background="@drawable/bg_yn_pill"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:paddingHorizontal="12dp"
+            android:paddingVertical="5dp"
+            android:text="@string/mode_idle"
+            android:textColor="@color/yn_status_neutral_fg"
+            android:textSize="12sp"
+            android:textStyle="bold" />
 
-            <com.google.android.material.button.MaterialButton
-                android:id="@+id/btnZoomIn"
-                style="@style/Widget.MaterialComponents.Button"
-                android:layout_width="52dp"
-                android:layout_height="48dp"
-                android:insetTop="0dp"
-                android:insetBottom="4dp"
-                android:text="+"
-                android:textSize="20sp"
-                app:backgroundTint="#CC1E293B" />
+        <View
+            android:layout_width="0dp"
+            android:layout_height="1dp"
+            android:layout_weight="1" />
 
-            <com.google.android.material.button.MaterialButton
-                android:id="@+id/btnZoomOut"
-                style="@style/Widget.MaterialComponents.Button"
-                android:layout_width="52dp"
-                android:layout_height="48dp"
-                android:insetTop="0dp"
-                android:insetBottom="4dp"
-                android:text="−"
-                android:textSize="20sp"
-                app:backgroundTint="#CC1E293B" />
+        <TextView
+            android:id="@+id/tvTransportBadge"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginEnd="10dp"
+            android:background="@drawable/bg_yn_pill"
+            android:maxLines="1"
+            android:paddingHorizontal="12dp"
+            android:paddingVertical="5dp"
+            android:text="@string/pill_ble_ready"
+            android:textColor="@color/yn_status_ok_fg"
+            android:textSize="12sp"
+            android:textStyle="bold" />
 
-            <com.google.android.material.button.MaterialButton
-                android:id="@+id/btnRecenter"
-                style="@style/Widget.MaterialComponents.Button"
-                android:layout_width="52dp"
-                android:layout_height="44dp"
-                android:insetTop="0dp"
-                android:insetBottom="0dp"
-                android:padding="2dp"
-                android:text="@string/btn_recenter"
-                android:textSize="11sp"
-                app:backgroundTint="#CC0369A1" />
-        </LinearLayout>
-    </FrameLayout>
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnDayNight"
+            style="@style/Widget.YuaNav.Button.Outlined"
+            android:layout_width="44dp"
+            android:layout_height="44dp"
+            android:layout_marginEnd="6dp"
+            android:contentDescription="@string/cd_toggle_theme"
+            android:insetTop="0dp"
+            android:insetBottom="0dp"
+            android:minHeight="44dp"
+            android:padding="0dp"
+            app:icon="@drawable/ic_yn_theme"
+            app:iconGravity="textStart"
+            app:iconPadding="0dp"
+            app:iconTint="@color/yn_text_primary" />
 
-    <!-- Divider line -->
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnCycleFont"
+            style="@style/Widget.YuaNav.Button.Outlined"
+            android:layout_width="wrap_content"
+            android:layout_height="44dp"
+            android:layout_marginEnd="6dp"
+            android:contentDescription="@string/cd_cycle_font"
+            android:insetTop="0dp"
+            android:insetBottom="0dp"
+            android:minHeight="44dp"
+            android:paddingHorizontal="10dp"
+            android:text="125%"
+            android:textSize="12sp" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnSplitRatio"
+            style="@style/Widget.YuaNav.Button.Outlined"
+            android:layout_width="wrap_content"
+            android:layout_height="44dp"
+            android:layout_marginEnd="6dp"
+            android:contentDescription="@string/cd_cycle_layout"
+            android:insetTop="0dp"
+            android:insetBottom="0dp"
+            android:minHeight="44dp"
+            android:paddingHorizontal="10dp"
+            android:text="65 / 35"
+            android:textSize="12sp" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnSettings"
+            style="@style/Widget.YuaNav.Button.Tonal"
+            android:layout_width="44dp"
+            android:layout_height="44dp"
+            android:contentDescription="@string/cd_open_settings"
+            android:insetTop="0dp"
+            android:insetBottom="0dp"
+            android:minHeight="44dp"
+            android:padding="0dp"
+            app:icon="@drawable/ic_yn_settings"
+            app:iconGravity="textStart"
+            app:iconPadding="0dp"
+            app:iconTint="@color/yn_on_primary_container" />
+    </LinearLayout>
+
     <View
-        android:id="@+id/panelDivider"
-        android:layout_width="2dp"
-        android:layout_height="0dp"
-        android:background="#1E293B"
-        app:layout_constraintBottom_toBottomOf="parent"
-        app:layout_constraintStart_toStartOf="@id/guidelineSplit"
-        app:layout_constraintTop_toTopOf="parent" />
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:background="@color/yn_divider" />
 
-    <!-- Right 35%: Strictly Ordered Automotive Navigation Guidance Panel -->
+    <!-- 1. CLEAN IDLE STANDBY DASHBOARD (Default startup: ZERO fake map) -->
     <ScrollView
-        android:id="@+id/guidanceScroll"
-        android:layout_width="0dp"
+        android:id="@+id/idleDashboardContainer"
+        android:layout_width="match_parent"
         android:layout_height="0dp"
-        android:background="#111B29"
-        android:fillViewport="true"
-        app:layout_constraintBottom_toBottomOf="parent"
-        app:layout_constraintEnd_toEndOf="parent"
-        app:layout_constraintStart_toEndOf="@id/panelDivider"
-        app:layout_constraintTop_toTopOf="parent">
+        android:layout_weight="1"
+        android:fillViewport="true">
 
         <LinearLayout
-            android:id="@+id/guidancePanel"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:orientation="vertical"
-            android:padding="12dp">
+            android:baselineAligned="false"
+            android:orientation="horizontal"
+            android:padding="20dp"
+            android:weightSum="10">
 
-            <!-- Permanent Simulation Disclosure Banner (visible ONLY when user explicitly selects Simulation) -->
-            <TextView
-                android:id="@+id/tvSimulationBanner"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginBottom="8dp"
-                android:background="#B91C1C"
-                android:gravity="center"
-                android:padding="6dp"
-                android:text="@string/simulation_banner"
-                android:textColor="#FFFFFF"
-                android:textSize="12sp"
-                android:textStyle="bold"
-                android:visibility="gone" />
-
-            <!-- Status / Degraded / Off-route warning banner -->
-            <TextView
-                android:id="@+id/tvStatusBanner"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginBottom="8dp"
-                android:background="#92400E"
-                android:padding="6dp"
-                android:textColor="#FEF3C7"
-                android:textSize="12sp"
-                android:visibility="gone" />
-
-            <!-- 1. 目前道路 (Current Road) -->
-            <LinearLayout
-                android:id="@+id/cardCurrentRoad"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginBottom="8dp"
-                android:background="#1A2636"
-                android:orientation="vertical"
-                android:padding="10dp">
-
-                <TextView
-                    android:id="@+id/tvCurrentRoadLabel"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="@string/label_current_road"
-                    android:textColor="#94A3B8"
-                    android:textSize="12sp" />
-
-                <TextView
-                    android:id="@+id/tvCurrentRoadValue"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:ellipsize="end"
-                    android:maxLines="2"
-                    android:text="@string/value_unknown"
-                    android:textColor="#F8FAFC"
-                    android:textSize="19sp"
-                    android:textStyle="bold" />
-            </LinearLayout>
-
-            <!-- 2. 下一個轉彎 (Next Turn: Large Arrow, Distance, Road Name) -->
-            <LinearLayout
-                android:id="@+id/cardNextTurn"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginBottom="8dp"
-                android:background="#0F2D46"
-                android:gravity="center_vertical"
-                android:orientation="horizontal"
-                android:padding="12dp">
-
-                <com.yuanav.headunit.ManeuverArrowView
-                    android:id="@+id/ivNextTurnArrow"
-                    android:layout_width="68dp"
-                    android:layout_height="68dp"
-                    android:layout_marginEnd="12dp" />
+            <!-- Left Column (60%): Ready for Share + Legitimate Mode Entry -->
+            <com.google.android.material.card.MaterialCardView
+                style="@style/Widget.YuaNav.Card"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_marginEnd="14dp"
+                android:layout_weight="6">
 
                 <LinearLayout
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:orientation="vertical">
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:orientation="vertical"
+                    android:padding="22dp">
+
+                    <com.google.android.material.card.MaterialCardView
+                        android:layout_width="52dp"
+                        android:layout_height="52dp"
+                        app:cardBackgroundColor="@color/yn_primary_container"
+                        app:cardCornerRadius="16dp"
+                        app:cardElevation="0dp"
+                        app:strokeWidth="0dp">
+
+                        <ImageView
+                            android:layout_width="28dp"
+                            android:layout_height="28dp"
+                            android:layout_gravity="center"
+                            android:contentDescription="@string/idle_hero_title"
+                            android:src="@drawable/ic_yn_navigation"
+                            app:tint="@color/yn_primary" />
+                    </com.google.android.material.card.MaterialCardView>
 
                     <TextView
-                        android:id="@+id/tvNextTurnLabel"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:text="@string/label_next_turn"
-                        android:textColor="#7DD3FC"
-                        android:textSize="12sp" />
-
-                    <TextView
-                        android:id="@+id/tvNextTurnDistance"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:text="@string/value_unknown"
-                        android:textColor="#FFFFFF"
-                        android:textSize="28sp"
-                        android:textStyle="bold" />
-
-                    <TextView
-                        android:id="@+id/tvNextTurnRoad"
+                        android:id="@+id/tvIdleHeroTitle"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:ellipsize="end"
-                        android:maxLines="2"
-                        android:text="@string/value_unknown"
-                        android:textColor="#E0F2FE"
-                        android:textSize="18sp"
+                        android:layout_marginTop="14dp"
+                        android:text="@string/idle_hero_title"
+                        android:textColor="@color/yn_text_primary"
+                        android:textSize="26sp"
                         android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/tvIdleHeroDesc"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp"
+                        android:text="@string/idle_hero_desc"
+                        android:textColor="@color/yn_text_secondary"
+                        android:textSize="15sp" />
+
+                    <View
+                        android:layout_width="match_parent"
+                        android:layout_height="0dp"
+                        android:layout_weight="1" />
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/btnIdleOpenCompanion"
+                        style="@style/Widget.YuaNav.Button.Primary"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="16dp"
+                        android:minHeight="@dimen/yn_touch_min_headunit"
+                        android:text="@string/btn_open_companion_mode"
+                        app:icon="@drawable/ic_yn_split"
+                        app:iconGravity="textStart"
+                        app:iconPadding="10dp" />
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/btnIdleOpenWebPreview"
+                        style="@style/Widget.YuaNav.Button.Tonal"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="10dp"
+                        android:minHeight="@dimen/yn_touch_min_headunit"
+                        android:text="@string/btn_open_web_preview"
+                        app:icon="@drawable/ic_yn_map"
+                        app:iconGravity="textStart"
+                        app:iconPadding="10dp" />
                 </LinearLayout>
-            </LinearLayout>
+            </com.google.android.material.card.MaterialCardView>
 
-            <!-- 3. 下下個轉彎 (Following Turn + Explicit Distance Basis) -->
+            <!-- Right Column (40%): Connection Card + Quick Settings + Dev Sim -->
             <LinearLayout
-                android:id="@+id/cardFollowingTurn"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginBottom="8dp"
-                android:background="#1A2636"
-                android:gravity="center_vertical"
-                android:orientation="horizontal"
-                android:padding="10dp">
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="4"
+                android:orientation="vertical">
 
-                <com.yuanav.headunit.ManeuverArrowView
-                    android:id="@+id/ivFollowingTurnArrow"
-                    android:layout_width="40dp"
-                    android:layout_height="40dp"
-                    android:layout_marginEnd="10dp" />
-
-                <LinearLayout
-                    android:layout_width="0dp"
+                <com.google.android.material.card.MaterialCardView
+                    style="@style/Widget.YuaNav.Card"
+                    android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:orientation="vertical">
+                    android:layout_marginBottom="14dp">
 
                     <LinearLayout
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:orientation="horizontal">
+                        android:orientation="vertical"
+                        android:padding="18dp">
 
                         <TextView
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
-                            android:text="@string/label_following_turn"
-                            android:textColor="#94A3B8"
-                            android:textSize="12sp" />
-
-                        <TextView
-                            android:id="@+id/tvFollowingDistanceBasis"
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:layout_marginStart="8dp"
-                            android:textColor="#38BDF8"
-                            android:textSize="12sp"
+                            android:text="@string/idle_connection_title"
+                            android:textColor="@color/yn_primary"
+                            android:textSize="13sp"
                             android:textStyle="bold" />
+
+                        <TextView
+                            android:id="@+id/tvIdlePairedSummary"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="8dp"
+                            android:textColor="@color/yn_text_primary"
+                            android:textSize="16sp"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:id="@+id/tvIdleTransportDetail"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="4dp"
+                            android:textColor="@color/yn_text_secondary"
+                            android:textSize="13sp" />
+
+                        <TextView
+                            android:id="@+id/tvIdleIdentityShort"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="6dp"
+                            android:textColor="@color/yn_text_tertiary"
+                            android:textSize="12sp" />
                     </LinearLayout>
+                </com.google.android.material.card.MaterialCardView>
 
-                    <TextView
-                        android:id="@+id/tvFollowingTurnRoad"
+                <com.google.android.material.card.MaterialCardView
+                    style="@style/Widget.YuaNav.Card"
+                    android:layout_width="match_parent"
+                    android:layout_height="0dp"
+                    android:layout_weight="1">
+
+                    <LinearLayout
                         android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:ellipsize="end"
-                        android:maxLines="2"
-                        android:text="@string/value_unknown"
-                        android:textColor="#E2E8F0"
-                        android:textSize="15sp"
-                        android:textStyle="bold" />
-                </LinearLayout>
-            </LinearLayout>
+                        android:layout_height="match_parent"
+                        android:orientation="vertical"
+                        android:padding="18dp">
 
-            <!-- 4. 剩餘時間 / 剩餘距離 / 預計抵達時間 (Time, Distance, ETA) -->
-            <LinearLayout
-                android:id="@+id/cardTripSummary"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginBottom="10dp"
-                android:background="#1A2636"
-                android:orientation="horizontal"
-                android:padding="10dp"
-                android:weightSum="3">
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="@string/idle_quick_appearance"
+                            android:textColor="@color/yn_primary"
+                            android:textSize="13sp"
+                            android:textStyle="bold" />
 
-                <LinearLayout
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:orientation="vertical">
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="12dp"
+                            android:orientation="horizontal"
+                            android:weightSum="2">
 
-                    <TextView
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:text="@string/label_remaining_time"
-                        android:textColor="#94A3B8"
-                        android:textSize="11sp" />
+                            <com.google.android.material.button.MaterialButton
+                                android:id="@+id/btnQuickLanguage"
+                                style="@style/Widget.YuaNav.Button.Outlined"
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_marginEnd="6dp"
+                                android:layout_weight="1"
+                                android:minHeight="48dp"
+                                android:text="@string/btn_quick_language"
+                                app:icon="@drawable/ic_yn_language"
+                                app:iconPadding="6dp" />
 
-                    <TextView
-                        android:id="@+id/tvRemainingTime"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:text="@string/value_unknown"
-                        android:textColor="#4ADE80"
-                        android:textSize="18sp"
-                        android:textStyle="bold" />
-                </LinearLayout>
+                            <com.google.android.material.button.MaterialButton
+                                android:id="@+id/btnQuickSettings"
+                                style="@style/Widget.YuaNav.Button.Outlined"
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_marginStart="6dp"
+                                android:layout_weight="1"
+                                android:minHeight="48dp"
+                                android:text="@string/btn_quick_settings"
+                                app:icon="@drawable/ic_yn_settings"
+                                app:iconPadding="6dp" />
+                        </LinearLayout>
 
-                <LinearLayout
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:orientation="vertical">
+                        <View
+                            android:layout_width="match_parent"
+                            android:layout_height="0dp"
+                            android:layout_weight="1" />
 
-                    <TextView
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:text="@string/label_remaining_distance"
-                        android:textColor="#94A3B8"
-                        android:textSize="11sp" />
-
-                    <TextView
-                        android:id="@+id/tvRemainingDistance"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:text="@string/value_unknown"
-                        android:textColor="#F8FAFC"
-                        android:textSize="18sp"
-                        android:textStyle="bold" />
-                </LinearLayout>
-
-                <LinearLayout
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:orientation="vertical">
-
-                    <TextView
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:text="@string/label_eta"
-                        android:textColor="#94A3B8"
-                        android:textSize="11sp" />
-
-                    <TextView
-                        android:id="@+id/tvEta"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:text="@string/value_unknown"
-                        android:textColor="#FACC15"
-                        android:textSize="18sp"
-                        android:textStyle="bold" />
-                </LinearLayout>
-            </LinearLayout>
-
-            <!-- Spacer -->
-            <View
-                android:layout_width="match_parent"
-                android:layout_height="0dp"
-                android:layout_weight="1" />
-
-            <!-- Quick Automotive Controls Row 1 -->
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginBottom="6dp"
-                android:orientation="horizontal"
-                android:weightSum="3">
-
-                <com.google.android.material.button.MaterialButton
-                    android:id="@+id/btnSimToggle"
-                    android:layout_width="0dp"
-                    android:layout_height="44dp"
-                    android:layout_marginEnd="4dp"
-                    android:layout_weight="1"
-                    android:insetTop="0dp"
-                    android:insetBottom="0dp"
-                    android:padding="4dp"
-                    android:text="@string/btn_sim_start"
-                    android:textSize="12sp"
-                    app:backgroundTint="#0369A1" />
-
-                <com.google.android.material.button.MaterialButton
-                    android:id="@+id/btnSplitRatio"
-                    android:layout_width="0dp"
-                    android:layout_height="44dp"
-                    android:layout_marginHorizontal="2dp"
-                    android:layout_weight="1"
-                    android:insetTop="0dp"
-                    android:insetBottom="0dp"
-                    android:padding="4dp"
-                    android:text="65/35"
-                    android:textSize="12sp"
-                    app:backgroundTint="#334155" />
-
-                <com.google.android.material.button.MaterialButton
-                    android:id="@+id/btnDayNight"
-                    android:layout_width="0dp"
-                    android:layout_height="44dp"
-                    android:layout_marginStart="4dp"
-                    android:layout_weight="1"
-                    android:insetTop="0dp"
-                    android:insetBottom="0dp"
-                    android:padding="4dp"
-                    android:text="@string/btn_day_night"
-                    android:textSize="12sp"
-                    app:backgroundTint="#334155" />
-            </LinearLayout>
-
-            <!-- Quick Automotive Controls Row 2 -->
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:orientation="horizontal"
-                android:weightSum="3">
-
-                <com.google.android.material.button.MaterialButton
-                    android:id="@+id/btnVoiceToggle"
-                    android:layout_width="0dp"
-                    android:layout_height="44dp"
-                    android:layout_marginEnd="4dp"
-                    android:layout_weight="1"
-                    android:insetTop="0dp"
-                    android:insetBottom="0dp"
-                    android:padding="4dp"
-                    android:text="@string/btn_voice_on"
-                    android:textSize="12sp"
-                    app:backgroundTint="#1E3A5F" />
-
-                <com.google.android.material.button.MaterialButton
-                    android:id="@+id/btnTestLink"
-                    android:layout_width="0dp"
-                    android:layout_height="44dp"
-                    android:layout_marginHorizontal="2dp"
-                    android:layout_weight="1"
-                    android:insetTop="0dp"
-                    android:insetBottom="0dp"
-                    android:padding="4dp"
-                    android:text="@string/btn_test_link"
-                    android:textSize="12sp"
-                    app:backgroundTint="#334155" />
-
-                <com.google.android.material.button.MaterialButton
-                    android:id="@+id/btnSettings"
-                    android:layout_width="0dp"
-                    android:layout_height="44dp"
-                    android:layout_marginStart="4dp"
-                    android:layout_weight="1"
-                    android:insetTop="0dp"
-                    android:insetBottom="0dp"
-                    android:padding="4dp"
-                    android:text="@string/btn_settings"
-                    android:textSize="12sp"
-                    app:backgroundTint="#475569" />
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/btnSimToggle"
+                            style="@style/Widget.Material3.Button.TextButton"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="8dp"
+                            android:text="@string/btn_open_sim_dev"
+                            android:textColor="@color/yn_text_secondary" />
+                    </LinearLayout>
+                </com.google.android.material.card.MaterialCardView>
             </LinearLayout>
         </LinearLayout>
     </ScrollView>
-</androidx.constraintlayout.widget.ConstraintLayout>
+
+    <!-- 2. ACTIVE WORKSPACE (Companion / Web Preview / Dev Simulation) -->
+    <androidx.constraintlayout.widget.ConstraintLayout
+        android:id="@+id/activeWorkspaceContainer"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:visibility="gone">
+
+        <androidx.constraintlayout.widget.Guideline
+            android:id="@+id/guidelineSplit"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            app:layout_constraintGuide_percent="0.65" />
+
+        <!-- Left Container: Companion Controls OR Isolated Google Maps WebView OR Dev Sim MapView -->
+        <FrameLayout
+            android:id="@+id/mapContainer"
+            android:layout_width="0dp"
+            android:layout_height="0dp"
+            app:layout_constraintBottom_toBottomOf="parent"
+            app:layout_constraintEnd_toStartOf="@id/guidelineSplit"
+            app:layout_constraintStart_toStartOf="parent"
+            app:layout_constraintTop_toTopOf="parent">
+
+            <!-- Mode A: Dev Simulation Native Canvas MapView (ONLY visible when Simulation selected) -->
+            <com.yuanav.renderer.YuaNavMapView
+                android:id="@+id/mapView"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:visibility="gone" />
+
+            <!-- Mode B: Isolated Google Maps WebView Preview Host (ONLY visible in Web Preview mode) -->
+            <LinearLayout
+                android:id="@+id/webPreviewContainer"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:orientation="vertical"
+                android:visibility="gone">
+
+                <!-- Honest non-dismissible mode disclosure strip -->
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:background="@color/yn_status_warn_bg"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal"
+                    android:paddingHorizontal="12dp"
+                    android:paddingVertical="6dp">
+
+                    <TextView
+                        android:id="@+id/tvWebPreviewBanner"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="@string/web_preview_banner"
+                        android:textColor="@color/yn_status_warn_fg"
+                        android:textSize="12sp"
+                        android:textStyle="bold" />
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/btnWebLayoutToggle"
+                        style="@style/Widget.YuaNav.Button.Outlined"
+                        android:layout_width="wrap_content"
+                        android:layout_height="36dp"
+                        android:layout_marginStart="6dp"
+                        android:minHeight="36dp"
+                        android:paddingHorizontal="10dp"
+                        android:text="@string/btn_web_desktop_toggle_desktop"
+                        android:textSize="11sp" />
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/btnWebReload"
+                        style="@style/Widget.YuaNav.Button.Outlined"
+                        android:layout_width="wrap_content"
+                        android:layout_height="36dp"
+                        android:layout_marginStart="6dp"
+                        android:minHeight="36dp"
+                        android:paddingHorizontal="10dp"
+                        android:text="@string/btn_web_reload"
+                        android:textSize="11sp" />
+                </LinearLayout>
+
+                <!-- Explicit external-jump notice bar (shown if Google Web attempts intent:// jump) -->
+                <LinearLayout
+                    android:id="@+id/webExternalJumpBar"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:background="@color/yn_primary_container"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal"
+                    android:paddingHorizontal="12dp"
+                    android:paddingVertical="6dp"
+                    android:visibility="gone">
+
+                    <TextView
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="@string/web_external_jump_banner"
+                        android:textColor="@color/yn_on_primary_container"
+                        android:textSize="12sp"
+                        android:textStyle="bold" />
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/btnWebOpenNativeMaps"
+                        style="@style/Widget.YuaNav.Button.Primary"
+                        android:layout_width="wrap_content"
+                        android:layout_height="38dp"
+                        android:minHeight="38dp"
+                        android:paddingHorizontal="12dp"
+                        android:text="@string/btn_web_open_native_maps"
+                        android:textSize="12sp" />
+                </LinearLayout>
+
+                <com.yuanav.navigation.web.GoogleMapsWebHostView
+                    android:id="@+id/webMapHost"
+                    android:layout_width="match_parent"
+                    android:layout_height="0dp"
+                    android:layout_weight="1" />
+            </LinearLayout>
+
+            <!-- Mode C: A3/A4 Same-Screen Companion Host Card -->
+            <ScrollView
+                android:id="@+id/companionHostContainer"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:fillViewport="true"
+                android:padding="18dp"
+                android:visibility="gone">
+
+                <com.google.android.material.card.MaterialCardView
+                    style="@style/Widget.YuaNav.Card"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content">
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="vertical"
+                        android:padding="20dp">
+
+                        <TextView
+                            android:id="@+id/tvCompanionTitle"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:text="@string/companion_card_title"
+                            android:textColor="@color/yn_text_primary"
+                            android:textSize="20sp"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:id="@+id/tvCompanionDesc"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="8dp"
+                            android:text="@string/companion_card_desc"
+                            android:textColor="@color/yn_text_secondary"
+                            android:textSize="14sp" />
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/btnLaunchSplitMaps"
+                            style="@style/Widget.YuaNav.Button.Primary"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="16dp"
+                            android:minHeight="@dimen/yn_touch_min_headunit"
+                            android:text="@string/btn_launch_split_maps"
+                            app:icon="@drawable/ic_yn_split"
+                            app:iconGravity="textStart"
+                            app:iconPadding="8dp" />
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/btnToggleOverlay"
+                            style="@style/Widget.YuaNav.Button.Tonal"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="10dp"
+                            android:minHeight="@dimen/yn_touch_min_headunit"
+                            android:text="@string/btn_toggle_overlay_on"
+                            app:icon="@drawable/ic_yn_font_size"
+                            app:iconGravity="textStart"
+                            app:iconPadding="8dp" />
+
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="10dp"
+                            android:orientation="horizontal"
+                            android:weightSum="2">
+
+                            <com.google.android.material.button.MaterialButton
+                                android:id="@+id/btnEnableNotifAccess"
+                                style="@style/Widget.YuaNav.Button.Outlined"
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_marginEnd="6dp"
+                                android:layout_weight="1"
+                                android:minHeight="48dp"
+                                android:text="@string/btn_enable_notif_access" />
+
+                            <com.google.android.material.button.MaterialButton
+                                android:id="@+id/btnLaunchMapsHandoff"
+                                style="@style/Widget.YuaNav.Button.Outlined"
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_marginStart="6dp"
+                                android:layout_weight="1"
+                                android:minHeight="48dp"
+                                android:text="@string/btn_launch_maps_handoff" />
+                        </LinearLayout>
+                    </LinearLayout>
+                </com.google.android.material.card.MaterialCardView>
+            </ScrollView>
+
+            <!-- Simulation Map Controls (visible ONLY during Simulation PoC) -->
+            <LinearLayout
+                android:id="@+id/simMapControls"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_gravity="bottom|end"
+                android:layout_margin="14dp"
+                android:orientation="vertical"
+                android:visibility="gone">
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnZoomIn"
+                    style="@style/Widget.YuaNav.Button.Tonal"
+                    android:layout_width="52dp"
+                    android:layout_height="48dp"
+                    android:layout_marginBottom="6dp"
+                    android:insetTop="0dp"
+                    android:insetBottom="0dp"
+                    android:minWidth="0dp"
+                    android:padding="0dp"
+                    android:text="+"
+                    android:textSize="22sp" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnZoomOut"
+                    style="@style/Widget.YuaNav.Button.Tonal"
+                    android:layout_width="52dp"
+                    android:layout_height="48dp"
+                    android:layout_marginBottom="6dp"
+                    android:insetTop="0dp"
+                    android:insetBottom="0dp"
+                    android:minWidth="0dp"
+                    android:padding="0dp"
+                    android:text="−"
+                    android:textSize="22sp" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnRecenter"
+                    style="@style/Widget.YuaNav.Button.Primary"
+                    android:layout_width="52dp"
+                    android:layout_height="44dp"
+                    android:insetTop="0dp"
+                    android:insetBottom="0dp"
+                    android:minWidth="0dp"
+                    android:padding="0dp"
+                    android:text="@string/btn_recenter"
+                    android:textSize="11sp" />
+            </LinearLayout>
+        </FrameLayout>
+
+        <View
+            android:id="@+id/panelDivider"
+            android:layout_width="1dp"
+            android:layout_height="0dp"
+            android:background="@color/yn_divider"
+            app:layout_constraintBottom_toBottomOf="parent"
+            app:layout_constraintStart_toStartOf="@id/guidelineSplit"
+            app:layout_constraintTop_toTopOf="parent" />
+
+        <!-- Right Panel: High-Contrast Large-Font Automotive Guidance Panel -->
+        <ScrollView
+            android:id="@+id/guidanceScroll"
+            android:layout_width="0dp"
+            android:layout_height="0dp"
+            android:background="@color/yn_bg"
+            android:fillViewport="true"
+            app:layout_constraintBottom_toBottomOf="parent"
+            app:layout_constraintEnd_toEndOf="parent"
+            app:layout_constraintStart_toEndOf="@id/panelDivider"
+            app:layout_constraintTop_toTopOf="parent">
+
+            <LinearLayout
+                android:id="@+id/guidancePanel"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:padding="14dp">
+
+                <!-- Permanent Red Simulation Disclosure Banner (Simulation ONLY) -->
+                <TextView
+                    android:id="@+id/tvSimulationBanner"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginBottom="10dp"
+                    android:background="@color/yn_sim_banner_bg"
+                    android:gravity="center"
+                    android:padding="8dp"
+                    android:text="@string/simulation_banner"
+                    android:textColor="@color/yn_sim_banner_fg"
+                    android:textSize="12sp"
+                    android:textStyle="bold"
+                    android:visibility="gone" />
+
+                <!-- Honest Status / Staleness Banner -->
+                <TextView
+                    android:id="@+id/tvStatusBanner"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginBottom="10dp"
+                    android:background="@color/yn_status_warn_bg"
+                    android:padding="8dp"
+                    android:textColor="@color/yn_status_warn_fg"
+                    android:textSize="12sp"
+                    android:visibility="gone" />
+
+                <!-- PRIORITY 1 HERO: Next Turn (Largest Arrow + Distance + Road Name) -->
+                <com.google.android.material.card.MaterialCardView
+                    android:id="@+id/cardNextTurn"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginBottom="10dp"
+                    app:cardBackgroundColor="@color/yn_nav_hero_bg"
+                    app:cardCornerRadius="@dimen/yn_card_radius"
+                    app:cardElevation="0dp"
+                    app:strokeWidth="0dp">
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal"
+                        android:padding="16dp">
+
+                        <com.yuanav.headunit.ManeuverArrowView
+                            android:id="@+id/ivNextTurnArrow"
+                            android:layout_width="68dp"
+                            android:layout_height="68dp"
+                            android:layout_marginEnd="14dp" />
+
+                        <LinearLayout
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:orientation="vertical">
+
+                            <TextView
+                                android:id="@+id/tvNextTurnLabel"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:text="@string/label_next_turn"
+                                android:textColor="@color/yn_nav_hero_sub"
+                                android:textSize="12sp"
+                                android:textStyle="bold" />
+
+                            <TextView
+                                android:id="@+id/tvNextTurnDistance"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:text="@string/value_unknown"
+                                android:textColor="@color/yn_nav_hero_fg"
+                                android:textSize="30sp"
+                                android:textStyle="bold" />
+
+                            <TextView
+                                android:id="@+id/tvNextTurnRoad"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:ellipsize="end"
+                                android:maxLines="2"
+                                android:text="@string/value_unknown"
+                                android:textColor="@color/yn_nav_hero_sub"
+                                android:textSize="19sp"
+                                android:textStyle="bold" />
+                        </LinearLayout>
+                    </LinearLayout>
+                </com.google.android.material.card.MaterialCardView>
+
+                <!-- PRIORITY 2: Remaining Time / Remaining Distance / ETA -->
+                <com.google.android.material.card.MaterialCardView
+                    android:id="@+id/cardTripSummary"
+                    style="@style/Widget.YuaNav.Card"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginBottom="10dp">
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="horizontal"
+                        android:padding="14dp"
+                        android:weightSum="3">
+
+                        <LinearLayout
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:orientation="vertical">
+
+                            <TextView
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:text="@string/label_remaining_time"
+                                android:textColor="@color/yn_text_secondary"
+                                android:textSize="11sp" />
+
+                            <TextView
+                                android:id="@+id/tvRemainingTime"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:ellipsize="end"
+                                android:maxLines="1"
+                                android:paddingEnd="4dp"
+                                android:text="@string/value_unknown"
+                                android:textColor="@color/yn_status_ok_fg"
+                                android:textSize="16sp"
+                                android:textStyle="bold" />
+                        </LinearLayout>
+
+                        <LinearLayout
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:orientation="vertical">
+
+                            <TextView
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:text="@string/label_remaining_distance"
+                                android:textColor="@color/yn_text_secondary"
+                                android:textSize="11sp" />
+
+                            <TextView
+                                android:id="@+id/tvRemainingDistance"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:ellipsize="end"
+                                android:maxLines="1"
+                                android:paddingEnd="4dp"
+                                android:text="@string/value_unknown"
+                                android:textColor="@color/yn_text_primary"
+                                android:textSize="16sp"
+                                android:textStyle="bold" />
+                        </LinearLayout>
+
+                        <LinearLayout
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:orientation="vertical">
+
+                            <TextView
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:text="@string/label_eta"
+                                android:textColor="@color/yn_text_secondary"
+                                android:textSize="11sp" />
+
+                            <TextView
+                                android:id="@+id/tvEta"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:ellipsize="end"
+                                android:maxLines="1"
+                                android:text="@string/value_unknown"
+                                android:textColor="@color/yn_primary"
+                                android:textSize="16sp"
+                                android:textStyle="bold" />
+                        </LinearLayout>
+                    </LinearLayout>
+                </com.google.android.material.card.MaterialCardView>
+
+                <!-- P2 Optional Card: Current Road (shown when trusted source provides it) -->
+                <com.google.android.material.card.MaterialCardView
+                    android:id="@+id/cardCurrentRoad"
+                    style="@style/Widget.YuaNav.Card"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginBottom="10dp">
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="vertical"
+                        android:padding="12dp">
+
+                        <TextView
+                            android:id="@+id/tvCurrentRoadLabel"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="@string/label_current_road"
+                            android:textColor="@color/yn_text_secondary"
+                            android:textSize="12sp" />
+
+                        <TextView
+                            android:id="@+id/tvCurrentRoadValue"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:ellipsize="end"
+                            android:maxLines="2"
+                            android:text="@string/value_unknown"
+                            android:textColor="@color/yn_text_primary"
+                            android:textSize="18sp"
+                            android:textStyle="bold" />
+                    </LinearLayout>
+                </com.google.android.material.card.MaterialCardView>
+
+                <!-- P2 Optional Card: Following Turn (shown when trusted source provides it) -->
+                <com.google.android.material.card.MaterialCardView
+                    android:id="@+id/cardFollowingTurn"
+                    style="@style/Widget.YuaNav.Card"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginBottom="12dp">
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal"
+                        android:padding="12dp">
+
+                        <com.yuanav.headunit.ManeuverArrowView
+                            android:id="@+id/ivFollowingTurnArrow"
+                            android:layout_width="38dp"
+                            android:layout_height="38dp"
+                            android:layout_marginEnd="10dp" />
+
+                        <LinearLayout
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:orientation="vertical">
+
+                            <LinearLayout
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:orientation="horizontal">
+
+                                <TextView
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:text="@string/label_following_turn"
+                                    android:textColor="@color/yn_text_secondary"
+                                    android:textSize="12sp" />
+
+                                <TextView
+                                    android:id="@+id/tvFollowingDistanceBasis"
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:layout_marginStart="8dp"
+                                    android:textColor="@color/yn_primary"
+                                    android:textSize="12sp"
+                                    android:textStyle="bold" />
+                            </LinearLayout>
+
+                            <TextView
+                                android:id="@+id/tvFollowingTurnRoad"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:ellipsize="end"
+                                android:maxLines="2"
+                                android:text="@string/value_unknown"
+                                android:textColor="@color/yn_text_primary"
+                                android:textSize="15sp"
+                                android:textStyle="bold" />
+                        </LinearLayout>
+                    </LinearLayout>
+                </com.google.android.material.card.MaterialCardView>
+
+                <View
+                    android:layout_width="match_parent"
+                    android:layout_height="0dp"
+                    android:layout_weight="1" />
+
+                <!-- Clean Safe Bottom Controls (>=54dp touch targets) -->
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnSimPauseResume"
+                    style="@style/Widget.YuaNav.Button.Tonal"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginBottom="8dp"
+                    android:minHeight="@dimen/yn_touch_min_headunit"
+                    android:text="@string/btn_sim_pause"
+                    android:visibility="gone" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnEndNavigation"
+                    style="@style/Widget.YuaNav.Button.Outlined"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:minHeight="@dimen/yn_touch_min_headunit"
+                    android:text="@string/btn_end_navigation" />
+            </LinearLayout>
+        </ScrollView>
+    </androidx.constraintlayout.widget.ConstraintLayout>
+</LinearLayout>

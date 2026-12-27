@@ -1,0 +1,159 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">YuaNav 车机端</string>
+    <string name="brand_title">YuaNav</string>
+    <string name="notification_companion_service_label">YuaNav Google Maps 导航辅助（非内置导航）</string>
+    <string name="notif_channel_service">YuaNav BLE 连接后台服务</string>
+    <string name="notif_channel_links">收到来自手机的目的地分享</string>
+    <string name="notif_service_running">YuaNav BLE v2 待命中（支持蓝牙开关自动恢复，不影响通话与音乐）</string>
+    <string name="incoming_link_title">收到手机 Google Maps 目的地</string>
+    <string name="lan_stopped">LAN 备用已停用</string>
+
+    <string name="cd_toggle_theme">切换日夜主题</string>
+    <string name="cd_cycle_font">切换字体大小</string>
+    <string name="cd_cycle_layout">切换分屏比例</string>
+    <string name="cd_open_settings">打开车机设置</string>
+    <string name="cd_back">返回</string>
+    <string name="cd_close_overlay">关闭悬浮辅助卡片</string>
+
+    <string name="mode_idle">待命中</string>
+    <string name="mode_companion">同屏导航辅助（原版 Google Maps）</string>
+    <string name="mode_companion_short">Google Maps 辅助</string>
+    <string name="mode_web_preview">Google Maps 网页预览（非实时逐向导航）</string>
+    <string name="mode_simulation">模拟导航（开发测试数据）</string>
+    <string name="simulation_banner">模拟导航（本地合成测试数据，非真实 GPS 导航）</string>
+
+    <string name="pill_bt_off">蓝牙已关闭</string>
+    <string name="pill_bt_recovering">蓝牙恢复中…</string>
+    <string name="pill_ble_ready">BLE v2 待命</string>
+    <string name="pill_ble_connected">已静默验证</string>
+    <string name="pill_perm_needed">需要蓝牙权限</string>
+    <string name="pill_ble_error">BLE 异常（可用 LAN）</string>
+
+    <string name="idle_hero_title">等待手机分享目的地</string>
+    <string name="idle_hero_desc">在手机原版 Google Maps 点击“分享 → 发送到 YuaNav 车机”，车机将通过 BLE 静默自动接收并使用自身 GPS 与网络导航。</string>
+    <string name="btn_open_companion_mode">同屏导航辅助（原版 Maps 分屏／大字悬浮）</string>
+    <string name="btn_open_web_preview">Google Maps 网页预览（可选实验）</string>
+    <string name="btn_open_sim_dev">开发测试：打开模拟导航 PoC</string>
+    <string name="idle_connection_title">连接与配对状态</string>
+    <string name="idle_paired_count_fmt">已永久配对 %1$d 部手机 · 蓝牙开关与重启免重配</string>
+    <string name="idle_identity_fmt">本机 Wire v2 标识：%1$s…</string>
+    <string name="idle_quick_appearance">快速外观与字体</string>
+    <string name="btn_quick_language">语言</string>
+    <string name="btn_quick_theme">主题</string>
+    <string name="btn_quick_font">字体</string>
+    <string name="btn_quick_settings">全部设置</string>
+
+    <string name="companion_card_title">同屏导航辅助（保留原版 Google Maps 完整导航）</string>
+    <string name="companion_card_desc">由于 Android 10+ 安全限制禁止普通应用跨 UID 嵌入原版 Google Maps Activity，以下提供合规且免费的同屏辅助方案，右侧与悬浮卡片可单独放大字体至 150%。</string>
+    <string name="btn_launch_split_maps">并排启动原版 Google Maps（分屏）</string>
+    <string name="btn_toggle_overlay_on">开启大字悬浮辅助卡片（前景 Maps 上方）</string>
+    <string name="btn_toggle_overlay_off">关闭大字悬浮辅助卡片</string>
+    <string name="btn_enable_notif_access">授权读取 Google Maps 导航通知</string>
+    <string name="btn_launch_maps_handoff">以原版 Google Maps 导航（跳转备用）</string>
+    <string name="companion_waiting_short">等待原版 Google Maps 开始导航…</string>
+    <string name="companion_waiting_meta">开启原版导航并授权通知访问后实时更新</string>
+    <string name="companion_stale_note">超过 45 秒未更新或已结束导航（不显示过期指令）</string>
+    <string name="msg_overlay_perm_needed">请授予“显示在其他应用上层”权限以启用大字悬浮辅助卡片（绝不遮挡 Google Maps 核心导航与署名）。</string>
+    <string name="msg_split_hint">提示：若当前未处于分屏模式，请在系统多任务栏将 YuaNav 拖入分屏，再点击并排启动原版 Google Maps。</string>
+
+    <string name="web_preview_banner">Google Maps 网页预览（可查看路线与步骤，非实时语音逐向导航；网页 textZoom 仅放大界面文字，不影响 WebGL 路名）</string>
+    <string name="web_external_jump_banner">检测到网页尝试跳转至原版 Google Maps 进行实时导航</string>
+    <string name="btn_web_open_native_maps">改用原版 Maps 导航</string>
+    <string name="btn_web_desktop_toggle_mobile">移动版</string>
+    <string name="btn_web_desktop_toggle_desktop">桌面版</string>
+    <string name="btn_web_reload">刷新</string>
+    <string name="web_geo_consent_title">允许 Google Maps 网页读取车机定位？</string>
+    <string name="web_geo_consent_body">仅授权官方来源 %1$s 读取本机 GPS 以显示当前位置与路线预览，绝不授权其他域名。</string>
+
+    <string name="label_next_turn">下一个转弯</string>
+    <string name="label_current_road">当前道路</string>
+    <string name="label_following_turn">下下个转弯</string>
+    <string name="label_remaining_time">剩余时间</string>
+    <string name="label_remaining_distance">剩余距离</string>
+    <string name="label_eta">预计抵达</string>
+    <string name="value_unknown">未知</string>
+    <string name="unit_m">米</string>
+    <string name="unit_km">公里</string>
+    <string name="unit_min">分</string>
+    <string name="basis_from_next_turn">转弯后</string>
+    <string name="basis_from_vehicle">距车身</string>
+    <string name="btn_end_navigation">结束并返回待命</string>
+    <string name="btn_sim_pause">暂停模拟</string>
+    <string name="btn_sim_resume">继续模拟</string>
+    <string name="btn_recenter">居中</string>
+
+    <string name="dest_dialog_title">收到来自手机的目的地</string>
+    <string name="dest_dialog_replace_title">导航进行中：是否替换目的地？</string>
+    <string name="dest_dialog_body_fmt">目的地：%1$s\n坐标：%2$s\n\n请选择车机展示方式（车机使用自身 GPS 与网络，手机熄屏或断线不影响导航）：</string>
+    <string name="btn_dest_split_companion">同屏辅助／并排原版 Maps</string>
+    <string name="btn_dest_native_maps">原版 Google Maps 导航</string>
+    <string name="btn_dest_web_preview">网页预览（实验）</string>
+    <string name="btn_dest_keep_current">保留当前导航</string>
+    <string name="msg_maps_not_installed">此设备未安装原版 Google Maps，已改用安全网页预览打开。</string>
+    <string name="pair_req_title">首次永久配对确认（6 位安全码）</string>
+    <string name="pair_req_body_fmt">手机：%1$s\n\n请核对手机屏幕显示相同 6 位安全码：\n\n        %2$s\n\n批准后将加密保存信任密钥，之后开关蓝牙、重启应用或重启设备均免再确认。</string>
+    <string name="btn_pair_approve">一致，永久授权</string>
+    <string name="btn_pair_reject">拒绝</string>
+
+    <string name="settings_title">车机设置</string>
+    <string name="settings_group_appearance">语言、主题与字体</string>
+    <string name="settings_group_navigation">导航界面与版面</string>
+    <string name="settings_group_connection">连接、配对与诊断</string>
+    <string name="settings_group_updates">版本更新与关于</string>
+    <string name="pref_language">应用语言（独立于系统）</string>
+    <string name="pref_theme">日夜主题外观</string>
+    <string name="pref_ui_font">YuaNav 常规界面字体</string>
+    <string name="pref_panel_font" formatted="false">导航信息面板字体（100% / 125% / 150%）</string>
+    <string name="pref_web_zoom">Google Maps 网页界面文字缩放（仅限 HTML UI）</string>
+    <string name="pref_web_zoom_note">注：可放大网页步骤与按钮；WebGL 地图道路标签由 Google 控制无法单独放大。</string>
+    <string name="pref_split_layout">横向地图与面板比例</string>
+    <string name="pref_reset_defaults">一键恢复默认设置</string>
+    <string name="pref_manage_peers">管理已永久配对手机</string>
+    <string name="pref_lan_fallback">LAN 局域网备用（非 BLE）</string>
+    <string name="pref_embedding_poc">运行本地 Google Maps 嵌入实测探针（A1–A4）</string>
+    <string name="pref_diagnostics">系统、BLE 与许可诊断信息</string>
+    <string name="pref_check_update">检查 Private GitHub 版本更新</string>
+    <string name="msg_update_blocked_nav">行驶／导航进行中已自动屏蔽更新提示，请结束导航后再检查更新。</string>
+    <string name="lang_system">跟随系统</string>
+    <string name="lang_zh_tw">繁體中文（台灣）</string>
+    <string name="lang_zh_cn">简体中文</string>
+    <string name="lang_en">English</string>
+    <string name="theme_system">跟随系统</string>
+    <string name="theme_light">浅色（日间）</string>
+    <string name="theme_dark">深色（夜间低眩光）</string>
+    <string name="font_standard">标准（100%）</string>
+    <string name="font_large">大（125%）</string>
+    <string name="font_xlarge">特大（150%）</string>
+    <string name="layout_65_35" formatted="false">标准 65% 地图 / 35% 面板</string>
+    <string name="layout_60_40" formatted="false">大面板 60% 地图 / 40% 面板</string>
+    <string name="layout_70_30" formatted="false">宽地图 70% 地图 / 30% 面板</string>
+    <string name="layout_fullscreen">全屏地图（隐藏面板）</string>
+    <string name="msg_defaults_restored">已恢复所有默认外观与版面设置</string>
+    <string name="msg_no_paired_phones">当前尚未配对任何手机</string>
+
+    <string name="updater_title_fmt">YuaNav 车机更新（当前 %1$s）</string>
+    <string name="updater_check_now">立即检查 Private GitHub 更新</string>
+    <string name="updater_switch_channel_fmt">更新频道：%1$s</string>
+    <string name="updater_channel_beta">Beta（含测试版）</string>
+    <string name="updater_channel_stable">Stable（仅正式版）</string>
+    <string name="updater_set_pat_fmt">设置只读 GitHub PAT（%1$s）</string>
+    <string name="updater_pat_saved">已加密保存</string>
+    <string name="updater_pat_empty">未设置</string>
+    <string name="updater_clear_pat">撤销并清除 PAT</string>
+    <string name="updater_open_manual">手动打开 Private Releases 页面</string>
+    <string name="updater_pat_title">设置最小权限只读 PAT</string>
+    <string name="updater_pat_desc">仅需 hmy0901/YuaNav Contents:Read 只读权限，使用 Android Keystore 加密保存。</string>
+    <string name="updater_pat_hint">github_pat_...（仅需 Contents:Read）</string>
+    <string name="btn_save_encrypted">加密保存</string>
+    <string name="msg_pat_saved">已加密保存 PAT</string>
+    <string name="msg_pat_cleared">已撤销并清除 PAT</string>
+    <string name="msg_up_to_date_fmt">当前已是最新版本（%1$s）</string>
+    <string name="updater_auth_title">需要 Private 仓库授权</string>
+    <string name="btn_manual_download">手动下载</string>
+    <string name="updater_found_title_fmt">发现新版本 %1$s</string>
+    <string name="updater_preview_badge">【测试版预览 / Prerelease】\n</string>
+    <string name="updater_found_desc_fmt">%1$s%2$s\n文件：%3$s\n\n验证 SHA-256、包名与签名后通过官方安装器原地升级并保留配对。</string>
+    <string name="btn_download_verify">下载并验证</string>
+    <string name="updater_blocked_title">更新被安全校验拦截</string>
+</resources>

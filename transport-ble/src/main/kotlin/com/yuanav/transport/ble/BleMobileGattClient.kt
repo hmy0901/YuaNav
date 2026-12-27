@@ -55,6 +55,7 @@ data class DiscoveredBleHeadunit(
 
 sealed class BleSendOutcome {
     data class Delivered(val ack: AckPayload, val attempts: Int, val elapsedMs: Long) : BleSendOutcome()
+    data class BluetoothOff(val reason: String) : BleSendOutcome()
     data class RePairRequired(val reason: String) : BleSendOutcome()
     data class HeadunitUnreachable(val reason: String) : BleSendOutcome()
     data class Failed(val reason: String) : BleSendOutcome()
@@ -68,15 +69,16 @@ data class FirstPairPrompt(
 )
 
 /**
- * Mobile BLE GATT Central client (Wire Protocol v2).
+ * Mobile BLE GATT Central client (Wire Protocol v2 + alpha.3 radio off/on resilience).
  *
- * Fixes all alpha.1 real-device Samsung S25 Ultra / Tab S9 issues:
- * - Serialized GATT operations: connect -> requestMtu -> onMtuChanged -> discoverServices -> CCCD.
- * - Serialized characteristic writes awaiting onCharacteristicWrite() callback (eliminates busy drops).
- * - RPA-rotation-proof auto-discovery by 6-byte SHA-256 identityHint in ScanResponse manufacturer data.
- * - Silent mutual authentication (SESSION_AUTH_INIT/RESP/CONFIRM) with brand-new forward-secret
- *   SessionKeys per reconnect — ZERO repeated 6-digit SAS dialogs.
- * - Strict fail-closed rejection; never calls createBond() or touches HFP/A2DP/AVRCP.
+ * Key alpha.3 fixes for S25 Ultra / Tab S9 Bluetooth OFF -> ON failure:
+ * - Monotonic [gattGeneration] guards every BluetoothGattCallback and ScanCallback so stale
+ *   post-toggle callbacks (status 133/19/22) can NEVER poison or close a newly recovered connection.
+ * - Cleanly resets [controlReassembler], pending deferreds, and ephemeral GATT handles upon
+ *   BluetoothAdapter TURNING_OFF / OFF WITHOUT touching persisted long-term trust in [peerStore].
+ * - Prioritizes fresh RPA-immune 6-byte ScanResponse hint discovery with bounded backoff (3 rounds)
+ *   instead of stalling 8s on pre-toggle rotated MACs.
+ * - Detects Bluetooth OFF immediately and exposes structured [BleRadioState] lifecycle events.
  */
 class BleMobileGattClient(
     private val context: Context,
@@ -89,30 +91,64 @@ class BleMobileGattClient(
     private val writeMutex = Mutex()
     private val opMutex = Mutex()
 
+    private val gattGeneration = AtomicLong(0L)
+    @Volatile
     private var activeGatt: BluetoothGatt? = null
+    @Volatile
     private var activePeerIdentityId: String? = null
+    @Volatile
     private var rxChar: BluetoothGattCharacteristic? = null
+    @Volatile
     private var infoChar: BluetoothGattCharacteristic? = null
+    @Volatile
     private var usableMtu: Int = ProtocolConstants.MIN_BLE_ATT_PAYLOAD_BYTES
+    @Volatile
     private var connectedReadyDeferred: CompletableDeferred<Boolean>? = null
+    @Volatile
     private var mtuSettledDeferred: CompletableDeferred<Int>? = null
+    @Volatile
     private var writeDoneDeferred: CompletableDeferred<Int>? = null
+    @Volatile
     private var controlRespDeferred: CompletableDeferred<WireEnvelope>? = null
+    @Volatile
     private var activeChannel: ReliableEncryptedChannel? = null
-    private val controlReassembler = ChunkReassembler()
+    @Volatile
+    private var controlReassembler: ChunkReassembler = ChunkReassembler()
     private val transferSeq = AtomicInteger(1)
     private val msgIdSeq = AtomicLong(System.currentTimeMillis() and 0x7FFFFFFFL)
+    @Volatile
     private var activeScanCallback: ScanCallback? = null
+
+    fun isBluetoothEnabled(): Boolean {
+        val btManager = context.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager
+        return btManager?.adapter?.isEnabled == true
+    }
+
+    /**
+     * Called immediately when BluetoothAdapter transitions to TURNING_OFF / OFF.
+     * Drops only ephemeral runtime handles while preserving all long-term Keystore pairing trust.
+     */
+    fun onBluetoothRadioOff() {
+        gattGeneration.incrementAndGet()
+        stopScan()
+        disconnect()
+    }
 
     @SuppressLint("MissingPermission")
     fun startScan(onFound: (DiscoveredBleHeadunit) -> Unit, onError: (String) -> Unit) {
         val btManager = context.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager
-        val scanner = btManager?.adapter?.bluetoothLeScanner
+        val adapter = btManager?.adapter
+        if (adapter == null || !adapter.isEnabled) {
+            onError("藍牙已關閉或裝置不支援 BLE 掃描")
+            return
+        }
+        val scanner = adapter.bluetoothLeScanner
         if (scanner == null) {
-            onError("藍牙未開啟或裝置不支援 BLE 掃描")
+            onError("BLE 掃描器尚未就緒，請稍候再試")
             return
         }
         stopScan()
+        val scanGen = gattGeneration.get()
         val filter = ScanFilter.Builder()
             .setServiceUuid(ParcelUuid(BleProtocolUuids.SERVICE_UUID))
             .build()
@@ -121,13 +157,14 @@ class BleMobileGattClient(
             .build()
         val cb = object : ScanCallback() {
             override fun onScanResult(callbackType: Int, result: ScanResult) {
+                if (gattGeneration.get() != scanGen) return
                 val dev = result.device ?: return
                 val mfg = result.scanRecord?.getManufacturerSpecificData(BleHeadunitGattServer.MANUFACTURER_ID_YUANAV)
                 val hintHex = mfg?.takeIf { it.size == 6 }?.let { ProtocolCrypto.bytesToHex(it) }
                 onFound(
                     DiscoveredBleHeadunit(
                         address = dev.address,
-                        name = dev.name ?: "YuaNav 車機 (${hintHex?.take(6) ?: dev.address.takeLast(5)})",
+                        name = dev.name ?: "YuaNav (${hintHex?.take(6) ?: dev.address.takeLast(5)})",
                         rssi = result.rssi,
                         identityHintHex = hintHex,
                         device = dev
@@ -136,38 +173,46 @@ class BleMobileGattClient(
             }
 
             override fun onScanFailed(errorCode: Int) {
+                if (gattGeneration.get() != scanGen) return
                 onError("BLE 掃描失敗 (code=$errorCode)")
             }
         }
         activeScanCallback = cb
-        scanner.startScan(listOf(filter), settings, cb)
+        try {
+            scanner.startScan(listOf(filter), settings, cb)
+        } catch (e: Exception) {
+            activeScanCallback = null
+            onError("無法啟動 BLE 掃描：${e.message}")
+        }
     }
 
     @SuppressLint("MissingPermission")
     fun stopScan() {
         val cb = activeScanCallback ?: return
+        activeScanCallback = null
         val btManager = context.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager
         try {
             btManager?.adapter?.bluetoothLeScanner?.stopScan(cb)
         } catch (_: Exception) {
         }
-        activeScanCallback = null
     }
 
     /**
      * Bounded BLE scan locating a permanently paired headunit across BLE RPA MAC rotations
-     * via its privacy-safe 6-byte SHA-256 identityHint.
+     * (including immediately after Bluetooth radio OFF -> ON) via its 6-byte SHA-256 identityHint.
      */
     @SuppressLint("MissingPermission")
     suspend fun scanForTrustedHeadunit(
         peer: TrustedPeerRecord,
-        timeoutMs: Long = 5_000L
+        timeoutMs: Long = 4_500L
     ): String? {
         val btManager = context.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager
-        val scanner = btManager?.adapter?.bluetoothLeScanner ?: return null
+        val adapter = btManager?.adapter
+        if (adapter == null || !adapter.isEnabled) return null
+        val scanner = adapter.bluetoothLeScanner ?: return null
+
         val foundDeferred = CompletableDeferred<String>()
         var fallbackCandidate: String? = null
-
         val filter = ScanFilter.Builder()
             .setServiceUuid(ParcelUuid(BleProtocolUuids.SERVICE_UUID))
             .build()
@@ -183,8 +228,8 @@ class BleMobileGattClient(
                 if (hintHex != null && hintHex.equals(peer.identityHintHex, ignoreCase = true)) {
                     foundDeferred.complete(dev.address)
                 } else if (hintHex == null && fallbackCandidate == null) {
-                    // Fallback if an Android 10 headunit MCU drops scanResponse manufacturer data;
-                    // identity will still be cryptographically verified during SESSION_AUTH!
+                    // Fallback when a headunit MCU drops scanResponse manufacturer data;
+                    // identity is ALWAYS cryptographically verified during SESSION_AUTH!
                     fallbackCandidate = dev.address
                 }
             }
@@ -194,6 +239,8 @@ class BleMobileGattClient(
             scanner.startScan(listOf(filter), settings, cb)
             val matched = withTimeoutOrNull(timeoutMs) { foundDeferred.await() }
             return matched ?: fallbackCandidate
+        } catch (_: Exception) {
+            return null
         } finally {
             try {
                 scanner.stopScan(cb)
@@ -203,31 +250,46 @@ class BleMobileGattClient(
     }
 
     @SuppressLint("MissingPermission")
-    suspend fun connectGattRaw(address: String, timeoutMs: Long = 10_000L): Boolean {
+    suspend fun connectGattRaw(address: String, timeoutMs: Long = 8_000L): Boolean {
         disconnect()
         val btManager = context.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager
             ?: return false
-        val device = btManager.adapter?.getRemoteDevice(address) ?: return false
+        val adapter = btManager.adapter
+        if (adapter == null || !adapter.isEnabled) return false
+        val device = try {
+            adapter.getRemoteDevice(address)
+        } catch (_: IllegalArgumentException) {
+            return false
+        } ?: return false
 
+        val gen = gattGeneration.incrementAndGet()
+        controlReassembler = ChunkReassembler()
         val ready = CompletableDeferred<Boolean>()
         val mtuDef = CompletableDeferred<Int>()
         connectedReadyDeferred = ready
         mtuSettledDeferred = mtuDef
         usableMtu = ProtocolConstants.MIN_BLE_ATT_PAYLOAD_BYTES
 
-        activeGatt = device.connectGatt(context, false, gattCallback, BluetoothDevice.TRANSPORT_LE)
-        return withTimeoutOrNull(timeoutMs) { ready.await() } == true
+        val gatt = try {
+            device.connectGatt(context, false, createGattCallback(gen), BluetoothDevice.TRANSPORT_LE)
+        } catch (_: Exception) {
+            return false
+        } ?: return false
+        activeGatt = gatt
+
+        val ok = withTimeoutOrNull(timeoutMs) { ready.await() } == true
+        if (!ok && gattGeneration.get() == gen) {
+            disconnect()
+        }
+        return ok
     }
 
-    /**
-     * First-time pairing only: performs ECDH P-256 handshake, surfaces 6-digit SAS to user,
-     * and upon confirmation sends PAIR_COMMIT + verifies PAIR_COMMIT_ACK before saving trust.
-     */
     suspend fun initiateFirstTimePairing(
         address: String,
         fallbackName: String,
         timeoutMs: Long = 10_000L
     ): FirstPairPrompt? = opMutex.withLock {
+        if (!isBluetoothEnabled()) return@withLock null
         if (!connectGattRaw(address)) return@withLock null
         val pending = authClient.startFirstTimePairing(msgIdSeq.incrementAndGet())
         val respEnv = sendControlAndAwaitResponse(pending.initEnvelope, timeoutMs) ?: return@withLock null
@@ -273,8 +335,9 @@ class BleMobileGattClient(
     }
 
     /**
-     * Automatically locates a permanently trusted headunit (handling BLE RPA rotation),
-     * performs silent mutual authentication (ZERO SAS prompt), and delivers [payload] reliably.
+     * Automatically locates a permanently trusted headunit (resilient to BLE RPA rotation AND
+     * Bluetooth radio OFF -> ON), performs silent mutual authentication (ZERO SAS prompt), and
+     * delivers [payload] reliably with ACK confirmation.
      */
     suspend fun sendShareLinkToTrustedPeer(
         peer: TrustedPeerRecord,
@@ -282,35 +345,55 @@ class BleMobileGattClient(
         onProgress: (String) -> Unit = {}
     ): BleSendOutcome = opMutex.withLock {
         val startMs = System.currentTimeMillis()
+        if (!isBluetoothEnabled()) {
+            disconnect()
+            return@withLock BleSendOutcome.BluetoothOff("藍牙已關閉，已加入待傳佇列並將於藍牙開啟後自動恢復")
+        }
 
-        // Fast path: reuse live authenticated session if already connected to the exact same trusted headunit
-        if (activeGatt != null && activePeerIdentityId == peer.peerIdentityId && activeChannel != null) {
+        // Fast path: reuse live authenticated session only if radio is still ON and session valid
+        val liveChannel = activeChannel
+        if (activeGatt != null && activePeerIdentityId == peer.peerIdentityId && liveChannel != null) {
             onProgress("使用既有加密連線傳送中...")
-            val fastRes = activeChannel!!.sendShareLink(payload)
+            val fastRes = try {
+                liveChannel.sendShareLink(payload)
+            } catch (_: Exception) {
+                SendResult.Failed("既有會話已失效，改以靜默重連")
+            }
             if (fastRes is SendResult.Acked) {
                 return@withLock BleSendOutcome.Delivered(fastRes.ack, fastRes.attempts, System.currentTimeMillis() - startMs)
             }
-            // Connection went stale — tear down and fall through to bounded silent reconnect
             disconnect()
         }
 
-        // Bounded discovery & silent reconnect with exponential backoff (max 2 attempts)
-        val scanTimeouts = listOf(4_500L, 6_000L)
+        // Bounded discovery & silent reconnect with exponential backoff (handles staggered dual-side BT ON)
+        val scanTimeouts = listOf(3_800L, 5_000L, 5_500L)
         var lastError = "無法掃描到已配對車機"
         for ((attemptIdx, scanMs) in scanTimeouts.withIndex()) {
-            onProgress(if (attemptIdx == 0) "正在搜尋已配對車機 ${peer.displayName}..." else "重新搜尋車機 (${attemptIdx + 1}/${scanTimeouts.size})...")
-            val resolvedAddress = scanForTrustedHeadunit(peer, scanMs)
-                ?: peer.lastKnownAddress.takeIf { it.isNotBlank() && attemptIdx == 0 }
+            if (!isBluetoothEnabled()) {
+                disconnect()
+                return@withLock BleSendOutcome.BluetoothOff("傳送中藍牙已關閉")
+            }
+            onProgress(
+                if (attemptIdx == 0) "正在搜尋已配對車機 ${peer.displayName}..."
+                else "重新搜尋車機 (${attemptIdx + 1}/${scanTimeouts.size})..."
+            )
+
+            // Always prefer fresh ScanResponse hint discovery (avoids 8s hang on stale rotated RPA MAC)
+            val scannedAddr = scanForTrustedHeadunit(peer, scanMs)
+            val resolvedAddress = scannedAddr
+                ?: peer.lastKnownAddress.takeIf { it.isNotBlank() && attemptIdx == scanTimeouts.lastIndex }
+
             if (resolvedAddress == null) {
-                lastError = "未在藍牙範圍內偵測到「${peer.displayName}」，請確認車機已開啟 YuaNav"
-                delay(400L * (attemptIdx + 1))
+                lastError = "未偵測到「${peer.displayName}」廣播，請確認車機藍牙與 YuaNav 已開啟"
+                delay(550L * (attemptIdx + 1))
                 continue
             }
 
+            val connectTimeout = if (scannedAddr != null) 8_000L else 3_500L
             onProgress("連線中並進行靜默雙向驗證（免六位數配對）...")
-            if (!connectGattRaw(resolvedAddress, 8_000L)) {
-                lastError = "BLE GATT 連線逾時（位址可能剛輪換），準備重試"
-                delay(400L * (attemptIdx + 1))
+            if (!connectGattRaw(resolvedAddress, connectTimeout)) {
+                lastError = "BLE GATT 連線逾時（位址或廣播可能剛恢復），準備重試"
+                delay(500L * (attemptIdx + 1))
                 continue
             }
 
@@ -319,7 +402,7 @@ class BleMobileGattClient(
             if (respEnv == null) {
                 disconnect()
                 lastError = "車機驗證回應逾時"
-                delay(400L * (attemptIdx + 1))
+                delay(500L * (attemptIdx + 1))
                 continue
             }
 
@@ -336,7 +419,7 @@ class BleMobileGattClient(
                 is SessionAuthOutcome.Authenticated -> {
                     if (confirmEnv != null) {
                         sendControlOnly(confirmEnv)
-                        delay(40L) // allow headunit to install fresh session keys before first encrypted frame
+                        delay(45L)
                     }
                     peerStore.updateLastKnownAddress(peer.peerIdentityId, resolvedAddress)
                     activePeerIdentityId = peer.peerIdentityId
@@ -344,7 +427,11 @@ class BleMobileGattClient(
                     activeChannel = freshChannel
 
                     onProgress("已驗證！正在加密傳送原始連結...")
-                    val sendRes = freshChannel.sendShareLink(payload)
+                    val sendRes = try {
+                        freshChannel.sendShareLink(payload)
+                    } catch (e: Exception) {
+                        SendResult.Failed(e.message ?: "傳輸中斷")
+                    }
                     return@withLock when (sendRes) {
                         is SendResult.Acked -> BleSendOutcome.Delivered(
                             sendRes.ack,
@@ -368,18 +455,29 @@ class BleMobileGattClient(
 
     @SuppressLint("MissingPermission")
     fun disconnect() {
-        try {
-            activeGatt?.disconnect()
-            activeGatt?.close()
-        } catch (_: Exception) {
-        }
+        gattGeneration.incrementAndGet()
+        val gattToClose = activeGatt
         activeGatt = null
         activePeerIdentityId = null
         rxChar = null
         infoChar = null
         activeChannel = null
+        controlReassembler = ChunkReassembler()
+
+        connectedReadyDeferred?.complete(false)
+        connectedReadyDeferred = null
+        mtuSettledDeferred?.complete(ProtocolConstants.MIN_BLE_ATT_PAYLOAD_BYTES)
+        mtuSettledDeferred = null
         writeDoneDeferred?.complete(BluetoothGatt.GATT_FAILURE)
         writeDoneDeferred = null
+        controlRespDeferred?.cancel()
+        controlRespDeferred = null
+
+        try {
+            gattToClose?.disconnect()
+            gattToClose?.close()
+        } catch (_: Exception) {
+        }
     }
 
     private fun createChannel(keys: SessionKeys): ReliableEncryptedChannel =
@@ -400,7 +498,12 @@ class BleMobileGattClient(
     private suspend fun sendControlAndAwaitResponse(envelope: WireEnvelope, timeoutMs: Long): WireEnvelope? {
         val deferred = CompletableDeferred<WireEnvelope>()
         controlRespDeferred = deferred
-        sendControlOnly(envelope)
+        try {
+            sendControlOnly(envelope)
+        } catch (_: Exception) {
+            controlRespDeferred = null
+            return null
+        }
         return withTimeoutOrNull(timeoutMs) { deferred.await() }
     }
 
@@ -423,7 +526,6 @@ class BleMobileGattClient(
                 gatt.writeCharacteristic(rx)
             }
             if (!started) {
-                // Retry once after brief backoff if local stack was transiently busy
                 delay(25L)
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                     gatt.writeCharacteristic(rx, bytes, BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT)
@@ -436,11 +538,20 @@ class BleMobileGattClient(
         }
     }
 
-    private val gattCallback = object : BluetoothGattCallback() {
+    private fun createGattCallback(generation: Long) = object : BluetoothGattCallback() {
+        private fun isStale(gatt: BluetoothGatt): Boolean =
+            gattGeneration.get() != generation || activeGatt !== gatt
+
         @SuppressLint("MissingPermission")
         override fun onConnectionStateChange(gatt: BluetoothGatt, status: Int, newState: Int) {
+            if (isStale(gatt)) {
+                try {
+                    gatt.close()
+                } catch (_: Exception) {
+                }
+                return
+            }
             if (newState == BluetoothProfile.STATE_CONNECTED && status == BluetoothGatt.GATT_SUCCESS) {
-                // Strict GATT serialization: requestMtu FIRST, discoverServices inside onMtuChanged (with 1.2s fallback)
                 val mtuRequested = try {
                     gatt.requestMtu(247)
                 } catch (_: Exception) {
@@ -451,8 +562,11 @@ class BleMobileGattClient(
                 } else {
                     scope.launch {
                         val settled = withTimeoutOrNull(1_200L) { mtuSettledDeferred?.await() }
-                        if (settled == null && activeGatt === gatt) {
-                            gatt.discoverServices()
+                        if (settled == null && !isStale(gatt)) {
+                            try {
+                                gatt.discoverServices()
+                            } catch (_: Exception) {
+                            }
                         }
                     }
                 }
@@ -466,6 +580,7 @@ class BleMobileGattClient(
 
         @SuppressLint("MissingPermission")
         override fun onMtuChanged(gatt: BluetoothGatt, mtu: Int, status: Int) {
+            if (isStale(gatt)) return
             if (status == BluetoothGatt.GATT_SUCCESS) {
                 usableMtu = maxOf(ProtocolConstants.MIN_BLE_ATT_PAYLOAD_BYTES, mtu - 3)
             }
@@ -477,6 +592,7 @@ class BleMobileGattClient(
 
         @SuppressLint("MissingPermission")
         override fun onServicesDiscovered(gatt: BluetoothGatt, status: Int) {
+            if (isStale(gatt)) return
             if (status != BluetoothGatt.GATT_SUCCESS) {
                 connectedReadyDeferred?.complete(false)
                 return
@@ -506,6 +622,7 @@ class BleMobileGattClient(
         }
 
         override fun onDescriptorWrite(gatt: BluetoothGatt, descriptor: BluetoothGattDescriptor, status: Int) {
+            if (isStale(gatt)) return
             connectedReadyDeferred?.complete(status == BluetoothGatt.GATT_SUCCESS)
         }
 
@@ -514,6 +631,7 @@ class BleMobileGattClient(
             characteristic: BluetoothGattCharacteristic,
             status: Int
         ) {
+            if (isStale(gatt)) return
             writeDoneDeferred?.complete(status)
         }
 
@@ -522,19 +640,22 @@ class BleMobileGattClient(
             characteristic: BluetoothGattCharacteristic,
             value: ByteArray
         ) {
-            onNotifyBytes(value.copyOf())
+            if (isStale(gatt)) return
+            onNotifyBytes(generation, value.copyOf())
         }
 
         @Deprecated("Deprecated in API 33")
         @Suppress("DEPRECATION")
         override fun onCharacteristicChanged(gatt: BluetoothGatt, characteristic: BluetoothGattCharacteristic) {
+            if (isStale(gatt)) return
             val v = characteristic.value ?: return
-            onNotifyBytes(v.copyOf())
+            onNotifyBytes(generation, v.copyOf())
         }
     }
 
-    private fun onNotifyBytes(bytes: ByteArray) {
+    private fun onNotifyBytes(generation: Long, bytes: ByteArray) {
         scope.launch {
+            if (gattGeneration.get() != generation) return@launch
             val pendingCtrl = controlRespDeferred
             if (pendingCtrl != null && !pendingCtrl.isCompleted) {
                 val assembled = try {

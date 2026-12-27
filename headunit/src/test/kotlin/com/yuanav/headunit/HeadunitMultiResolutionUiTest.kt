@@ -13,6 +13,9 @@ import android.widget.TextView
 import androidx.constraintlayout.widget.ConstraintLayout
 import androidx.constraintlayout.widget.Guideline
 import com.yuanav.renderer.YuaNavMapView
+import com.yuanav.ui.HeadunitLayoutOption
+import com.yuanav.ui.UiFontScaleOption
+import com.yuanav.ui.YuaNavAppearanceStore
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -28,6 +31,7 @@ import org.robolectric.shadows.ShadowLooper
 class HeadunitMultiResolutionUiTest {
 
     private fun verifyLayoutAtViewport(widthPx: Int, heightPx: Int, expectedSimMarker: String, longRoadName: String) {
+        HeadunitSessionStateHolder.resetToIdle()
         val controller = Robolectric.buildActivity(HeadunitMainActivity::class.java).setup()
         val activity = controller.get()
 
@@ -38,22 +42,14 @@ class HeadunitMultiResolutionUiTest {
         )
         root.layout(0, 0, widthPx, heightPx)
 
-        // 1. Assert ZERO WebView anywhere in view hierarchy
-        assertFalse("WebView MUST NOT be used as native UI", containsWebView(root))
-
-        // 2. Assert default 65% left map / 35% right guidance split
-        val guideline = activity.findViewById<Guideline>(R.id.guidelineSplit)
-        val lp = guideline.layoutParams as ConstraintLayout.LayoutParams
-        assertEquals(0.65f, lp.guidePercent, 0.01f)
-
-        val mapView = activity.findViewById<YuaNavMapView>(R.id.mapView)
-        assertTrue("Map width must be ~65% of $widthPx", mapView.width in (widthPx * 0.62).toInt()..(widthPx * 0.68).toInt())
-
-        // 3. P0-D Rule: Startup MUST be IDLE — simulation MUST NOT start until explicitly chosen!
+        // 1. Default IDLE startup: NO WebView instantiated & NO Simulation running automatically!
+        assertFalse("WebView must remain lazy/uninstantiated outside isolated Web Preview", containsWebView(root))
+        assertEquals(View.VISIBLE, activity.findViewById<View>(R.id.idleDashboardContainer).visibility)
+        assertEquals(View.GONE, activity.findViewById<View>(R.id.activeWorkspaceContainer).visibility)
         val simBanner = activity.findViewById<TextView>(R.id.tvSimulationBanner)
-        assertEquals("Simulation must NOT start automatically without user selection", View.GONE, simBanner.visibility)
+        assertEquals(View.GONE, simBanner.visibility)
 
-        // 4. Explicitly choose Simulation PoC -> permanent banner becomes VISIBLE
+        // 2. Explicitly choose Dev Simulation PoC -> permanent banner becomes VISIBLE
         activity.findViewById<View>(R.id.btnSimToggle).performClick()
         ShadowLooper.idleMainLooper()
         root.measure(
@@ -68,32 +64,41 @@ class HeadunitMultiResolutionUiTest {
             simBanner.text.toString().contains(expectedSimMarker)
         )
 
-        // 5. Verify long road names & extra-large text render cleanly with zero clipping crash
-        val currentRoadTv = activity.findViewById<TextView>(R.id.tvCurrentRoadValue)
-        currentRoadTv.textSize = 19f * 1.4f
-        currentRoadTv.text = longRoadName
-        assertEquals(2, currentRoadTv.maxLines)
+        // 3. Assert default 65% left map / 35% right guidance split
+        val guideline = activity.findViewById<Guideline>(R.id.guidelineSplit)
+        val lp = guideline.layoutParams as ConstraintLayout.LayoutParams
+        assertEquals(0.65f, lp.guidePercent, 0.01f)
 
-        // 6. Assert right guidance panel elements are strictly ordered vertically
-        val cardCurrent = activity.findViewById<View>(R.id.cardCurrentRoad)
+        val mapView = activity.findViewById<YuaNavMapView>(R.id.mapView)
+        assertTrue("Map width must be ~65% of $widthPx", mapView.width in (widthPx * 0.62).toInt()..(widthPx * 0.68).toInt())
+
+        // 4. Verify 150% extra-large font scale + long road names render cleanly with maxLines=2 anti-clipping
+        val appearance = YuaNavAppearanceStore(activity)
+        appearance.headunitPanelFontScale = UiFontScaleOption.EXTRA_LARGE
+        activity.findViewById<View>(R.id.btnCycleFont).performClick()
+        val nextRoadTv = activity.findViewById<TextView>(R.id.tvNextTurnRoad)
+        nextRoadTv.text = longRoadName
+        assertEquals(2, nextRoadTv.maxLines)
+
+        // 5. Assert right guidance panel prioritizes Next Turn -> Trip Summary cleanly vertically
         val cardNext = activity.findViewById<View>(R.id.cardNextTurn)
-        val cardFollow = activity.findViewById<View>(R.id.cardFollowingTurn)
         val cardSummary = activity.findViewById<View>(R.id.cardTripSummary)
-        assertTrue(cardCurrent.top < cardNext.top)
-        assertTrue(cardNext.top < cardFollow.top)
-        assertTrue(cardFollow.top < cardSummary.top)
+        assertTrue(cardNext.top < cardSummary.top)
 
-        // 7. Render map frames to real Canvas and verify metrics tracked without error
+        // 6. Render map frames to real Canvas and verify metrics tracked without error
         val bmp = Bitmap.createBitmap(mapView.width.coerceAtLeast(100), mapView.height.coerceAtLeast(100), Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bmp)
         repeat(5) { mapView.draw(canvas) }
         assertTrue(mapView.metricsTracker.snapshot().totalFrames >= 5)
 
-        // 8. Test adjustable split ratio toggle
+        // 7. Test adjustable split ratio toggle (65/35 -> 60/40 -> 70/30 -> 100%)
         activity.findViewById<View>(R.id.btnSplitRatio).performClick()
         val updatedLp = guideline.layoutParams as ConstraintLayout.LayoutParams
         assertNotEquals(0.65f, updatedLp.guidePercent)
+        assertEquals(HeadunitLayoutOption.SPLIT_60_40, YuaNavAppearanceStore(activity).headunitLayout)
 
+        // Reset appearance so subsequent tests start cleanly
+        appearance.resetToDefaults()
         controller.pause().stop().destroy()
     }
 
@@ -107,6 +112,12 @@ class HeadunitMultiResolutionUiTest {
     @Config(sdk = [29], qualifiers = "zh-rTW-w1280dp-h720dp-land-mdpi")
     fun headunitUiAdaptsTo1280x720TraditionalChineseOnAndroid10() {
         verifyLayoutAtViewport(1280, 720, "模擬導航", "忠孝東路四段與光復南路交會口（大字體不裁切測試）")
+    }
+
+    @Test
+    @Config(sdk = [29], qualifiers = "zh-rCN-w1280dp-h800dp-land-mdpi")
+    fun headunitUiAdaptsToTabS9LandscapeSimplifiedChineseOnAndroid10() {
+        verifyLayoutAtViewport(1280, 800, "模拟导航", "复兴南路一段与市民大道高架桥交叉口（简体中文测试）")
     }
 
     @Test

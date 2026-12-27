@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <dimen name="yn_space_xs">8dp</dimen>
+    <dimen name="yn_space_sm">12dp</dimen>
+    <dimen name="yn_space_md">16dp</dimen>
+    <dimen name="yn_space_lg">20dp</dimen>
+    <dimen name="yn_space_xl">24dp</dimen>
+
+    <dimen name="yn_card_radius">18dp</dimen>
+    <dimen name="yn_button_radius">14dp</dimen>
+    <dimen name="yn_pill_radius">999dp</dimen>
+    <dimen name="yn_stroke_width">1dp</dimen>
+
+    <dimen name="yn_touch_min_mobile">48dp</dimen>
+    <dimen name="yn_touch_min_headunit">54dp</dimen>
+</resources>

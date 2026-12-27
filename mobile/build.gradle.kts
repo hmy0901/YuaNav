@@ -23,8 +23,8 @@ android {
         applicationId = "com.yuanav.mobile"
         minSdk = 29
         targetSdk = 37
-        versionCode = 2
-        versionName = "0.1.0-alpha.2"
+        versionCode = 3
+        versionName = "0.1.0-alpha.3"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
@@ -69,6 +69,7 @@ dependencies {
     implementation(project(":transport-ble"))
     implementation(project(":transport-lan"))
     implementation(project(":link-resolver"))
+    implementation(project(":ui-core"))
     implementation(project(":updater"))
 
     implementation(libs.androidx.core.ktx)
