@@ -88,7 +88,8 @@ object HeadunitEnvironmentPolicy {
         val recommendedRoute: RecommendedNavRoute,
         val requiresManualHeadunitServerAfterReboot: Boolean,
         val hardwareVideoDecodeReady: Boolean,
-        val diagnosticNotes: List<String>
+        val diagnosticNotes: List<String>,
+        val aaExperimentalAvailable: Boolean = false
     )
 
     fun parseMajorMinor(versionName: String?): Pair<Int, Int>? {
@@ -157,8 +158,12 @@ object HeadunitEnvironmentPolicy {
         val hwDecodeReady = snapshot.hardwareH264Decoders.isNotEmpty() || snapshot.hardwareHevcDecoders.isNotEmpty()
         val requiresManualServer = aaPath == AaSelfModeLaunchPath.HEADUNIT_SERVER_LOOPBACK_5277
 
+        val aaExperimentalAvailable = tier == EnvironmentTier.GMS_MAPS_AA_SELF_MODE_READY
+
+        // v0.1.0-alpha.6 Maps-First: Primary recommendation NEVER depends on AA or Open Headunit!
+        // As long as native Google Maps (and GMS) is installed, recommend Split-Screen Maps first.
         val route = when (tier) {
-            EnvironmentTier.GMS_MAPS_AA_SELF_MODE_READY -> RecommendedNavRoute.ROUTE_D_LOCAL_AA_SELF_MODE
+            EnvironmentTier.GMS_MAPS_AA_SELF_MODE_READY,
             EnvironmentTier.GMS_MAPS_AA_NO_RECEIVER,
             EnvironmentTier.GMS_MAPS_NO_AA ->
                 if (snapshot.multiWindowSupported) RecommendedNavRoute.ROUTE_F1_SPLIT_SCREEN_MAPS
@@ -167,25 +172,23 @@ object HeadunitEnvironmentPolicy {
         }
 
         if (!snapshot.gmsInstalled) {
-            notes += "未偵測到 GMS (com.google.android.gms)：無法啟動 Google Maps 與 Android Auto。"
+            notes += "未偵測到 GMS (com.google.android.gms)：無法啟動原版 Google Maps。"
         }
         if (!snapshot.mapsInstalled) {
             notes += "未偵測到原版 Google Maps：請由合法官方來源安裝，YuaNav 不靜默安裝或打包專有 APK。"
         }
-        if (snapshot.gmsInstalled && snapshot.mapsInstalled && !snapshot.androidAutoInstalled) {
-            notes += "未偵測到 Android Auto：Google Maps AA 車用介面無法獨立啟動，將改以分割畫面／原版跳轉備援。"
+        if (snapshot.gmsInstalled && snapshot.mapsInstalled) {
+            notes += if (snapshot.multiWindowSupported) {
+                "主線就緒：原版 Google Maps 分割畫面導航可用（無須 AA、Open Headunit 或開發娛樂主機）。"
+            } else {
+                "此裝置不支援系統多視窗分割：將安全降級為原版 Google Maps 全螢幕導航 + 選用備援懸浮卡。"
+            }
         }
-        if (snapshot.androidAutoInstalled && !snapshot.openHeadunitInstalled) {
-            notes += "已安裝 Android Auto，但尚未安裝外部接收端 Open Headunit（Route D 備案選用）。"
-        }
-        if (requiresManualServer) {
-            notes += "偵測到 Android ${snapshot.androidSdkInt} / AA ${snapshot.androidAutoVersion ?: "unknown"}：本機 Self-Mode 須手動於 AA 開發人員設定開啟 Headunit Server (127.0.0.1:5277)，重開機後需重新啟用。"
+        if (aaExperimentalAvailable && requiresManualServer) {
+            notes += "選用實驗 AA 模式提醒：Android ${snapshot.androidSdkInt} / AA ${snapshot.androidAutoVersion ?: "unknown"} 需手動於 AA 開發人員設定開啟 Headunit Server (127.0.0.1:5277)。"
         }
         if (webCompat == WebViewCompatibility.LEGACY_UNSUPPORTED) {
-            notes += "系統 WebView (${snapshot.webViewVersion}) 版本過舊（< Chromium $MIN_MODERN_WEBVIEW_MAJOR），與新版 Google Maps 網頁預覽不相容。"
-        }
-        if (!hwDecodeReady) {
-            notes += "未偵測到硬體 H.264/HEVC MediaCodec 解碼器；若啟用 AA 投影將退回軟體解碼並提高延遲。"
+            notes += "系統 WebView (${snapshot.webViewVersion}) 版本過舊（< Chromium $MIN_MODERN_WEBVIEW_MAJOR），僅影響選用網頁預覽，不影響原版 Google Maps。"
         }
 
         return EnvironmentEvaluation(
@@ -195,7 +198,8 @@ object HeadunitEnvironmentPolicy {
             recommendedRoute = route,
             requiresManualHeadunitServerAfterReboot = requiresManualServer,
             hardwareVideoDecodeReady = hwDecodeReady,
-            diagnosticNotes = notes
+            diagnosticNotes = notes,
+            aaExperimentalAvailable = aaExperimentalAvailable
         )
     }
 }

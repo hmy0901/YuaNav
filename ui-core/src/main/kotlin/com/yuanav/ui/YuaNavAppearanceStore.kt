@@ -50,8 +50,9 @@ enum class UiFontScaleOption(val multiplier: Float, val percent: Int) {
 }
 
 enum class HeadunitLayoutOption(val mapWeightPercent: Float, val label: String) {
-    SPLIT_65_35(0.65f, "65 / 35"),
+    SPLIT_50_50(0.50f, "50 / 50"),
     SPLIT_60_40(0.60f, "60 / 40"),
+    SPLIT_65_35(0.65f, "65 / 35"),
     SPLIT_70_30(0.70f, "70 / 30"),
     FULLSCREEN_MAP(1.00f, "100%");
 
@@ -61,21 +62,82 @@ enum class HeadunitLayoutOption(val mapWeightPercent: Float, val label: String) 
     }
 }
 
+data class Alpha6MigrationResult(
+    val ranMigration: Boolean,
+    val migratedFromAaDefaultToMaps: Boolean,
+    val previousSchemaVersion: Int,
+    val currentSchemaVersion: Int
+)
+
 /**
  * Persists per-app independent Language, Theme, UI Font Scale, Headunit Panel Font Scale,
- * WebView HTML Text Zoom, and Headunit Split Layout settings synchronously via commit().
+ * Maps-first default navigation preferences, data-source consent flags, and one-time upgrade
+ * migration synchronously via commit().
  *
- * Works seamlessly across Android 10 (API 29) through Android 17 (API 37):
- * - Activities apply per-app locales via AppCompatDelegate.setApplicationLocales() +
- *   AppLocalesMetadataHolderService (autoStoreLocales=true).
- * - Background Services on Android 10-12 use [localizedContext] to ensure notifications match
- *   the chosen per-app language immediately.
+ * Works seamlessly across Android 10 (API 29) through Android 17 (API 37).
  */
 class YuaNavAppearanceStore(
     private val context: Context,
     prefsName: String = "yuanav_appearance_prefs_v1"
 ) {
     private val prefs = context.getSharedPreferences(prefsName, Context.MODE_PRIVATE)
+
+    var settingsSchemaVersion: Int
+        get() = prefs.getInt(KEY_SETTINGS_SCHEMA_VERSION, 0)
+        set(value) {
+            prefs.edit().putInt(KEY_SETTINGS_SCHEMA_VERSION, value).commit()
+        }
+
+    var alpha6MigratedFromAaBannerPending: Boolean
+        get() = prefs.getBoolean(KEY_ALPHA6_MIGRATED_AA_BANNER, false)
+        set(value) {
+            prefs.edit().putBoolean(KEY_ALPHA6_MIGRATED_AA_BANNER, value).commit()
+        }
+
+    /**
+     * One-time upgrade migration for v0.1.0-alpha.6 (Section 7):
+     * - Existing alpha.5 users who had the legacy `AA_SELF_MODE` default are migrated ONCE to
+     *   `GOOGLE_MAPS_NATIVE` with a clear notice banner, preserving every other setting, AA config,
+     *   BLE pairing, and manual ability to switch back to AA experimental mode.
+     * - Fresh installs start directly at schema v6 (`GOOGLE_MAPS_NATIVE`, no migration banner).
+     * - Once at schema >= 6, switching manually back to `AA_SELF_MODE` is NEVER overwritten.
+     */
+    fun runAlpha6UpgradeMigrationIfNeeded(): Alpha6MigrationResult {
+        val prevSchema = settingsSchemaVersion
+        if (prevSchema >= CURRENT_SCHEMA_VERSION) {
+            return Alpha6MigrationResult(
+                ranMigration = false,
+                migratedFromAaDefaultToMaps = false,
+                previousSchemaVersion = prevSchema,
+                currentSchemaVersion = prevSchema
+            )
+        }
+        val hadLegacyPrefs = prefs.all.isNotEmpty()
+        val legacyStoredMode = prefs.getString(KEY_DEFAULT_NAV_MODE, null)
+        // Legacy alpha.5 installations either stored "AA_SELF_MODE" explicitly OR had other prefs with implicit alpha.5 AA default
+        val shouldMigrateFromAa = hadLegacyPrefs && (legacyStoredMode == null || legacyStoredMode == "AA_SELF_MODE")
+
+        val editor = prefs.edit()
+            .putInt(KEY_SETTINGS_SCHEMA_VERSION, CURRENT_SCHEMA_VERSION)
+
+        if (shouldMigrateFromAa) {
+            editor
+                .putString(KEY_DEFAULT_NAV_MODE, "GOOGLE_MAPS_NATIVE")
+                .putBoolean(KEY_ALPHA6_MIGRATED_AA_BANNER, true)
+        } else if (!hadLegacyPrefs) {
+            editor
+                .putString(KEY_DEFAULT_NAV_MODE, "GOOGLE_MAPS_NATIVE")
+                .putBoolean(KEY_ALPHA6_MIGRATED_AA_BANNER, false)
+        }
+        editor.commit()
+
+        return Alpha6MigrationResult(
+            ranMigration = true,
+            migratedFromAaDefaultToMaps = shouldMigrateFromAa,
+            previousSchemaVersion = prevSchema,
+            currentSchemaVersion = CURRENT_SCHEMA_VERSION
+        )
+    }
 
     var language: AppLanguageOption
         get() = AppLanguageOption.fromTag(prefs.getString(KEY_LANGUAGE, ""))
@@ -124,12 +186,18 @@ class YuaNavAppearanceStore(
             prefs.edit().putBoolean(KEY_WEB_DESKTOP_LAYOUT, value).commit()
         }
 
-    // --- v0.1.0-alpha.5 Headunit Navigation Mode, Auto-Launch & Arrival Lifecycle Preferences ---
+    // --- v0.1.0-alpha.6 Maps-First Default Navigation Mode & Lifecycle Preferences ---
 
     var defaultNavigationModeName: String
-        get() = prefs.getString(KEY_DEFAULT_NAV_MODE, "AA_SELF_MODE") ?: "AA_SELF_MODE"
+        get() = prefs.getString(KEY_DEFAULT_NAV_MODE, "GOOGLE_MAPS_NATIVE") ?: "GOOGLE_MAPS_NATIVE"
         set(value) {
             prefs.edit().putString(KEY_DEFAULT_NAV_MODE, value).commit()
+        }
+
+    var nativeMapsPresentationName: String
+        get() = prefs.getString(KEY_NATIVE_MAPS_PRESENTATION, "SPLIT_SCREEN_ADJACENT") ?: "SPLIT_SCREEN_ADJACENT"
+        set(value) {
+            prefs.edit().putString(KEY_NATIVE_MAPS_PRESENTATION, value).commit()
         }
 
     var autoStartOnBleReceive: Boolean
@@ -183,6 +251,32 @@ class YuaNavAppearanceStore(
             prefs.edit().putString(KEY_AA_DISPLAY_SCALE_PRESET, value).commit()
         }
 
+    // --- v0.1.0-alpha.6 Guidance Data Source & Multi-Turn Panel Preferences ---
+
+    var accessibilitySourceConsented: Boolean
+        get() = prefs.getBoolean(KEY_A11Y_SOURCE_CONSENTED, false)
+        set(value) {
+            prefs.edit().putBoolean(KEY_A11Y_SOURCE_CONSENTED, value).commit()
+        }
+
+    var accessibilitySourceEnabled: Boolean
+        get() = prefs.getBoolean(KEY_A11Y_SOURCE_ENABLED, false)
+        set(value) {
+            prefs.edit().putBoolean(KEY_A11Y_SOURCE_ENABLED, value).commit()
+        }
+
+    var localOcrExperimentalEnabled: Boolean
+        get() = prefs.getBoolean(KEY_LOCAL_OCR_EXPERIMENTAL, false)
+        set(value) {
+            prefs.edit().putBoolean(KEY_LOCAL_OCR_EXPERIMENTAL, value).commit()
+        }
+
+    var showUpToThreeManeuvers: Boolean
+        get() = prefs.getBoolean(KEY_SHOW_MULTI_MANEUVERS, true)
+        set(value) {
+            prefs.edit().putBoolean(KEY_SHOW_MULTI_MANEUVERS, value).commit()
+        }
+
     fun applyThemeAndLocale(applyLocaleNow: Boolean = true) {
         if (AppCompatDelegate.getDefaultNightMode() != theme.nightMode) {
             AppCompatDelegate.setDefaultNightMode(theme.nightMode)
@@ -216,6 +310,8 @@ class YuaNavAppearanceStore(
 
     fun resetToDefaults() {
         prefs.edit()
+            .putInt(KEY_SETTINGS_SCHEMA_VERSION, CURRENT_SCHEMA_VERSION)
+            .putBoolean(KEY_ALPHA6_MIGRATED_AA_BANNER, false)
             .putString(KEY_LANGUAGE, AppLanguageOption.FOLLOW_SYSTEM.tag)
             .putString(KEY_THEME, AppThemeOption.FOLLOW_SYSTEM.name)
             .putString(KEY_UI_FONT, UiFontScaleOption.STANDARD.name)
@@ -223,7 +319,8 @@ class YuaNavAppearanceStore(
             .putInt(KEY_WEB_TEXT_ZOOM, 125)
             .putString(KEY_HEADUNIT_LAYOUT, HeadunitLayoutOption.SPLIT_65_35.name)
             .putBoolean(KEY_WEB_DESKTOP_LAYOUT, false)
-            .putString(KEY_DEFAULT_NAV_MODE, "AA_SELF_MODE")
+            .putString(KEY_DEFAULT_NAV_MODE, "GOOGLE_MAPS_NATIVE")
+            .putString(KEY_NATIVE_MAPS_PRESENTATION, "SPLIT_SCREEN_ADJACENT")
             .putBoolean(KEY_AUTO_START_ON_BLE, true)
             .putBoolean(KEY_CONFIRM_REPLACE_NAV, true)
             .putBoolean(KEY_FALLBACK_MAPS_ON_AA_FAIL, false)
@@ -232,18 +329,16 @@ class YuaNavAppearanceStore(
             .putInt(KEY_ARRIVAL_RETURN_DELAY_SEC, 3)
             .putBoolean(KEY_AUTO_RETURN_ON_CANCEL, true)
             .putString(KEY_AA_DISPLAY_SCALE_PRESET, "LARGE_150")
+            .putBoolean(KEY_A11Y_SOURCE_CONSENTED, false)
+            .putBoolean(KEY_A11Y_SOURCE_ENABLED, false)
+            .putBoolean(KEY_LOCAL_OCR_EXPERIMENTAL, false)
+            .putBoolean(KEY_SHOW_MULTI_MANEUVERS, true)
             .commit()
         applyThemeAndLocale(applyLocaleNow = true)
     }
 
-    /**
-     * Returns the effective BCP-47 language tag (or null if Follow System).
-     */
     fun effectiveLanguageTag(): String? = language.tag.ifBlank { null }
 
-    /**
-     * Wraps a Service or non-Activity Context with the user's chosen per-app locale on Android 10-12.
-     */
     fun localizedContext(base: Context): Context {
         val tag = language.tag
         if (tag.isBlank()) return base
@@ -254,6 +349,10 @@ class YuaNavAppearanceStore(
     }
 
     companion object {
+        const val CURRENT_SCHEMA_VERSION = 6
+
+        private const val KEY_SETTINGS_SCHEMA_VERSION = "pref_settings_schema_version"
+        private const val KEY_ALPHA6_MIGRATED_AA_BANNER = "pref_alpha6_migrated_aa_banner"
         private const val KEY_LANGUAGE = "pref_language_tag"
         private const val KEY_THEME = "pref_theme_mode"
         private const val KEY_UI_FONT = "pref_ui_font_scale"
@@ -262,6 +361,7 @@ class YuaNavAppearanceStore(
         private const val KEY_HEADUNIT_LAYOUT = "pref_headunit_layout"
         private const val KEY_WEB_DESKTOP_LAYOUT = "pref_web_desktop_layout"
         private const val KEY_DEFAULT_NAV_MODE = "pref_default_nav_mode"
+        private const val KEY_NATIVE_MAPS_PRESENTATION = "pref_native_maps_presentation"
         private const val KEY_AUTO_START_ON_BLE = "pref_auto_start_on_ble"
         private const val KEY_CONFIRM_REPLACE_NAV = "pref_confirm_replace_nav"
         private const val KEY_FALLBACK_MAPS_ON_AA_FAIL = "pref_fallback_maps_on_aa_fail"
@@ -270,5 +370,9 @@ class YuaNavAppearanceStore(
         private const val KEY_ARRIVAL_RETURN_DELAY_SEC = "pref_arrival_return_delay_sec"
         private const val KEY_AUTO_RETURN_ON_CANCEL = "pref_auto_return_on_cancel"
         private const val KEY_AA_DISPLAY_SCALE_PRESET = "pref_aa_display_scale_preset"
+        private const val KEY_A11Y_SOURCE_CONSENTED = "pref_a11y_source_consented"
+        private const val KEY_A11Y_SOURCE_ENABLED = "pref_a11y_source_enabled"
+        private const val KEY_LOCAL_OCR_EXPERIMENTAL = "pref_local_ocr_experimental"
+        private const val KEY_SHOW_MULTI_MANEUVERS = "pref_show_multi_maneuvers"
     }
 }

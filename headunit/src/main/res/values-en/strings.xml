@@ -174,8 +174,8 @@
     <string name="settings_group_automation">Default Mode &amp; Arrival Auto-Return</string>
     <string name="settings_group_ohu_ipc">Open Headunit Settings Integration (Official IPC)</string>
     <string name="pref_default_nav_mode">Default Navigation Mode (Auto-Run on BLE)</string>
-    <string name="nav_mode_aa">Android Auto (Local Self-Mode External Bridge)</string>
-    <string name="nav_mode_maps">Original Google Maps Native Navigation</string>
+    <string name="nav_mode_aa">Android Auto (Optional Experimental · External OHU)</string>
+    <string name="nav_mode_maps">Original Google Maps Split-Screen (Default)</string>
     <string name="nav_mode_ask">Ask Each Time</string>
     <string name="pref_auto_start_ble">Auto-Start Navigation on BLE Destination</string>
     <string name="pref_confirm_replace">Confirm Before Replacing Active Navigation</string>
@@ -234,4 +234,58 @@
     <string name="updater_found_desc_fmt">%1$s%2$s\nAsset: %3$s\n\nVerifies SHA-256, package, and signer before official in-place upgrade (preserves pairings).</string>
     <string name="btn_download_verify">Download &amp; Verify</string>
     <string name="updater_blocked_title">Update Blocked by Integrity Check</string>
+
+    <!-- v0.1.0-alpha.6 Maps-First Split-Screen, Multi-Turn Panel & Data Sources -->
+    <string name="a11y_service_label">YuaNav Maps Guidance Reader (Optional, Read-Only)</string>
+    <string name="a11y_service_description">Only after explicit user opt-in, passively reads turn cues and route steps displayed inside Google Maps navigation windows. Never clicks, scrolls, changes routes, or uploads data.</string>
+    <string name="telemetry_source_a11y">Google Maps Passive Accessibility</string>
+    <string name="telemetry_source_fused_maps">Google Maps Fused (Notif + Assist)</string>
+    <string name="state_rerouting_short">Rerouting…</string>
+    <string name="state_rerouting_body">Cleared old upcoming turns; waiting for Google Maps new route</string>
+    <string name="label_then_prefix">Then</string>
+    <string name="label_second_turn">2nd Turn</string>
+    <string name="label_third_turn">3rd Turn</string>
+    <string name="notif_launch_action_title_fmt">Tap to Start Navigation: %1$s</string>
+    <string name="migration_aa_to_maps_banner">v0.1.0-alpha.6 switched the default mode to Original Google Maps Split-Screen (no AA Headunit Server needed). Your pairings and settings were preserved.</string>
+    <string name="btn_migration_dismiss">Got It</string>
+    <string name="btn_migration_switch_aa">Switch Back to AA</string>
+    <string name="env_notif_access_ok">Nav Notification Access: Granted (Primary)</string>
+    <string name="env_notif_access_missing">Nav Notification Access: Not granted (Tap to enable)</string>
+    <string name="env_a11y_ok">Passive Accessibility: Enabled (Read-Only)</string>
+    <string name="env_a11y_off">Passive Accessibility: Off (Optional)</string>
+    <string name="btn_idle_maps_split_primary">Launch Google Maps Split Navigation</string>
+    <string name="btn_panel_split_maps">Split Maps</string>
+    <string name="btn_panel_overlay">Overlay</string>
+    <string name="btn_waiting_grant_notif">Enable Notification Access</string>
+    <string name="split_status_active_fmt">System Split: Maps ~%1$d%% / YuaNav %2$d%% (%3$s)</string>
+    <string name="split_status_fullscreen_note">Single Window (Use system split divider for side-by-side Maps, or enable backup overlay)</string>
+    <string name="split_ratio_divider_note">Note: Applies to internal panes; when split with external Google Maps, side order and split ratio are controlled by the OS divider / OEM App Pair (Android public APIs cannot move the OS divider).</string>
+    <string name="layout_50_50" formatted="false">Even 50% Stage / 50% Panel</string>
+    <string name="pref_native_maps_presentation">Original Google Maps Presentation</string>
+    <string name="maps_pres_split">Side-by-Side Split (Maps Left / YuaNav Big Panel Right, Recommended)</string>
+    <string name="maps_pres_fullscreen">Fullscreen Native Maps + Backup Overlay Card</string>
+    <string name="settings_group_data_sources">Live Guidance Sources &amp; Road Readability</string>
+    <string name="pref_notif_access_source">Navigation Notification Access (Primary · Maps Only)</string>
+    <string name="pref_a11y_source">Google Maps Passive Accessibility (Optional · Default OFF)</string>
+    <string name="pref_a11y_source_desc">Passively reads "Then" next turns, current road, or user-opened step lists inside Google Maps only. Never interacts with UI.</string>
+    <string name="a11y_consent_title">Prominent Disclosure: Optional Passive Accessibility</string>
+    <string name="a11y_consent_body">Purpose: During native Google Maps navigation, passively reads visible secondary ("Then") turn cues, current road badge, or route steps if you open them while parked.\n\nScope &amp; Guarantees:\n• Strictly limited to com.google.android.apps.maps windows\n• Passive read-only: NEVER clicks, scrolls, steals focus, or edits routes\n• Zero upload or persistent storage of trip/location data\n• Declares isAccessibilityTool=false (sideload/personal use optional add-on); revoke anytime to fall back to notifications.\n\nConsent and open Android Accessibility Settings?</string>
+    <string name="btn_a11y_consent_agree">Consent &amp; Open Settings</string>
+    <string name="pref_multi_maneuvers">Show 2nd &amp; 3rd Turns When Real Data &amp; Space Permit</string>
+    <string name="pref_ocr_experimental">Local Offline OCR Research (Default OFF)</string>
+    <string name="pref_ocr_experimental_status">Disabled by default (Android 14–17 MediaProjection requires per-session consent)</string>
+    <string name="ocr_disclosure_title">Local Offline OCR Research &amp; Platform Limits</string>
+    <string name="ocr_disclosure_body">Android 14–17 enforces single-use per-session consent for MediaProjection and honors FLAG_SECURE, making OCR unsuitable as a hands-free primary workflow.\n\nOCR never overrides trusted native sources or redraws Google Maps. Kept OFF by default in favor of zero-typo Notification + optional Passive Accessibility.</string>
+    <string name="pref_map_readability_guide">Google Maps Road-Label Readability Guide</string>
+    <string name="map_readability_title">Native Google Maps Road-Label Scaling Limits</string>
+    <string name="map_readability_body" formatted="false">Honest Disclosure: Google Maps offers no public API for third-party apps to independently scale map road names (BLOCKED by platform), and YuaNav never alters system DPI automatically.\n\nPractical Options:\n1. YuaNav right panel scales turn arrows, distances, and road names up to 100% / 125% / 150% / 200%.\n2. Optionally raise Android Settings → Display → Display Size &amp; Text (affects all apps; reversible anytime).\n3. Drag the system split divider so Google Maps occupies 60%–70% width at closer map zoom.</string>
+    <string name="btn_open_display_settings">Open System Display Settings</string>
+    <string name="settings_group_experimental_aa">Advanced / Experimental (Android Auto Bridge &amp; Web Preview)</string>
+    <string name="btn_toggle_experimental_aa">Expand / Collapse Experimental AA &amp; Open Headunit Settings</string>
+    <string name="experimental_aa_note">Disabled by default: Native Google Maps primary path NEVER starts AA, Open Headunit, or requires Headunit Server. Retained strictly for optional advanced testing.</string>
+    <string name="btn_enable_a11y_assist">Accessibility (Optional)</string>
+    <string name="btn_map_readability">Road-Label Guide</string>
+    <string name="stage_maps_primary_badge">Primary · Original Google Maps Split-Screen (No AA / No OHU)</string>
+    <string name="msg_split_degraded_fullscreen">Launched Original Google Maps fullscreen (multi-window unavailable; backup overlay recommended)</string>
+    <string name="msg_maps_split_side_hint">Tip: YuaNav is currently on the left pane. Drag the system split divider to swap Google Maps Left / YuaNav Right.</string>
 </resources>

@@ -4,22 +4,27 @@
  */
 package com.yuanav.headunit
 
+import android.os.SystemClock
 import com.yuanav.backend.GoogleMapsNotificationParser
 import com.yuanav.backend.HeadunitEnvironmentPolicy
 import com.yuanav.backend.OpenHeadunitNavContract
 import com.yuanav.backend.OpenHeadunitSettingsContract
 import com.yuanav.linkresolver.ResolvedDestination
+import com.yuanav.navigation.FusedGuidanceState
+import com.yuanav.navigation.GuidanceObservation
+import com.yuanav.navigation.GuidanceSourceKind
 import com.yuanav.navigation.NavigationCoordinator
+import com.yuanav.navigation.NavigationGuidanceFusionEngine
 
 enum class HeadunitDisplayMode {
     /** Clean automotive cockpit standby — NEVER auto-starts simulated navigation */
     IDLE_STANDBY,
 
-    /** Route C/D: Local AA Self-Mode external interop bridge (Open Headunit + Channel 10 telemetry) */
-    ANDROID_AUTO_SELF_MODE,
-
-    /** Route F1: Same-Screen Companion (original Google Maps split-screen / handoff / overlay backup) */
+    /** Primary P0 Mode (v0.1.0-alpha.6): Native Google Maps split-screen + right-side large-text 1-3 turn panel */
     COMPANION_SPLIT_OR_ASSIST,
+
+    /** Optional Experimental Mode: Local AA Self-Mode external interop bridge (Open Headunit + Channel 10) */
+    ANDROID_AUTO_SELF_MODE,
 
     /** Isolated WebView Google Maps Preview (experimental backup, NOT turn-by-turn) */
     WEB_PREVIEW_EXPERIMENTAL,
@@ -29,12 +34,16 @@ enum class HeadunitDisplayMode {
 }
 
 /**
- * Process-scoped state holder & shared [NavigationCoordinator] so changing per-app Language/Theme,
- * rotating screens, or backgrounding into Google Maps / Open Headunit NEVER drops active session
- * state, arrival tracking, or pairing.
+ * Process-scoped state holder, shared [NavigationCoordinator], and shared [NavigationGuidanceFusionEngine]
+ * so changing per-app Language/Theme, resizing split-screen panes, rotating screens, or backgrounding into
+ * Google Maps NEVER drops active session state, fused 1-3 turn guidance, arrival tracking, or pairing.
  */
 object HeadunitSessionStateHolder {
     val coordinator = NavigationCoordinator()
+
+    val fusionEngine = NavigationGuidanceFusionEngine(
+        nowMonotonicMs = { SystemClock.elapsedRealtime() }
+    )
 
     @Volatile
     var displayMode: HeadunitDisplayMode = HeadunitDisplayMode.IDLE_STANDBY
@@ -44,6 +53,9 @@ object HeadunitSessionStateHolder {
 
     @Volatile
     var activeWebPreviewUrl: String? = null
+
+    @Volatile
+    var latestFusedGuidance: FusedGuidanceState? = null
 
     @Volatile
     var latestAaTelemetry: OpenHeadunitNavContract.StructuredAaTelemetry? = null
@@ -59,6 +71,12 @@ object HeadunitSessionStateHolder {
 
     @Volatile
     var lastEnvEvaluation: HeadunitEnvironmentPolicy.EnvironmentEvaluation? = null
+
+    @Volatile
+    var lastSplitReport: WindowSplitReport? = null
+
+    @Volatile
+    var lastMapsLaunchOutcome: MapsLaunchOutcome? = null
 
     @Volatile
     var lastOhuStateReply: OpenHeadunitSettingsContract.QueryStateReply? = null
@@ -81,10 +99,55 @@ object HeadunitSessionStateHolder {
     @Volatile
     var lastOverlayError: String? = null
 
+    @Volatile
+    var onFusedGuidanceChanged: ((FusedGuidanceState) -> Unit)? = null
+
+    fun startNewSession(generation: Long) {
+        fusionEngine.startNewSession("gen-$generation")
+        latestFusedGuidance = fusionEngine.evaluate()
+        latestAaTelemetry = null
+        latestCompanionGuidance = null
+        LargeFontNavigationOverlayService.pushFusedGuidance(latestFusedGuidance)
+    }
+
+    fun ingestGuidanceObservation(observation: GuidanceObservation): FusedGuidanceState {
+        val fused = fusionEngine.ingest(observation)
+        latestFusedGuidance = fused
+        LargeFontNavigationOverlayService.pushFusedGuidance(fused)
+        onFusedGuidanceChanged?.invoke(fused)
+        return fused
+    }
+
+    fun evaluateFreshGuidance(): FusedGuidanceState {
+        val fused = fusionEngine.evaluate()
+        latestFusedGuidance = fused
+        return fused
+    }
+
+    fun onDataSourceDisconnected(source: GuidanceSourceKind) {
+        fusionEngine.onSourceDisconnectedOrRevoked(source)
+        val fused = fusionEngine.evaluate()
+        latestFusedGuidance = fused
+        LargeFontNavigationOverlayService.pushFusedGuidance(fused)
+        onFusedGuidanceChanged?.invoke(fused)
+    }
+
+    fun clearSessionTelemetry() {
+        fusionEngine.clearAll()
+        latestFusedGuidance = fusionEngine.evaluate()
+        latestAaTelemetry = null
+        latestCompanionGuidance = null
+        LargeFontNavigationOverlayService.pushFusedGuidance(latestFusedGuidance)
+        onFusedGuidanceChanged?.invoke(latestFusedGuidance!!)
+    }
+
     fun resetToIdle() {
         displayMode = HeadunitDisplayMode.IDLE_STANDBY
         activeDestination = null
         activeWebPreviewUrl = null
+        lastMapsLaunchOutcome = null
+        fusionEngine.clearAll()
+        latestFusedGuidance = fusionEngine.evaluate()
         latestAaTelemetry = null
         latestCompanionGuidance = null
         aaBridgeSessionState = "IDLE"

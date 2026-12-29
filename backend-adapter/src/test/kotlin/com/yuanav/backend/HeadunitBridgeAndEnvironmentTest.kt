@@ -99,7 +99,9 @@ class HeadunitBridgeAndEnvironmentTest {
         assertEquals(HeadunitEnvironmentPolicy.AaSelfModeLaunchPath.HEADUNIT_SERVER_LOOPBACK_5277, api29Aa164.aaLaunchPath)
         assertTrue(api29Aa164.requiresManualHeadunitServerAfterReboot)
         assertEquals(HeadunitEnvironmentPolicy.WebViewCompatibility.MODERN_SUPPORTED, api29Aa164.webViewCompatibility)
-        assertEquals(HeadunitEnvironmentPolicy.RecommendedNavRoute.ROUTE_D_LOCAL_AA_SELF_MODE, api29Aa164.recommendedRoute)
+        // v0.1.0-alpha.6 Maps-First: Primary recommendation is native Google Maps split-screen (NOT AA), while AA experimental availability is tracked honestly!
+        assertEquals(HeadunitEnvironmentPolicy.RecommendedNavRoute.ROUTE_F1_SPLIT_SCREEN_MAPS, api29Aa164.recommendedRoute)
+        assertTrue(api29Aa164.aaExperimentalAvailable)
 
         // 4. Android 17 (Tab S9) with AA 17.3 vs AA 17.4+
         assertEquals(

@@ -184,8 +184,8 @@
     <string name="settings_group_automation">預設導航與抵達自動返回</string>
     <string name="settings_group_ohu_ipc">Open Headunit 進階設定整合（官方外部 IPC）</string>
     <string name="pref_default_nav_mode">預設導航模式（收到分享自動執行）</string>
-    <string name="nav_mode_aa">Android Auto（本機 Self-Mode 外部協作）</string>
-    <string name="nav_mode_maps">原版 Google Maps 原生導航</string>
+    <string name="nav_mode_aa">Android Auto（選用實驗 · 需外部 Open Headunit）</string>
+    <string name="nav_mode_maps">原版 Google Maps 分割畫面（主線預設）</string>
     <string name="nav_mode_ask">每次詢問</string>
     <string name="pref_auto_start_ble">收到 BLE 目的地自動開始導航</string>
     <string name="pref_confirm_replace">導航途中收到新目的地先確認替換</string>
@@ -245,4 +245,58 @@
     <string name="updater_found_desc_fmt">%1$s%2$s\n檔案：%3$s\n\n驗證 SHA-256、套件與簽章後以官方安裝器原地升級並保留配對。</string>
     <string name="btn_download_verify">下載並驗證</string>
     <string name="updater_blocked_title">更新遭安全驗證攔截</string>
+
+    <!-- v0.1.0-alpha.6 Maps-First Split-Screen, Multi-Turn Panel & Data Sources -->
+    <string name="a11y_service_label">YuaNav Maps 導航文字輔助（選用・被動唯讀）</string>
+    <string name="a11y_service_description">僅在使用者明確開啟後，被動唯讀 Google Maps 導航畫面之轉彎提示與路線步驟文字；絕不自動點擊、捲動、修改路線或上傳任何資料。</string>
+    <string name="telemetry_source_a11y">Google Maps 無障礙被動輔助</string>
+    <string name="telemetry_source_fused_maps">Google Maps 即時融合（通知＋輔助）</string>
+    <string name="state_rerouting_short">重新規劃中…</string>
+    <string name="state_rerouting_body">已清除舊路線後續路口，等待 Google Maps 新路線</string>
+    <string name="label_then_prefix">接著</string>
+    <string name="label_second_turn">第 2 個路口</string>
+    <string name="label_third_turn">第 3 個路口</string>
+    <string name="notif_launch_action_title_fmt">點此啟動導航：%1$s</string>
+    <string name="migration_aa_to_maps_banner">v0.1.0-alpha.6 已將預設導航切換為「原版 Google Maps 分割畫面」（免啟動 AA 開發娛樂主機），並完整保留您的配對與設定。</string>
+    <string name="btn_migration_dismiss">了解</string>
+    <string name="btn_migration_switch_aa">切回 AA 實驗</string>
+    <string name="env_notif_access_ok">導航通知讀取：已授權（優先來源）</string>
+    <string name="env_notif_access_missing">導航通知讀取：尚未授權（點擊設定開啟）</string>
+    <string name="env_a11y_ok">無障礙輔助讀取：已啟用（被動唯讀）</string>
+    <string name="env_a11y_off">無障礙輔助讀取：關閉（選用）</string>
+    <string name="btn_idle_maps_split_primary">啟動原版 Google Maps 分割導航</string>
+    <string name="btn_panel_split_maps">並排 Maps</string>
+    <string name="btn_panel_overlay">懸浮卡</string>
+    <string name="btn_waiting_grant_notif">前往開啟通知存取</string>
+    <string name="split_status_active_fmt">系統分割：Maps ~%1$d%% / YuaNav %2$d%%（%3$s）</string>
+    <string name="split_status_fullscreen_note">單視窗模式（未進入系統分割；可於系統分隔線並排或改用懸浮卡）</string>
+    <string name="split_ratio_divider_note">註：內部預覽依此比例；與外部 Google Maps 並排時，比例與左右順序由系統分割線／OEM App Pair 控制（Android 公開 API 無法強制移動系統分隔線）。</string>
+    <string name="layout_50_50" formatted="false">對半 50% 主區 / 50% 面板</string>
+    <string name="pref_native_maps_presentation">原版 Google Maps 顯示方式</string>
+    <string name="maps_pres_split">並排分割畫面（左 Maps / 右 YuaNav 大字面板，建議）</string>
+    <string name="maps_pres_fullscreen">全螢幕原版 Maps + 備援大字懸浮卡</string>
+    <string name="settings_group_data_sources">即時導航資料來源與路名可讀性</string>
+    <string name="pref_notif_access_source">導航通知存取（優先來源 · 僅讀 Maps）</string>
+    <string name="pref_a11y_source">Google Maps 無障礙被動讀取（選用・預設關閉）</string>
+    <string name="pref_a11y_source_desc">僅在授權後被動讀取 Maps 導航畫面的「接著轉彎」、目前道路與停車展開之步驟，絕不自動操作介面。</string>
+    <string name="a11y_consent_title">開啟選用無障礙被動讀取前之明確告知</string>
+    <string name="a11y_consent_body">用途：在原版 Google Maps 導航時，補充讀取畫面上的「接著轉彎」、目前道路或使用者停車手動展開之路線步驟。\n\n範圍與承諾：\n• 僅限定 com.google.android.apps.maps 導航視窗\n• 嚴格被動唯讀，絕不點擊、捲動、搶焦點或變更路線\n• 不上傳、不長期儲存任何行程或個人資料\n• 本服務宣告 isAccessibilityTool=false（非身障輔具，供側載／自用選配）；隨時可撤回並自動退回通知來源。\n\n是否同意啟用並前往系統無障礙設定？</string>
+    <string name="btn_a11y_consent_agree">同意並前往設定</string>
+    <string name="pref_multi_maneuvers">空間與真實來源允許時顯示第 2–3 個路口</string>
+    <string name="pref_ocr_experimental">本機離線 OCR 實驗研究（預設關閉）</string>
+    <string name="pref_ocr_experimental_status">預設停用（Android 14–17 MediaProjection 須每次手動授權，不作主流程）</string>
+    <string name="ocr_disclosure_title">本機 OCR 實驗研究與平台限制</string>
+    <string name="ocr_disclosure_body">依 Android 14–17 規範，MediaProjection 擷取畫面須於每次連線手動點擊系統同意，且受 FLAG_SECURE 保護，無法作為無操作主流程。\n\n此外，本機 OCR 不得單獨產生未驗證轉向或覆蓋原生來源，亦不重繪 Google Maps 地圖。本版維持預設關閉，優先使用低延遲零錯字之「導航通知＋可選被動無障礙」。</string>
+    <string name="pref_map_readability_guide">Google Maps 路名放大與可讀性說明</string>
+    <string name="map_readability_title">原版 Google Maps 路名放大實測與限制</string>
+    <string name="map_readability_body" formatted="false">誠實揭露：原版 Google Maps 並未開放第三方 App 獨立調整地圖道路標籤字級（平台限制 BLOCKED），YuaNav 亦絕不會擅自修改全系統 DPI。\n\n可行改善方式：\n1. YuaNav 右側面板支援 100% / 125% / 150% / 200% 原生超大字轉彎與路名。\n2. 您可手動調整 Android「設定 → 顯示 → 顯示大小與文字」提高全系統縮放（注意：會同步放大其他 App，隨時可調回預設復原）。\n3. 拖曳系統分割線將左側 Google Maps 調寬至 60%–70%，並在地圖縮放至近距視角。</string>
+    <string name="btn_open_display_settings">開啟系統顯示設定</string>
+    <string name="settings_group_experimental_aa">進階／實驗模式（Android Auto 橋接與網頁預覽）</string>
+    <string name="btn_toggle_experimental_aa">展開／收合 AA 實驗模式與 Open Headunit 設定</string>
+    <string name="experimental_aa_note">預設停用：原版 Google Maps 主線絕不啟動 AA、Open Headunit 或要求開發娛樂主機。僅供已自行安裝 Open Headunit 之進階測試者手動切換使用。</string>
+    <string name="btn_enable_a11y_assist">無障礙輔助（選用）</string>
+    <string name="btn_map_readability">路名放大說明</string>
+    <string name="stage_maps_primary_badge">主線 · 原版 Google Maps 分割畫面（免 AA / 免 OHU）</string>
+    <string name="msg_split_degraded_fullscreen">已以原版 Google Maps 全螢幕啟動（此裝置未啟用分割；建議開啟備援大字懸浮卡）</string>
+    <string name="msg_maps_split_side_hint">提示：目前 YuaNav 位於左側，若偏好「左地圖／右路口」，可透過系統分割線切換左右位置。</string>
 </resources>

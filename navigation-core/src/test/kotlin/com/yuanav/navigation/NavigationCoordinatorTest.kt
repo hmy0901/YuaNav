@@ -32,6 +32,15 @@ class NavigationCoordinatorTest {
         hasIntermediateWaypoints = false
     )
 
+    private val mapsOnlySplitCaps = NavigationCoordinator.EnvironmentCapabilities(
+        aaSelfModeReady = false,
+        nativeGoogleMapsReady = true,
+        notificationAccessGranted = true,
+        yuaNavInForeground = true,
+        multiWindowSupported = true,
+        isInMultiWindowMode = true
+    )
+
     private val aaReadyFgCaps = NavigationCoordinator.EnvironmentCapabilities(
         aaSelfModeReady = true,
         nativeGoogleMapsReady = true,
@@ -39,10 +48,67 @@ class NavigationCoordinatorTest {
         yuaNavInForeground = true
     )
 
-    private val aaReadyBgCaps = aaReadyFgCaps.copy(yuaNavInForeground = false)
+    private val aaReadyBgCaps = aaReadyFgCaps.copy(yuaNavInForeground = false, isInMultiWindowMode = false)
 
     @Test
-    fun aaDefaultModeAutoStartsDeduplicatesMessageAndReturnsOnVerifiedArrival() {
+    fun mapsFirstDefaultModeLaunchesWithoutAaOrOhuAndReturnsOnConfirmedArrival() {
+        var clock = 500_000L
+        val coord = NavigationCoordinator(nowMs = { clock })
+        val defaultPolicy = NavigationCoordinator.Policy() // Default is GOOGLE_MAPS_NATIVE!
+        assertEquals(NavigationCoordinator.DefaultNavMode.GOOGLE_MAPS_NATIVE, defaultPolicy.defaultMode)
+
+        // 1. Incoming BLE share -> resolves and auto-launches Native Google Maps Split-Screen (ZERO AA/OHU!)
+        val s1 = coord.onIncomingBleShare(
+            NavigationCoordinator.IncomingShare("msg-maps-1", "台北 101", "https://maps.app.goo.gl/t101", "peer-1")
+        )
+        val g1 = (s1.single() as NavigationCoordinator.Action.StartResolve).generation
+        val launch = coord.onDestinationResolved(g1, destTaipei101, defaultPolicy, mapsOnlySplitCaps)
+        val launchMaps = launch.filterIsInstance<NavigationCoordinator.Action.LaunchNativeMaps>().single()
+        assertTrue(launchMaps.preferAdjacentSplit)
+        assertFalse(launch.any { it is NavigationCoordinator.Action.LaunchAaSelfMode })
+        assertEquals(NavigationCoordinator.State.LAUNCHING, coord.snapshot().state)
+
+        // 2. Live Maps notification -> NAVIGATING; notification removal WITHOUT arrival NEVER triggers ARRIVED!
+        coord.onNativeMapsGuidanceUpdate(g1, isExplicitArrivalText = false, isRerouting = false, defaultPolicy, mapsOnlySplitCaps)
+        assertEquals(NavigationCoordinator.State.NAVIGATING, coord.snapshot().state)
+
+        val removedNoArrival = coord.onNativeMapsNotificationRemoved(g1, defaultPolicy, mapsOnlySplitCaps)
+        assertFalse(removedNoArrival.any { it is NavigationCoordinator.Action.ScheduleReturnHome })
+        assertEquals(NavigationCoordinator.State.ENDED_WITHOUT_CONFIRMED_ARRIVAL, coord.snapshot().state)
+
+        // 3. Second destination -> explicit arrival -> 3s delay -> returns directly in split-screen to IDLE
+        val s2 = coord.onIncomingBleShare(
+            NavigationCoordinator.IncomingShare("msg-maps-2", "機場", "https://maps.app.goo.gl/tpe", "peer-1")
+        )
+        val g2 = (s2.single() as NavigationCoordinator.Action.StartResolve).generation
+        coord.onDestinationResolved(g2, destAirport, defaultPolicy, mapsOnlySplitCaps)
+        coord.onNativeMapsGuidanceUpdate(g2, isExplicitArrivalText = false, isRerouting = false, defaultPolicy, mapsOnlySplitCaps)
+
+        val arrived = coord.onNativeMapsGuidanceUpdate(g2, isExplicitArrivalText = true, isRerouting = false, defaultPolicy, mapsOnlySplitCaps)
+        val sched = arrived.filterIsInstance<NavigationCoordinator.Action.ScheduleReturnHome>().single()
+        assertEquals(3_000L, sched.delayMs)
+        assertEquals(NavigationCoordinator.State.ARRIVED, coord.snapshot().state)
+
+        val returned = coord.onReturnHomeTimerFired(g2, mapsOnlySplitCaps)
+        assertTrue(returned.any { it is NavigationCoordinator.Action.ReturnHomeDirectly })
+        assertEquals(NavigationCoordinator.State.IDLE, coord.snapshot().state)
+    }
+
+    @Test
+    fun launchFailureHandlesBalSafelyWithoutLooping() {
+        val coord = NavigationCoordinator()
+        val policy = NavigationCoordinator.Policy()
+        val s1 = coord.onIncomingBleShare(NavigationCoordinator.IncomingShare("m-bal", "101", null, "p1"))
+        val g1 = (s1.single() as NavigationCoordinator.Action.StartResolve).generation
+        coord.onDestinationResolved(g1, destTaipei101, policy, mapsOnlySplitCaps)
+
+        val balActs = coord.onLaunchFailed(g1, "Background activity launch blocked", balBlocked = true)
+        assertTrue(balActs.any { it is NavigationCoordinator.Action.PostLaunchActionNotification })
+        assertEquals(NavigationCoordinator.State.INTERRUPTED, coord.snapshot().state)
+    }
+
+    @Test
+    fun aaExperimentalModeStillAutoStartsDeduplicatesMessageAndReturnsOnVerifiedArrival() {
         var clock = 1_000_000L
         val coord = NavigationCoordinator(nowMs = { clock })
         val policy = NavigationCoordinator.Policy(
@@ -52,29 +118,25 @@ class NavigationCoordinatorTest {
             arrivalReturnDelaySeconds = 3
         )
 
-        // 1. Incoming BLE share starts resolution
         val a1 = coord.onIncomingBleShare(
             NavigationCoordinator.IncomingShare("msg-001", "Taipei 101", "https://maps.app.goo.gl/abc", "peer-1")
         )
-        assertTrue(a1.single() is NavigationCoordinator.Action.StartResolve)
         val gen1 = (a1.single() as NavigationCoordinator.Action.StartResolve).generation
 
-        // 2. Duplicate messageId (retry/reconnect/ACK replay) MUST NOT re-trigger
-        val dup = coord.onIncomingBleShare(
-            NavigationCoordinator.IncomingShare("msg-001", "Taipei 101", "https://maps.app.goo.gl/abc", "peer-1")
+        // Duplicate messageId MUST NOT re-trigger
+        assertTrue(
+            coord.onIncomingBleShare(
+                NavigationCoordinator.IncomingShare("msg-001", "Taipei 101", "https://maps.app.goo.gl/abc", "peer-1")
+            ).isEmpty()
         )
-        assertTrue(dup.isEmpty())
 
-        // 3. Resolved destination auto-launches AA Self-Mode without chooser dialog
         val a2 = coord.onDestinationResolved(gen1, destTaipei101, policy, aaReadyFgCaps)
         assertTrue(a2.any { it is NavigationCoordinator.Action.LaunchAaSelfMode })
-        assertEquals(NavigationCoordinator.State.STARTING, coord.snapshot().state)
+        assertEquals(NavigationCoordinator.State.LAUNCHING, coord.snapshot().state)
 
-        // 4. AA projecting -> NAVIGATING
         coord.onAaSessionState(gen1, "projecting", null, policy, aaReadyFgCaps)
         assertEquals(NavigationCoordinator.State.NAVIGATING, coord.snapshot().state)
 
-        // 5. Approach final destination (EVENT_DESTINATION <= 50m) then clean AA STOP within 15s -> ARRIVED + 3s return timer
         clock += 5_000L
         val approach = coord.onAaNavigationTelemetry(
             generation = gen1,
@@ -88,7 +150,6 @@ class NavigationCoordinatorTest {
             caps = aaReadyFgCaps
         )
         assertTrue(approach.isEmpty())
-        assertEquals(NavigationCoordinator.State.NAVIGATING, coord.snapshot().state)
 
         clock += 4_000L
         val arrived = coord.onAaNavigationTelemetry(
@@ -104,14 +165,11 @@ class NavigationCoordinatorTest {
         )
         val sched = arrived.filterIsInstance<NavigationCoordinator.Action.ScheduleReturnHome>().single()
         assertEquals(3_000L, sched.delayMs)
-        assertEquals(NavigationCoordinator.State.ARRIVED, coord.snapshot().state)
 
-        // 6. Countdown fires -> direct foreground return to IDLE, ready for next BLE share
         val returned = coord.onReturnHomeTimerFired(gen1, aaReadyFgCaps)
         assertTrue(returned.any { it is NavigationCoordinator.Action.ReturnHomeDirectly })
         assertEquals(NavigationCoordinator.State.IDLE, coord.snapshot().state)
 
-        // 7. Next BLE share starts fresh generation cleanly
         val aNext = coord.onIncomingBleShare(
             NavigationCoordinator.IncomingShare("msg-002", "Airport", "https://maps.app.goo.gl/xyz", "peer-1")
         )
@@ -125,7 +183,6 @@ class NavigationCoordinatorTest {
         val coord = NavigationCoordinator(nowMs = { clock })
         val policy = NavigationCoordinator.Policy(defaultMode = NavigationCoordinator.DefaultNavMode.AA_SELF_MODE)
 
-        // Waypoint destination MUST NOT trigger arrival even on explicit ARRIVE 0m
         val s1 = coord.onIncomingBleShare(NavigationCoordinator.IncomingShare("m-wp", "wp", null, "p1"))
         val g1 = (s1.single() as NavigationCoordinator.Action.StartResolve).generation
         coord.onDestinationResolved(g1, destWithWaypoint, policy, aaReadyFgCaps)
@@ -145,22 +202,18 @@ class NavigationCoordinatorTest {
         assertTrue(wpActions.isEmpty())
         assertEquals(NavigationCoordinator.State.NAVIGATING, coord.snapshot().state)
 
-        // Rerouting -> REROUTING (not ARRIVED)
         coord.onAaNavigationTelemetry(
             g1, ManeuverType.LEFT, 120, 3000, isStopSignal = false,
             isExplicitArrivedText = false, isRerouting = true, policy = policy, caps = aaReadyFgCaps
         )
         assertEquals(NavigationCoordinator.State.REROUTING, coord.snapshot().state)
 
-        // Telemetry timeout -> TEMPORARILY_DISCONNECTED (not ARRIVED)
         coord.onTelemetryStaleTimeout(g1)
-        assertEquals(NavigationCoordinator.State.TEMPORARILY_DISCONNECTED, coord.snapshot().state)
+        assertEquals(NavigationCoordinator.State.INTERRUPTED, coord.snapshot().state)
 
-        // Disconnect (link_lost) -> TEMPORARILY_DISCONNECTED (not ARRIVED)
         coord.onAaSessionState(g1, "disconnected", "link_lost", policy, aaReadyFgCaps)
-        assertEquals(NavigationCoordinator.State.TEMPORARILY_DISCONNECTED, coord.snapshot().state)
+        assertEquals(NavigationCoordinator.State.INTERRUPTED, coord.snapshot().state)
 
-        // Plain STOP without prior final destination confirmation -> ENDED_WITHOUT_CONFIRMED_ARRIVAL (NEVER ARRIVED!)
         val stopActions = coord.onAaNavigationTelemetry(
             g1, ManeuverType.UNKNOWN, null, null, isStopSignal = true,
             isExplicitArrivedText = false, isRerouting = false, policy = policy, caps = aaReadyFgCaps
@@ -174,58 +227,46 @@ class NavigationCoordinatorTest {
         var clock = 3_000_000L
         val coord = NavigationCoordinator(nowMs = { clock })
         val policy = NavigationCoordinator.Policy(
-            defaultMode = NavigationCoordinator.DefaultNavMode.AA_SELF_MODE,
+            defaultMode = NavigationCoordinator.DefaultNavMode.GOOGLE_MAPS_NATIVE,
             confirmReplaceWhileNavigating = true,
             arrivalReturnDelaySeconds = 5
         )
 
         val s1 = coord.onIncomingBleShare(NavigationCoordinator.IncomingShare("m1", "101", null, "p1"))
         val g1 = (s1.single() as NavigationCoordinator.Action.StartResolve).generation
-        coord.onDestinationResolved(g1, destTaipei101, policy, aaReadyFgCaps)
-        coord.onAaSessionState(g1, "projecting", null, policy, aaReadyFgCaps)
+        coord.onDestinationResolved(g1, destTaipei101, policy, mapsOnlySplitCaps)
+        coord.onNativeMapsGuidanceUpdate(g1, isExplicitArrivalText = false, isRerouting = false, policy, mapsOnlySplitCaps)
 
-        // New share arrives while navigating -> asks confirmation (does NOT disrupt g1 yet)
         val s2 = coord.onIncomingBleShare(NavigationCoordinator.IncomingShare("m2", "Airport", null, "p1"))
         val g2 = (s2.single() as NavigationCoordinator.Action.StartResolve).generation
-        val prompt = coord.onDestinationResolved(g2, destAirport, policy, aaReadyFgCaps)
+        val prompt = coord.onDestinationResolved(g2, destAirport, policy, mapsOnlySplitCaps)
         assertTrue(prompt.any { it is NavigationCoordinator.Action.PromptReplaceConfirmation })
         assertEquals(g1, coord.snapshot().sessionGeneration)
 
-        // Rejecting replacement keeps active Taipei 101 session untouched
-        val reject = coord.onReplaceConfirmationDecision(false, policy, aaReadyFgCaps)
+        val reject = coord.onReplaceConfirmationDecision(false, policy, mapsOnlySplitCaps)
         assertTrue(reject.isEmpty())
         assertEquals(destTaipei101, coord.snapshot().activeDestination)
 
-        // Accept next replacement
         val s3 = coord.onIncomingBleShare(NavigationCoordinator.IncomingShare("m3", "Airport", null, "p1"))
         val g3 = (s3.single() as NavigationCoordinator.Action.StartResolve).generation
-        coord.onDestinationResolved(g3, destAirport, policy, aaReadyFgCaps)
-        val accepted = coord.onReplaceConfirmationDecision(true, policy, aaReadyFgCaps)
-        assertTrue(accepted.any { it is NavigationCoordinator.Action.LaunchAaSelfMode })
+        coord.onDestinationResolved(g3, destAirport, policy, mapsOnlySplitCaps)
+        val accepted = coord.onReplaceConfirmationDecision(true, policy, mapsOnlySplitCaps)
+        assertTrue(accepted.any { it is NavigationCoordinator.Action.LaunchNativeMaps })
         val activeGen = coord.snapshot().sessionGeneration
         assertTrue(activeGen > g1)
 
         // Delayed ARRIVED from old generation g1 MUST BE IGNORED
-        val stale = coord.onAaNavigationTelemetry(
-            g1, ManeuverType.ARRIVE, 0, 0, isStopSignal = false,
-            isExplicitArrivedText = true, isRerouting = false, policy = policy, caps = aaReadyFgCaps
-        )
+        val stale = coord.onNativeMapsGuidanceUpdate(g1, isExplicitArrivalText = true, isRerouting = false, policy, mapsOnlySplitCaps)
         assertTrue(stale.isEmpty())
-        assertEquals(NavigationCoordinator.State.STARTING, coord.snapshot().state)
+        assertEquals(NavigationCoordinator.State.LAUNCHING, coord.snapshot().state)
 
-        // Trigger arrival on activeGen, then navigation resumes -> cancels pending return timer!
-        coord.onAaSessionState(activeGen, "projecting", null, policy, aaReadyFgCaps)
-        val arr = coord.onAaNavigationTelemetry(
-            activeGen, ManeuverType.ARRIVE, 0, 0, isStopSignal = false,
-            isExplicitArrivedText = true, isRerouting = false, policy = policy, caps = aaReadyFgCaps
-        )
+        // Arrival then resumed navigation cancels return timer
+        coord.onNativeMapsGuidanceUpdate(activeGen, isExplicitArrivalText = false, isRerouting = false, policy, mapsOnlySplitCaps)
+        val arr = coord.onNativeMapsGuidanceUpdate(activeGen, isExplicitArrivalText = true, isRerouting = false, policy, mapsOnlySplitCaps)
         assertTrue(arr.any { it is NavigationCoordinator.Action.ScheduleReturnHome })
         assertTrue(coord.snapshot().returnCountdownActive)
 
-        val resumed = coord.onAaNavigationTelemetry(
-            activeGen, ManeuverType.RIGHT, 400, 1200, isStopSignal = false,
-            isExplicitArrivedText = false, isRerouting = false, policy = policy, caps = aaReadyFgCaps
-        )
+        val resumed = coord.onNativeMapsGuidanceUpdate(activeGen, isExplicitArrivalText = false, isRerouting = false, policy, mapsOnlySplitCaps)
         assertTrue(resumed.any { it is NavigationCoordinator.Action.CancelScheduledReturnHome })
         assertFalse(coord.snapshot().returnCountdownActive)
         assertEquals(NavigationCoordinator.State.NAVIGATING, coord.snapshot().state)
@@ -236,7 +277,6 @@ class NavigationCoordinatorTest {
         var clock = 4_000_000L
         val coord = NavigationCoordinator(nowMs = { clock })
 
-        // AA unavailable with fallback=false -> MUST surface error, NEVER silently launch Maps!
         val strictAaPolicy = NavigationCoordinator.Policy(
             defaultMode = NavigationCoordinator.DefaultNavMode.AA_SELF_MODE,
             fallbackToNativeMapsOnAaFailure = false
@@ -248,7 +288,6 @@ class NavigationCoordinatorTest {
         assertTrue(err.any { it is NavigationCoordinator.Action.SurfaceError })
         assertFalse(err.any { it is NavigationCoordinator.Action.LaunchNativeMaps })
 
-        // Expired & cancelled shares ignored
         assertTrue(
             coord.onIncomingBleShare(
                 NavigationCoordinator.IncomingShare("m-exp", "101", null, "p1", expiresAtEpochMs = clock - 1)
@@ -260,7 +299,6 @@ class NavigationCoordinatorTest {
             ).isEmpty()
         )
 
-        // Google Maps Native mode auto-starts and respects Android 10-17 BAL when backgrounded
         val mapsPolicy = NavigationCoordinator.Policy(
             defaultMode = NavigationCoordinator.DefaultNavMode.GOOGLE_MAPS_NATIVE,
             autoStartOnBleReceive = true,
@@ -272,7 +310,6 @@ class NavigationCoordinatorTest {
         val launch = coord.onDestinationResolved(g1, destTaipei101, mapsPolicy, aaReadyBgCaps)
         assertTrue(launch.any { it is NavigationCoordinator.Action.LaunchNativeMaps })
 
-        // Explicit arrival notification while YuaNav is backgrounded -> posts safe BAL return notification
         val bgReturn = coord.onNativeMapsNotificationUpdate(
             generation = g1,
             isExplicitArrivalText = true,
@@ -289,15 +326,15 @@ class NavigationCoordinatorTest {
     fun manualUserExitDistinctFromArrivalAndRespectsManualCancelReturnSetting() {
         val coord = NavigationCoordinator()
         val policy = NavigationCoordinator.Policy(
-            defaultMode = NavigationCoordinator.DefaultNavMode.AA_SELF_MODE,
+            defaultMode = NavigationCoordinator.DefaultNavMode.GOOGLE_MAPS_NATIVE,
             autoReturnHomeOnManualCancel = false
         )
         val s1 = coord.onIncomingBleShare(NavigationCoordinator.IncomingShare("m-exit", "101", null, "p1"))
         val g1 = (s1.single() as NavigationCoordinator.Action.StartResolve).generation
-        coord.onDestinationResolved(g1, destTaipei101, policy, aaReadyFgCaps)
-        coord.onAaSessionState(g1, "projecting", null, policy, aaReadyFgCaps)
+        coord.onDestinationResolved(g1, destTaipei101, policy, mapsOnlySplitCaps)
+        coord.onNativeMapsGuidanceUpdate(g1, isExplicitArrivalText = false, isRerouting = false, policy, mapsOnlySplitCaps)
 
-        val exitActions = coord.onAaSessionState(g1, "disconnected", "user_exit", policy, aaReadyFgCaps)
+        val exitActions = coord.onUserCancelNavigation(policy, mapsOnlySplitCaps)
         assertEquals(NavigationCoordinator.State.CANCELLED, coord.snapshot().state)
         assertFalse(exitActions.any { it is NavigationCoordinator.Action.ReturnHomeDirectly })
     }

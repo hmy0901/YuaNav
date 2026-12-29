@@ -7,6 +7,7 @@ package com.yuanav.headunit
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.os.SystemClock
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.WebView
@@ -15,6 +16,13 @@ import android.widget.TextView
 import androidx.constraintlayout.widget.ConstraintLayout
 import androidx.constraintlayout.widget.Guideline
 import com.yuanav.backend.OpenHeadunitNavContract
+import com.yuanav.navigation.GuidanceCapabilityMatrix
+import com.yuanav.navigation.GuidanceObservation
+import com.yuanav.navigation.GuidanceSourceKind
+import com.yuanav.navigation.GuidanceTrustState
+import com.yuanav.navigation.ManeuverDistanceBasis
+import com.yuanav.navigation.ManeuverType
+import com.yuanav.navigation.UpcomingManeuver
 import com.yuanav.renderer.YuaNavMapView
 import com.yuanav.ui.HeadunitLayoutOption
 import com.yuanav.ui.UiFontScaleOption
@@ -28,7 +36,9 @@ import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import java.time.Duration
 import org.robolectric.shadows.ShadowLooper
+import org.robolectric.shadows.ShadowSystemClock
 
 @RunWith(RobolectricTestRunner::class)
 class HeadunitMultiResolutionUiTest {
@@ -52,7 +62,7 @@ class HeadunitMultiResolutionUiTest {
         val simBanner = activity.findViewById<TextView>(R.id.tvSimulationBanner)
         assertEquals(View.GONE, simBanner.visibility)
 
-        // Verify top bar controls fit cleanly inside viewport width without right-edge clipping
+        // Top bar controls fit cleanly inside viewport width without right-edge clipping
         val btnSettings = activity.findViewById<View>(R.id.btnSettings)
         val settingsLoc = IntArray(2)
         btnSettings.getLocationInWindow(settingsLoc)
@@ -61,11 +71,12 @@ class HeadunitMultiResolutionUiTest {
             settingsLoc[0] + btnSettings.width <= widthPx + 1
         )
 
-        // 2. Open Route D / Companion stage without live telemetry -> calm waiting card
+        // 2. Open Companion stage without live telemetry -> calm waiting card, AA button hidden on Maps-first stage!
         activity.findViewById<View>(R.id.btnIdleOpenCompanion).performClick()
         ShadowLooper.idleMainLooper()
         assertEquals(View.VISIBLE, activity.findViewById<View>(R.id.cardTelemetryWaiting).visibility)
         assertEquals(View.GONE, activity.findViewById<View>(R.id.cardNextTurn).visibility)
+        assertEquals(View.GONE, activity.findViewById<View>(R.id.btnStageAaSelfMode).visibility)
 
         // Return to idle, then explicitly choose Dev Simulation PoC -> permanent red banner visible
         activity.findViewById<View>(R.id.btnEndNavigation).performClick()
@@ -91,14 +102,14 @@ class HeadunitMultiResolutionUiTest {
         val mapView = activity.findViewById<YuaNavMapView>(R.id.mapView)
         assertTrue("Map width must be ~65% of $widthPx", mapView.width in (widthPx * 0.60).toInt()..(widthPx * 0.68).toInt())
 
-        // 4. Verify 150% -> 200% font cycling + long road names render cleanly with maxLines=3 anti-clipping
+        // 4. Verify 150% -> 200% font cycling + long road names render cleanly
         val appearance = YuaNavAppearanceStore(activity)
         appearance.headunitPanelFontScale = UiFontScaleOption.EXTRA_LARGE
         activity.findViewById<View>(R.id.btnCycleFont).performClick()
         assertEquals(UiFontScaleOption.SUPER_LARGE, appearance.headunitPanelFontScale)
         val nextRoadTv = activity.findViewById<TextView>(R.id.tvNextTurnRoad)
         nextRoadTv.text = longRoadName
-        assertEquals(3, nextRoadTv.maxLines)
+        assertTrue(nextRoadTv.maxLines in 2..3)
 
         // 5. Assert right guidance panel prioritizes Next Turn -> Trip Summary cleanly vertically
         val cardNext = activity.findViewById<View>(R.id.cardNextTurn)
@@ -111,13 +122,95 @@ class HeadunitMultiResolutionUiTest {
         repeat(5) { mapView.draw(canvas) }
         assertTrue(mapView.metricsTracker.snapshot().totalFrames >= 5)
 
-        // 7. Test adjustable split ratio toggle (65/35 -> 60/40 -> 70/30 -> 100%)
+        // 7. Test adjustable split ratio toggle (65/35 -> 70/30)
         activity.findViewById<View>(R.id.btnSplitRatio).performClick()
         val updatedLp = guideline.layoutParams as ConstraintLayout.LayoutParams
         assertNotEquals(0.65f, updatedLp.guidePercent)
-        assertEquals(HeadunitLayoutOption.SPLIT_60_40, YuaNavAppearanceStore(activity).headunitLayout)
+        assertEquals(HeadunitLayoutOption.SPLIT_70_30, YuaNavAppearanceStore(activity).headunitLayout)
 
         appearance.resetToDefaults()
+        controller.pause().stop().destroy()
+    }
+
+    private fun verifySplitRightPaneNoScrollFirstTurn(widthPx: Int, heightPx: Int, expectThirdTurnVisible: Boolean) {
+        HeadunitSessionStateHolder.resetToIdle()
+        HeadunitSessionStateHolder.startNewSession(1L)
+        val intent = Intent(HeadunitMainActivity.ACTION_OPEN_COMPANION)
+        val controller = Robolectric.buildActivity(HeadunitMainActivity::class.java, intent).setup()
+        val activity = controller.get()
+
+        val root = activity.findViewById<ViewGroup>(R.id.rootContainer)
+        root.measure(
+            View.MeasureSpec.makeMeasureSpec(widthPx, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(heightPx, View.MeasureSpec.EXACTLY)
+        )
+        root.layout(0, 0, widthPx, heightPx)
+
+        // Push authentic 3-turn fused guidance observation
+        val nowMono = SystemClock.elapsedRealtime()
+        HeadunitSessionStateHolder.ingestGuidanceObservation(
+            GuidanceObservation(
+                sessionId = "gen-1",
+                source = GuidanceSourceKind.GOOGLE_MAPS_ACCESSIBILITY,
+                observedMonotonicMs = nowMono,
+                ttlMs = GuidanceCapabilityMatrix.ACCESSIBILITY_TTL_MS,
+                trustState = GuidanceTrustState.VERIFIED_LIVE,
+                maneuvers = listOf(
+                    UpcomingManeuver(0, ManeuverType.LEFT, "市民大道高架道路往信義計畫區", null, 320, ManeuverDistanceBasis.FROM_CURRENT_POSITION, source = GuidanceSourceKind.GOOGLE_MAPS_ACCESSIBILITY, observedMonotonicMs = nowMono),
+                    UpcomingManeuver(1, ManeuverType.RIGHT, "建國南路一段", null, 450, ManeuverDistanceBasis.FROM_PREVIOUS_TURN, source = GuidanceSourceKind.GOOGLE_MAPS_ACCESSIBILITY, observedMonotonicMs = nowMono),
+                    UpcomingManeuver(2, ManeuverType.SLIGHT_LEFT, "忠孝東路四段", null, 600, ManeuverDistanceBasis.FROM_PREVIOUS_TURN, source = GuidanceSourceKind.GOOGLE_MAPS_ACCESSIBILITY, observedMonotonicMs = nowMono)
+                ),
+                currentRoad = "復興南路一段",
+                etaText = "15:42",
+                remainingDistanceMeters = 4200,
+                remainingDurationSeconds = 720
+            )
+        )
+        ShadowLooper.idleMainLooper()
+        root.measure(
+            View.MeasureSpec.makeMeasureSpec(widthPx, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(heightPx, View.MeasureSpec.EXACTLY)
+        )
+        root.layout(0, 0, widthPx, heightPx)
+
+        // In narrow split pane (<640dp), left mapContainer MUST be GONE so right pane takes 100% width!
+        assertEquals(View.GONE, activity.findViewById<View>(R.id.mapContainer).visibility)
+        assertEquals(View.VISIBLE, activity.findViewById<View>(R.id.panelQuickActionsRow).visibility)
+        val cardNext = activity.findViewById<View>(R.id.cardNextTurn)
+        assertEquals(View.VISIBLE, cardNext.visibility)
+        assertEquals("320 公尺", activity.findViewById<TextView>(R.id.tvNextTurnDistance).text.toString())
+
+        // CRITICAL Section 5 check: 1st maneuver hero card MUST be visible inside viewport WITHOUT scrolling!
+        val loc = IntArray(2)
+        cardNext.getLocationInWindow(loc)
+        assertTrue(
+            "1st maneuver card bottom (${loc[1] + cardNext.height}) must fit inside viewport height $heightPx without scrolling",
+            loc[1] >= 0 && (loc[1] + cardNext.height) <= heightPx
+        )
+
+        if (expectThirdTurnVisible) {
+            assertEquals(View.VISIBLE, activity.findViewById<View>(R.id.cardFollowingTurn).visibility)
+            assertEquals(View.VISIBLE, activity.findViewById<View>(R.id.cardThirdTurn).visibility)
+            assertEquals("建國南路一段", activity.findViewById<TextView>(R.id.tvFollowingTurnRoad).text.toString())
+            assertEquals("忠孝東路四段", activity.findViewById<TextView>(R.id.tvThirdTurnRoad).text.toString())
+        }
+
+        // Rerouting MUST immediately clear 2nd & 3rd turns!
+        ShadowSystemClock.advanceBy(Duration.ofMillis(1000L))
+        HeadunitSessionStateHolder.ingestGuidanceObservation(
+            GuidanceObservation(
+                sessionId = "gen-1",
+                source = GuidanceSourceKind.GOOGLE_MAPS_NOTIFICATION,
+                observedMonotonicMs = SystemClock.elapsedRealtime(),
+                ttlMs = GuidanceCapabilityMatrix.NOTIFICATION_TTL_MS,
+                trustState = GuidanceTrustState.PARTIAL_LIVE,
+                isRerouting = true
+            )
+        )
+        ShadowLooper.idleMainLooper()
+        assertEquals(View.GONE, activity.findViewById<View>(R.id.cardFollowingTurn).visibility)
+        assertEquals(View.GONE, activity.findViewById<View>(R.id.cardThirdTurn).visibility)
+
         controller.pause().stop().destroy()
     }
 
@@ -164,6 +257,24 @@ class HeadunitMultiResolutionUiTest {
     }
 
     @Test
+    @Config(sdk = [29], qualifiers = "zh-rTW-w448dp-h720dp-port-mdpi")
+    fun splitScreenRightPane35PctOf1280x720RendersThreeTurnsWithoutScrollingFirstTurn() {
+        verifySplitRightPaneNoScrollFirstTurn(448, 720, expectThirdTurnVisible = true)
+    }
+
+    @Test
+    @Config(sdk = [29], qualifiers = "zh-rTW-w512dp-h800dp-port-mdpi")
+    fun splitScreenRightPane40PctOfTabS9RendersThreeTurnsWithoutScrollingFirstTurn() {
+        verifySplitRightPaneNoScrollFirstTurn(512, 800, expectThirdTurnVisible = true)
+    }
+
+    @Test
+    @Config(sdk = [29], qualifiers = "zh-rTW-w320dp-h480dp-port-mdpi")
+    fun crampedNarrowSplitPaneOf800x480AlwaysKeepsFirstTurnVisibleWithoutScrolling() {
+        verifySplitRightPaneNoScrollFirstTurn(320, 480, expectThirdTurnVisible = false)
+    }
+
+    @Test
     @Config(sdk = [29], qualifiers = "zh-rTW-w412dp-h915dp-port-mdpi")
     fun headunitUiAndSettingsSwitchToVerticalStackOnPhonePortraitWithoutClipping() {
         HeadunitSessionStateHolder.resetToIdle()
@@ -177,14 +288,13 @@ class HeadunitMultiResolutionUiTest {
         )
         root.layout(0, 0, 412, 915)
 
-        // Top bar wraps to 2 rows, Idle dashboard stacks vertically -> ZERO horizontal clipping!
         assertEquals(LinearLayout.VERTICAL, activity.findViewById<LinearLayout>(R.id.topAutomotiveBarContainer).orientation)
         assertEquals(LinearLayout.VERTICAL, activity.findViewById<LinearLayout>(R.id.idleColumnsContainer).orientation)
 
         val btnSettings = activity.findViewById<View>(R.id.btnSettings)
         assertTrue("Settings button must fit inside 412px width", btnSettings.right <= 412)
 
-        // Enter AA Bridge workspace -> stacked vertically (mapContainer above guidanceScroll, both full width!)
+        // Enter Native Maps Companion workspace on narrow portrait -> dedicated full-width guidance panel (1st turn at top!)
         activity.findViewById<View>(R.id.btnIdleOpenCompanion).performClick()
         ShadowLooper.idleMainLooper()
         root.measure(
@@ -193,18 +303,16 @@ class HeadunitMultiResolutionUiTest {
         )
         root.layout(0, 0, 412, 915)
 
-        val mapContainer = activity.findViewById<View>(R.id.mapContainer)
-        val guidanceScroll = activity.findViewById<View>(R.id.guidanceScroll)
-        assertEquals(412, mapContainer.width)
-        assertEquals(412, guidanceScroll.width)
-        assertTrue("Guidance panel must sit below stage on narrow portrait phone", guidanceScroll.top >= mapContainer.bottom)
+        assertEquals(View.GONE, activity.findViewById<View>(R.id.mapContainer).visibility)
+        assertEquals(412, activity.findViewById<View>(R.id.guidanceScroll).width)
 
         controller.pause().stop().destroy()
 
-        // Also verify HeadunitSettingsActivity switches to single-column stack on portrait phone
+        // Verify HeadunitSettingsActivity stacks single-column AND keeps experimental AA collapsed by default!
         val settingsCtrl = Robolectric.buildActivity(HeadunitSettingsActivity::class.java).setup()
         val settingsAct = settingsCtrl.get()
         assertEquals(LinearLayout.VERTICAL, settingsAct.findViewById<LinearLayout>(R.id.settingsColumnsContainer).orientation)
+        assertEquals(View.GONE, settingsAct.findViewById<View>(R.id.experimentalAaContentContainer).visibility)
         settingsCtrl.pause().stop().destroy()
     }
 

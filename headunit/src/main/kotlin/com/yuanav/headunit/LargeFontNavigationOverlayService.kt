@@ -18,6 +18,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.SystemClock
 import android.provider.Settings
 import android.util.Log
 import android.util.TypedValue
@@ -33,26 +34,29 @@ import android.widget.Toast
 import androidx.core.app.NotificationCompat
 import com.yuanav.backend.GoogleMapsNotificationParser
 import com.yuanav.backend.OpenHeadunitNavContract
+import com.yuanav.navigation.FusedGuidanceState
+import com.yuanav.navigation.GuidanceSourceKind
+import com.yuanav.navigation.ManeuverDistanceBasis
+import com.yuanav.navigation.ManeuverType
 import com.yuanav.ui.YuaNavAppearanceStore
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import kotlin.math.abs
 
 /**
  * Backup Optional Large-Font Companion Overlay Service (user-consented SYSTEM_ALERT_WINDOW).
- * NOT a substitute for same-screen integrated navigation; retained as a rock-solid backup when
- * external AA / Google Maps runs full-screen on single-window headunits.
+ * NOT a substitute for native Google Maps split-screen; retained as a reliable backup when a device
+ * does not support multi-window or when Google Maps runs fullscreen (Section 3 & T16).
  *
- * v0.1.0-alpha.5 Root-Cause Fixes for Tab S9 (Android 14-17) failure:
- * 1. Promotes itself to a `specialUse` Foreground Service so Android 14-17 NEVER kills or blocks
- *    the overlay service when Google Maps or Open Headunit takes foreground.
- * 2. On API 30+ creates a proper visual WindowContext (`createDisplayContext` +
- *    `createWindowContext(TYPE_APPLICATION_OVERLAY, null)`) wrapped with Material 3 theme and
- *    obtains `WindowManager` from that WindowContext (fixes non-visual Service context failures).
- * 3. Registers its OWN Open Headunit AA Channel 10 receiver + 5s staleness/permission watchdog so
- *    it updates live even while `HeadunitMainActivity` is paused/backgrounded, and clears safely
- *    on STOP, arrival, expiry, or revoked overlay permission.
- * 4. Converts position/max-width from dp to px (prevents clipping under high-DPI status bars),
- *    supports dragging, 100/125/150/200% font, 1-tap Return to YuaNav, and surfaces real errors
- *    instead of swallowing exceptions silently.
+ * v0.1.0-alpha.6 upgrades:
+ * - Renders directly from [FusedGuidanceState] (Google Maps Notification / Passive Accessibility / AA Ch10)
+ *   with a live [ManeuverArrowView], 1st maneuver distance + road, optional verified 2nd maneuver preview,
+ *   and ETA / remaining distance.
+ * - Uses monotonic TTL evaluation (`fusionEngine.evaluate()`) every 5s + permission check so expired,
+ *   ended, or revoked sessions clear immediately with zero ghost turns.
+ * - Preserves API 30+ `createDisplayContext` + `createWindowContext(TYPE_APPLICATION_OVERLAY)` and
+ *   `specialUse` Foreground Service fixes for Android 14–17 (Tab S9).
  */
 class LargeFontNavigationOverlayService : Service() {
     companion object {
@@ -70,6 +74,10 @@ class LargeFontNavigationOverlayService : Service() {
         @Volatile
         private var instance: LargeFontNavigationOverlayService? = null
 
+        fun pushFusedGuidance(fused: FusedGuidanceState?) {
+            mainHandler.post { instance?.renderCurrentBestGuidance(fusedOverride = fused) }
+        }
+
         fun pushGuidanceUpdate(guidance: GoogleMapsNotificationParser.ParsedNotificationGuidance?) {
             mainHandler.post { instance?.renderCurrentBestGuidance(guidanceOverride = guidance) }
         }
@@ -84,6 +92,7 @@ class LargeFontNavigationOverlayService : Service() {
     private var overlayParams: WindowManager.LayoutParams? = null
     private var aaReceiver: BroadcastReceiver? = null
     private lateinit var appearanceStore: YuaNavAppearanceStore
+    private val etaFormatter = SimpleDateFormat("HH:mm", Locale.getDefault())
 
     private val watchdogRunnable = object : Runnable {
         override fun run() {
@@ -102,7 +111,8 @@ class LargeFontNavigationOverlayService : Service() {
             if (comp != null && GoogleMapsNotificationParser.isStale(comp)) {
                 HeadunitSessionStateHolder.latestCompanionGuidance = null
             }
-            renderCurrentBestGuidance()
+            val evaluated = HeadunitSessionStateHolder.evaluateFreshGuidance()
+            renderCurrentBestGuidance(fusedOverride = evaluated)
             mainHandler.postDelayed(this, WATCHDOG_INTERVAL_MS)
         }
     }
@@ -112,23 +122,37 @@ class LargeFontNavigationOverlayService : Service() {
         instance = this
         appearanceStore = YuaNavAppearanceStore(this)
         ensureOverlayForeground()
-        aaReceiver = OpenHeadunitBridge.registerTelemetryReceiver(
-            context = this,
-            onTelemetry = { telemetry ->
-                val active = telemetry?.takeIf { !it.isStopSignal }
-                HeadunitSessionStateHolder.latestAaTelemetry = active
-                mainHandler.post { renderCurrentBestGuidance(aaOverride = active) }
-            },
-            onSessionState = { payload ->
-                HeadunitSessionStateHolder.aaBridgeSessionState = payload.state
-                if (payload.state.equals("disconnected", ignoreCase = true) ||
-                    payload.state.equals("failed", ignoreCase = true)
-                ) {
-                    HeadunitSessionStateHolder.latestAaTelemetry = null
-                    mainHandler.post { renderCurrentBestGuidance(aaOverride = null) }
+        // Register passive AA listener ONLY if user selected experimental AA mode; NEVER triggers AA/OHU!
+        if (appearanceStore.defaultNavigationModeName == "AA_SELF_MODE" ||
+            HeadunitSessionStateHolder.displayMode == HeadunitDisplayMode.ANDROID_AUTO_SELF_MODE
+        ) {
+            aaReceiver = OpenHeadunitBridge.registerTelemetryReceiver(
+                context = this,
+                onTelemetry = { telemetry ->
+                    val active = telemetry?.takeIf { !it.isStopSignal }
+                    HeadunitSessionStateHolder.latestAaTelemetry = active
+                    if (telemetry != null) {
+                        val obs = OpenHeadunitNavContract.toGuidanceObservation(
+                            telemetry = telemetry,
+                            sessionId = HeadunitSessionStateHolder.fusionEngine.activeSessionId(),
+                            observedMonotonicMs = SystemClock.elapsedRealtime()
+                        )
+                        HeadunitSessionStateHolder.ingestGuidanceObservation(obs)
+                    }
+                    mainHandler.post { renderCurrentBestGuidance(aaOverride = active) }
+                },
+                onSessionState = { payload ->
+                    HeadunitSessionStateHolder.aaBridgeSessionState = payload.state
+                    if (payload.state.equals("disconnected", ignoreCase = true) ||
+                        payload.state.equals("failed", ignoreCase = true)
+                    ) {
+                        HeadunitSessionStateHolder.latestAaTelemetry = null
+                        HeadunitSessionStateHolder.onDataSourceDisconnected(GuidanceSourceKind.ANDROID_AUTO_CHANNEL_10)
+                        mainHandler.post { renderCurrentBestGuidance(aaOverride = null) }
+                    }
                 }
-            }
-        )
+            )
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -148,7 +172,7 @@ class LargeFontNavigationOverlayService : Service() {
                     return START_NOT_STICKY
                 }
                 showOverlayIfNeeded()
-                renderCurrentBestGuidance()
+                renderCurrentBestGuidance(fusedOverride = HeadunitSessionStateHolder.evaluateFreshGuidance())
                 mainHandler.removeCallbacks(watchdogRunnable)
                 mainHandler.postDelayed(watchdogRunnable, WATCHDOG_INTERVAL_MS)
             }
@@ -236,7 +260,8 @@ class LargeFontNavigationOverlayService : Service() {
             }
         }
 
-        val maxCardWidthPx = minOf(dpToPx(360f), (resources.displayMetrics.widthPixels * 0.86f).toInt())
+        // Compact non-obstructive corner card (<= 38% width on wide headunits, clears Maps top banner)
+        val maxCardWidthPx = minOf(dpToPx(340f), (resources.displayMetrics.widthPixels * 0.42f).toInt().coerceAtLeast(dpToPx(240f)))
         val params = WindowManager.LayoutParams(
             maxCardWidthPx,
             WindowManager.LayoutParams.WRAP_CONTENT,
@@ -245,8 +270,8 @@ class LargeFontNavigationOverlayService : Service() {
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.END
-            x = dpToPx(14f)
-            y = dpToPx(42f) // Clears status bar across 160-560 dpi screens
+            x = dpToPx(12f)
+            y = dpToPx(44f)
         }
 
         attachDragSupport(view, params, wm)
@@ -257,7 +282,7 @@ class LargeFontNavigationOverlayService : Service() {
             overlayParams = params
             HeadunitSessionStateHolder.overlayActive = true
             HeadunitSessionStateHolder.lastOverlayError = null
-            Log.i(TAG, "Large-font companion overlay attached cleanly")
+            Log.i(TAG, "Large-font backup overlay attached cleanly")
         } catch (e: Exception) {
             val err = "${e.javaClass.simpleName}: ${e.message}"
             Log.e(TAG, "Failed to attach large-font overlay: $err", e)
@@ -286,7 +311,7 @@ class LargeFontNavigationOverlayService : Service() {
                     false
                 }
                 MotionEvent.ACTION_MOVE -> {
-                    val dx = (downX - event.rawX).toInt() // Gravity.END -> drag left increases x
+                    val dx = (downX - event.rawX).toInt()
                     val dy = (event.rawY - downY).toInt()
                     if (abs(dx) > slop || abs(dy) > slop) dragging = true
                     if (dragging) {
@@ -302,28 +327,88 @@ class LargeFontNavigationOverlayService : Service() {
     }
 
     private fun renderCurrentBestGuidance(
+        fusedOverride: FusedGuidanceState? = HeadunitSessionStateHolder.latestFusedGuidance,
         aaOverride: OpenHeadunitNavContract.StructuredAaTelemetry? = HeadunitSessionStateHolder.latestAaTelemetry,
         guidanceOverride: GoogleMapsNotificationParser.ParsedNotificationGuidance? = HeadunitSessionStateHolder.latestCompanionGuidance
     ) {
         val root = overlayView ?: return
         val lctx = appearanceStore.localizedContext(this)
-        val scale = appearanceStore.headunitPanelFontScale.multiplier.coerceAtMost(1.85f)
+        val scale = appearanceStore.headunitPanelFontScale.multiplier.coerceAtMost(1.75f)
 
         val tvBadge = root.findViewById<TextView>(R.id.tvOverlayModeBadge)
+        val ivArrow = root.findViewById<ManeuverArrowView?>(R.id.ivOverlayArrow)
         val tvDistance = root.findViewById<TextView>(R.id.tvOverlayDistance)
         val tvRoad = root.findViewById<TextView>(R.id.tvOverlayRoad)
+        val tvNextStep = root.findViewById<TextView?>(R.id.tvOverlayNextStep)
         val tvMeta = root.findViewById<TextView>(R.id.tvOverlayMeta)
 
-        tvDistance.setTextSize(TypedValue.COMPLEX_UNIT_SP, 24f * scale)
-        tvRoad.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f * scale)
-        tvMeta.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f * scale.coerceAtMost(1.4f))
+        tvDistance.setTextSize(TypedValue.COMPLEX_UNIT_SP, 22f * scale)
+        tvRoad.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f * scale)
+        tvMeta.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f * scale.coerceAtMost(1.35f))
 
+        // 1. Prefer authoritative fused guidance (Google Maps Notification + Passive Accessibility + AA)
+        if (fusedOverride != null && fusedOverride.primarySource != null) {
+            tvBadge.text = when (fusedOverride.primarySource) {
+                GuidanceSourceKind.GOOGLE_MAPS_NOTIFICATION -> lctx.getString(R.string.telemetry_source_notif)
+                GuidanceSourceKind.GOOGLE_MAPS_ACCESSIBILITY -> lctx.getString(R.string.telemetry_source_a11y)
+                GuidanceSourceKind.ANDROID_AUTO_CHANNEL_10 -> lctx.getString(R.string.telemetry_source_aa)
+                else -> lctx.getString(R.string.mode_companion_short)
+            }
+            if (fusedOverride.isRerouting) {
+                ivArrow?.maneuver = ManeuverType.UNKNOWN
+                tvDistance.text = lctx.getString(R.string.state_rerouting_short)
+                tvRoad.text = lctx.getString(R.string.state_rerouting_body)
+                tvNextStep?.visibility = View.GONE
+                tvMeta.text = lctx.getString(R.string.companion_waiting_meta)
+                return
+            }
+            val first = fusedOverride.firstManeuver
+            if (first != null) {
+                ivArrow?.maneuver = first.maneuver
+                tvDistance.text = first.distanceMeters?.let { formatMeters(it, lctx) }
+                    ?: lctx.getString(R.string.value_unknown)
+                tvRoad.text = first.roadName ?: first.instructionText ?: lctx.getString(R.string.value_unknown)
+
+                val second = fusedOverride.secondManeuver
+                if (second != null && (!second.roadName.isNullOrBlank() || second.maneuver != ManeuverType.UNKNOWN)) {
+                    tvNextStep?.visibility = View.VISIBLE
+                    val distPart = second.distanceMeters?.let { m ->
+                        val basis = if (second.distanceBasis == ManeuverDistanceBasis.FROM_PREVIOUS_TURN) {
+                            lctx.getString(R.string.basis_from_next_turn)
+                        } else ""
+                        "$basis ${formatMeters(m, lctx)}".trim()
+                    }
+                    tvNextStep?.text = listOfNotNull(
+                        lctx.getString(R.string.label_then_prefix),
+                        distPart,
+                        second.roadName ?: second.instructionText
+                    ).joinToString(" ")
+                } else {
+                    tvNextStep?.visibility = View.GONE
+                }
+
+                val etaDisplay = fusedOverride.etaText?.value
+                    ?: fusedOverride.etaEpochMs?.value?.let { etaFormatter.format(Date(it)) }
+                val metaParts = listOfNotNull(
+                    etaDisplay?.let { "ETA $it" },
+                    fusedOverride.remainingDistanceMeters?.value?.let { formatMeters(it, lctx) },
+                    fusedOverride.remainingDurationSeconds?.value?.let { "${(it / 60).coerceAtLeast(1)} ${lctx.getString(R.string.unit_min)}" },
+                    fusedOverride.currentRoad?.value
+                )
+                tvMeta.text = metaParts.joinToString(" · ").ifBlank { lctx.getString(R.string.companion_waiting_meta) }
+                return
+            }
+        }
+
+        // 2. Fallback to legacy direct state if fused state not yet populated
         val freshAa = aaOverride?.takeIf { !OpenHeadunitNavContract.isStale(it) }
         if (freshAa != null) {
             tvBadge.text = lctx.getString(R.string.telemetry_source_aa)
+            ivArrow?.maneuver = freshAa.maneuver
             tvDistance.text = freshAa.distanceMeters?.let { formatMeters(it, lctx) }
                 ?: lctx.getString(R.string.value_unknown)
             tvRoad.text = freshAa.nextRoad ?: freshAa.actionText ?: lctx.getString(R.string.value_unknown)
+            tvNextStep?.visibility = View.GONE
             val metaParts = listOfNotNull(
                 freshAa.estimatedArrivalText?.let { "ETA $it" },
                 freshAa.remainingDistanceMeters?.let { formatMeters(it, lctx) },
@@ -336,20 +421,24 @@ class LargeFontNavigationOverlayService : Service() {
         val isFreshNotif = guidanceOverride != null && !GoogleMapsNotificationParser.isStale(guidanceOverride)
         if (isFreshNotif) {
             tvBadge.text = lctx.getString(R.string.telemetry_source_notif)
+            ivArrow?.maneuver = guidanceOverride.maneuver
             tvDistance.text = guidanceOverride.distanceMeters?.let { formatMeters(it, lctx) }
                 ?: lctx.getString(R.string.value_unknown)
             tvRoad.text = guidanceOverride.nextRoadOrTitle ?: guidanceOverride.rawTitle ?: lctx.getString(R.string.value_unknown)
+            tvNextStep?.visibility = View.GONE
             tvMeta.text = guidanceOverride.rawSubText ?: lctx.getString(R.string.companion_waiting_meta)
         } else {
             tvBadge.text = lctx.getString(R.string.mode_companion_short)
+            ivArrow?.maneuver = ManeuverType.UNKNOWN
             tvDistance.text = lctx.getString(R.string.value_unknown)
             tvRoad.text = lctx.getString(R.string.companion_waiting_short)
+            tvNextStep?.visibility = View.GONE
             tvMeta.text = lctx.getString(R.string.companion_stale_note)
         }
     }
 
     private fun formatMeters(m: Int, lctx: Context): String = when {
-        m >= 1000 -> String.format("%.1f %s", m / 1000.0, lctx.getString(R.string.unit_km))
+        m >= 1000 -> String.format(Locale.US, "%.1f %s", m / 1000.0, lctx.getString(R.string.unit_km))
         else -> "$m ${lctx.getString(R.string.unit_m)}"
     }
 

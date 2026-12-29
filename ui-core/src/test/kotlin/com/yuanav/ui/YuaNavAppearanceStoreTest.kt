@@ -23,7 +23,18 @@ class YuaNavAppearanceStoreTest {
         val ctx = ApplicationProvider.getApplicationContext<android.content.Context>()
         val store = YuaNavAppearanceStore(ctx, "test_appearance_store_1")
 
-        // Defaults
+        // v0.1.0-alpha.6 Fresh install defaults (Maps-first!)
+        val freshMig = store.runAlpha6UpgradeMigrationIfNeeded()
+        assertTrue(freshMig.ranMigration)
+        assertFalse(freshMig.migratedFromAaDefaultToMaps)
+        assertEquals("GOOGLE_MAPS_NATIVE", store.defaultNavigationModeName)
+        assertEquals("SPLIT_SCREEN_ADJACENT", store.nativeMapsPresentationName)
+        assertFalse(store.alpha6MigratedFromAaBannerPending)
+        assertFalse(store.accessibilitySourceConsented)
+        assertFalse(store.accessibilitySourceEnabled)
+        assertFalse(store.localOcrExperimentalEnabled)
+        assertTrue(store.showUpToThreeManeuvers)
+
         assertEquals(AppLanguageOption.FOLLOW_SYSTEM, store.language)
         assertEquals(AppThemeOption.FOLLOW_SYSTEM, store.theme)
         assertEquals(UiFontScaleOption.STANDARD, store.uiFontScale)
@@ -38,9 +49,10 @@ class YuaNavAppearanceStoreTest {
         store.uiFontScale = UiFontScaleOption.EXTRA_LARGE
         store.headunitPanelFontScale = UiFontScaleOption.SUPER_LARGE
         store.webViewTextZoomPercent = 150
-        store.headunitLayout = HeadunitLayoutOption.SPLIT_70_30
+        store.headunitLayout = HeadunitLayoutOption.SPLIT_50_50
         store.webDesktopLayoutEnabled = true
-        store.defaultNavigationModeName = "GOOGLE_MAPS_NATIVE"
+        store.defaultNavigationModeName = "AA_SELF_MODE"
+        store.nativeMapsPresentationName = "FULLSCREEN_WITH_OVERLAY"
         store.autoStartOnBleReceive = false
         store.confirmReplaceWhileNavigating = false
         store.fallbackToNativeMapsOnAaFailure = true
@@ -49,6 +61,9 @@ class YuaNavAppearanceStoreTest {
         store.arrivalReturnDelaySeconds = 10
         store.autoReturnHomeOnManualCancel = false
         store.aaDisplayScalePresetName = "EXTRA_LARGE_200"
+        store.accessibilitySourceConsented = true
+        store.accessibilitySourceEnabled = true
+        store.showUpToThreeManeuvers = false
 
         val reloaded = YuaNavAppearanceStore(ctx, "test_appearance_store_1")
         assertEquals(AppLanguageOption.ZH_CN, reloaded.language)
@@ -58,9 +73,10 @@ class YuaNavAppearanceStoreTest {
         assertEquals(UiFontScaleOption.SUPER_LARGE, reloaded.headunitPanelFontScale)
         assertEquals(200, reloaded.headunitPanelFontScale.percent)
         assertEquals(150, reloaded.webViewTextZoomPercent)
-        assertEquals(HeadunitLayoutOption.SPLIT_70_30, reloaded.headunitLayout)
+        assertEquals(HeadunitLayoutOption.SPLIT_50_50, reloaded.headunitLayout)
         assertTrue(reloaded.webDesktopLayoutEnabled)
-        assertEquals("GOOGLE_MAPS_NATIVE", reloaded.defaultNavigationModeName)
+        assertEquals("AA_SELF_MODE", reloaded.defaultNavigationModeName)
+        assertEquals("FULLSCREEN_WITH_OVERLAY", reloaded.nativeMapsPresentationName)
         assertFalse(reloaded.autoStartOnBleReceive)
         assertFalse(reloaded.confirmReplaceWhileNavigating)
         assertTrue(reloaded.fallbackToNativeMapsOnAaFailure)
@@ -69,22 +85,63 @@ class YuaNavAppearanceStoreTest {
         assertEquals(10, reloaded.arrivalReturnDelaySeconds)
         assertFalse(reloaded.autoReturnHomeOnManualCancel)
         assertEquals("EXTRA_LARGE_200", reloaded.aaDisplayScalePresetName)
+        assertTrue(reloaded.accessibilitySourceConsented)
+        assertTrue(reloaded.accessibilitySourceEnabled)
+        assertFalse(reloaded.showUpToThreeManeuvers)
 
-        // Verify localizedContext applies chosen locale cleanly on Android 10 (API 29)
         val zhCnCtx = reloaded.localizedContext(ctx)
         assertEquals("zh", zhCnCtx.resources.configuration.locales[0].language)
         assertEquals("CN", zhCnCtx.resources.configuration.locales[0].country)
 
-        // Reset restores defaults
+        // Reset restores alpha.6 Maps-first defaults
         reloaded.resetToDefaults()
         assertEquals(AppLanguageOption.FOLLOW_SYSTEM, reloaded.language)
         assertEquals(AppThemeOption.FOLLOW_SYSTEM, reloaded.theme)
         assertEquals(UiFontScaleOption.STANDARD, reloaded.uiFontScale)
         assertEquals(HeadunitLayoutOption.SPLIT_65_35, reloaded.headunitLayout)
         assertFalse(reloaded.webDesktopLayoutEnabled)
-        assertEquals("AA_SELF_MODE", reloaded.defaultNavigationModeName)
+        assertEquals("GOOGLE_MAPS_NATIVE", reloaded.defaultNavigationModeName)
+        assertEquals("SPLIT_SCREEN_ADJACENT", reloaded.nativeMapsPresentationName)
         assertTrue(reloaded.autoStartOnBleReceive)
         assertEquals(3, reloaded.arrivalReturnDelaySeconds)
-        assertEquals("LARGE_150", reloaded.aaDisplayScalePresetName)
+        assertFalse(reloaded.accessibilitySourceEnabled)
+        assertTrue(reloaded.showUpToThreeManeuvers)
+    }
+
+    @Test
+    fun oneTimeAlpha5ToAlpha6MigrationSwitchesLegacyAaDefaultToMapsAndRespectsManualSwitchBack() {
+        val ctx = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val prefsName = "test_alpha5_upgrade_migration"
+        // Simulate an alpha.5 installation (no schema version, legacy AA_SELF_MODE default + user customizations)
+        ctx.getSharedPreferences(prefsName, android.content.Context.MODE_PRIVATE).edit()
+            .putString("pref_language_tag", "zh-TW")
+            .putString("pref_theme_mode", "DARK")
+            .putString("pref_headunit_panel_font_scale", "SUPER_LARGE")
+            .putString("pref_default_nav_mode", "AA_SELF_MODE")
+            .putInt("pref_arrival_return_delay_sec", 5)
+            .commit()
+
+        val store = YuaNavAppearanceStore(ctx, prefsName)
+        val res = store.runAlpha6UpgradeMigrationIfNeeded()
+        assertTrue(res.ranMigration)
+        assertTrue(res.migratedFromAaDefaultToMaps)
+        assertEquals(0, res.previousSchemaVersion)
+        assertEquals(YuaNavAppearanceStore.CURRENT_SCHEMA_VERSION, res.currentSchemaVersion)
+
+        // Default switched to GOOGLE_MAPS_NATIVE with one-time notice, ALL other user prefs preserved!
+        assertEquals("GOOGLE_MAPS_NATIVE", store.defaultNavigationModeName)
+        assertTrue(store.alpha6MigratedFromAaBannerPending)
+        assertEquals(AppLanguageOption.ZH_TW, store.language)
+        assertEquals(AppThemeOption.DARK, store.theme)
+        assertEquals(UiFontScaleOption.SUPER_LARGE, store.headunitPanelFontScale)
+        assertEquals(5, store.arrivalReturnDelaySeconds)
+
+        // User manually switches back to AA experimental mode -> future launches MUST NOT re-migrate!
+        store.defaultNavigationModeName = "AA_SELF_MODE"
+        store.alpha6MigratedFromAaBannerPending = false
+        val secondRun = YuaNavAppearanceStore(ctx, prefsName).runAlpha6UpgradeMigrationIfNeeded()
+        assertFalse(secondRun.ranMigration)
+        assertFalse(secondRun.migratedFromAaDefaultToMaps)
+        assertEquals("AA_SELF_MODE", YuaNavAppearanceStore(ctx, prefsName).defaultNavigationModeName)
     }
 }

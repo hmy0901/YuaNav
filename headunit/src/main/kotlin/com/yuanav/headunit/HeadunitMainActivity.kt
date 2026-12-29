@@ -20,6 +20,7 @@ import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
 import android.provider.Settings
 import android.speech.tts.TextToSpeech
 import android.util.Log
@@ -51,8 +52,12 @@ import com.yuanav.linkresolver.LinkResolutionResult
 import com.yuanav.linkresolver.ResolvedDestination
 import com.yuanav.navigation.DataMode
 import com.yuanav.navigation.DayNightMode
+import com.yuanav.navigation.FusedGuidanceState
 import com.yuanav.navigation.GeoPoint
+import com.yuanav.navigation.GuidancePanelCapacityPolicy
+import com.yuanav.navigation.GuidanceSourceKind
 import com.yuanav.navigation.LocationFix
+import com.yuanav.navigation.ManeuverDistanceBasis
 import com.yuanav.navigation.ManeuverType
 import com.yuanav.navigation.NavigationCoordinator
 import com.yuanav.navigation.NavigationPreferences
@@ -85,16 +90,18 @@ import java.util.Date
 import java.util.Locale
 
 /**
- * YuaNav Headunit Cockpit Experience (v0.1.0-alpha.5, ADR-012).
+ * YuaNav Headunit Cockpit Experience (v0.1.0-alpha.6, Maps-First Split-Screen Architecture).
  *
- * Preserves alpha.4's praised low-glare cockpit aesthetic while delivering:
- * - Responsive layouts across 800×480 to 1920×1080, Tab S9, and S25 Ultra phone portrait/landscape
- *   with DisplayCutout + SystemBars WindowInsets and zero clipping up to 200% native font scale.
- * - Centralized [NavigationCoordinator]: default navigation mode (`AA_SELF_MODE` / `GOOGLE_MAPS_NATIVE`
- *   / `ASK_EACH_TIME`), automatic launch on BLE destination reception (idempotent deduplication),
- *   and verified arrival auto-return to standby (BAL-compliant on Android 10-17).
- * - Route C/D Open Headunit adjacent split-screen co-pilot (`no_ui=true` + `FLAG_ACTIVITY_LAUNCH_ADJACENT`)
- *   and fixed Foreground + WindowContext large-font overlay backup.
+ * P0 Primary Experience:
+ * - Zero Open Headunit / Android Auto / DHU dependency: uses original Google Maps split-screen (Left)
+ *   + YuaNav adaptive native big-text 1-3 maneuver panel (Right).
+ * - Automatic launch on BLE destination share (per setting), safety-first arrival auto-return to standby.
+ * - Real-time multi-source guidance fusion (Google Maps Notification primary + optional user-consented
+ *   passive Accessibility) with monotonic TTL, reroute purge, and strict anti-fabrication.
+ * - Uses actual WindowMetrics (`WindowMetricsAndSplitHelper`) and `GuidancePanelCapacityPolicy` so
+ *   the 1st upcoming maneuver is ALWAYS visible without scrolling across 800×480–1920×1080, Tab S9,
+ *   S25 Ultra portrait/landscape, and narrow split-screen panes up to 200% font scale.
+ * - Optional Experimental AA Self-Mode remains preserved and completely dormant on the Maps-first path.
  */
 class HeadunitMainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
@@ -121,6 +128,8 @@ class HeadunitMainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
     private lateinit var arrivalReturnBanner: View
     private lateinit var tvArrivalBannerText: TextView
+
+    private lateinit var migrationNoticeBanner: View
 
     private lateinit var idleDashboardContainer: View
     private lateinit var idleColumnsContainer: LinearLayout
@@ -154,12 +163,17 @@ class HeadunitMainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     private lateinit var tvStageRouteBadge: TextView
     private lateinit var tvStageDestination: TextView
     private lateinit var tvStageSessionStatus: TextView
+    private lateinit var tvStageSplitRatioInfo: TextView
+    private lateinit var btnStageAaSelfMode: MaterialButton
+    private lateinit var btnStageAaSettings: MaterialButton
     private lateinit var btnToggleOverlay: MaterialButton
 
     private lateinit var tvSimulationBanner: TextView
     private lateinit var tvTelemetrySourceBadge: TextView
+    private lateinit var tvSplitLiveRatioBadge: TextView
     private lateinit var tvStatusBanner: TextView
     private lateinit var cardTelemetryWaiting: View
+    private lateinit var btnWaitingGrantNotif: MaterialButton
     private lateinit var cardNextTurn: View
     private lateinit var cardTripSummary: View
     private lateinit var ivNextTurnArrow: ManeuverArrowView
@@ -174,6 +188,13 @@ class HeadunitMainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     private lateinit var ivFollowingTurnArrow: ManeuverArrowView
     private lateinit var tvFollowingDistanceBasis: TextView
     private lateinit var tvFollowingTurnRoad: TextView
+    private lateinit var cardThirdTurn: View
+    private lateinit var ivThirdTurnArrow: ManeuverArrowView
+    private lateinit var tvThirdDistanceBasis: TextView
+    private lateinit var tvThirdTurnRoad: TextView
+    private lateinit var panelQuickActionsRow: View
+    private lateinit var btnPanelSplitMaps: MaterialButton
+    private lateinit var btnPanelOverlay: MaterialButton
     private lateinit var btnSimPauseResume: MaterialButton
 
     private lateinit var appearanceStore: YuaNavAppearanceStore
@@ -239,6 +260,8 @@ class HeadunitMainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         appearanceStore = YuaNavAppearanceStore(this)
+        // One-time safe upgrade migration: alpha.5 AA default -> alpha.6 Maps-first default (preserves pairings & all settings)
+        appearanceStore.runAlpha6UpgradeMigrationIfNeeded()
         appearanceStore.applyThemeAndLocale(applyLocaleNow = false)
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_headunit_main)
@@ -256,6 +279,7 @@ class HeadunitMainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         registerAaTelemetryBridge()
         requestEssentialPermissions()
 
+        refreshMigrationBanner()
         refreshEnvironmentReadiness()
         applyAppearanceAndLayout()
         restoreDisplayMode()
@@ -265,6 +289,22 @@ class HeadunitMainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
         applyAppearanceAndLayout()
+        if (HeadunitSessionStateHolder.displayMode == HeadunitDisplayMode.COMPANION_SPLIT_OR_ASSIST ||
+            HeadunitSessionStateHolder.displayMode == HeadunitDisplayMode.ANDROID_AUTO_SELF_MODE
+        ) {
+            renderActiveRealTelemetry()
+        }
+    }
+
+    override fun onMultiWindowModeChanged(isInMultiWindowMode: Boolean, newConfig: Configuration) {
+        super.onMultiWindowModeChanged(isInMultiWindowMode, newConfig)
+        applyAppearanceAndLayout()
+        refreshStageHeader()
+        if (HeadunitSessionStateHolder.displayMode == HeadunitDisplayMode.COMPANION_SPLIT_OR_ASSIST ||
+            HeadunitSessionStateHolder.displayMode == HeadunitDisplayMode.ANDROID_AUTO_SELF_MODE
+        ) {
+            renderActiveRealTelemetry()
+        }
     }
 
     override fun onStart() {
@@ -280,6 +320,7 @@ class HeadunitMainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
     override fun onResume() {
         super.onResume()
+        refreshMigrationBanner()
         refreshEnvironmentReadiness()
         applyAppearanceAndLayout()
         webMapHost.onHostResume()
@@ -293,13 +334,21 @@ class HeadunitMainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         HeadunitLinkReceiverService.onTransportStatusListener = { uiState, status ->
             runOnUiThread { updateTransportBadge(uiState, status) }
         }
+        HeadunitSessionStateHolder.onFusedGuidanceChanged = { _ ->
+            runOnUiThread {
+                if (HeadunitSessionStateHolder.displayMode == HeadunitDisplayMode.COMPANION_SPLIT_OR_ASSIST ||
+                    HeadunitSessionStateHolder.displayMode == HeadunitDisplayMode.ANDROID_AUTO_SELF_MODE
+                ) {
+                    renderActiveRealTelemetry()
+                }
+            }
+        }
         GoogleMapsNotificationCompanionService.onCompanionGuidance = { parsed ->
             HeadunitSessionStateHolder.latestCompanionGuidance = parsed
-            LargeFontNavigationOverlayService.pushGuidanceUpdate(parsed)
             runOnUiThread {
                 if (parsed != null) {
                     val gen = coordinator.snapshot().sessionGeneration
-                    val acts = coordinator.onNativeMapsNotificationUpdate(
+                    val acts = coordinator.onNativeMapsGuidanceUpdate(
                         generation = gen,
                         isExplicitArrivalText = parsed.isExplicitFinalArrival,
                         isRerouting = parsed.isRerouting,
@@ -318,15 +367,34 @@ class HeadunitMainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         GoogleMapsNotificationCompanionService.onNavNotificationRemoved = {
             runOnUiThread {
                 val gen = coordinator.snapshot().sessionGeneration
+                val fused = HeadunitSessionStateHolder.evaluateFreshGuidance()
+                val hasOtherLive = fused.contributingSources.any { it != GuidanceSourceKind.GOOGLE_MAPS_NOTIFICATION }
                 val acts = coordinator.onNativeMapsNotificationRemoved(
                     generation = gen,
                     policy = buildCoordinatorPolicy(),
-                    caps = buildCapabilities()
+                    caps = buildCapabilities(),
+                    hasOtherLiveSource = hasOtherLive
                 )
                 executeCoordinatorActions(acts)
                 if (HeadunitSessionStateHolder.displayMode == HeadunitDisplayMode.COMPANION_SPLIT_OR_ASSIST ||
                     HeadunitSessionStateHolder.displayMode == HeadunitDisplayMode.ANDROID_AUTO_SELF_MODE
                 ) {
+                    renderActiveRealTelemetry()
+                }
+            }
+        }
+        GoogleMapsAccessibilityDataSourceService.onAccessibilityObservation = { obs ->
+            runOnUiThread {
+                val gen = coordinator.snapshot().sessionGeneration
+                val acts = coordinator.onNativeMapsGuidanceUpdate(
+                    generation = gen,
+                    isExplicitArrivalText = obs.isExplicitArrival,
+                    isRerouting = obs.isRerouting,
+                    policy = buildCoordinatorPolicy(),
+                    caps = buildCapabilities()
+                )
+                executeCoordinatorActions(acts)
+                if (HeadunitSessionStateHolder.displayMode == HeadunitDisplayMode.COMPANION_SPLIT_OR_ASSIST) {
                     renderActiveRealTelemetry()
                 }
             }
@@ -338,18 +406,28 @@ class HeadunitMainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         refreshIdleInfo()
         refreshStageHeader()
         refreshOverlayButtonLabel()
-        if (HeadunitSessionStateHolder.lastEnvSnapshot?.openHeadunitInstalled == true) {
+        if (HeadunitSessionStateHolder.displayMode == HeadunitDisplayMode.COMPANION_SPLIT_OR_ASSIST ||
+            HeadunitSessionStateHolder.displayMode == HeadunitDisplayMode.ANDROID_AUTO_SELF_MODE
+        ) {
+            renderActiveRealTelemetry()
+        }
+        // Only query external Open Headunit state when experimental AA mode is active or explicitly configured
+        if (appearanceStore.defaultNavigationModeName == NavigationCoordinator.DefaultNavMode.AA_SELF_MODE.name &&
+            HeadunitSessionStateHolder.lastEnvSnapshot?.openHeadunitInstalled == true
+        ) {
             OpenHeadunitBridge.querySessionState(this)
         }
     }
 
     override fun onPause() {
-        HeadunitLinkReceiverService.isForegroundUiVisible = false
+        // Note: In Android 10+ multi-window multi-resume, onPause only fires when focus leaves or hidden.
+        HeadunitLinkReceiverService.isForegroundUiVisible = isInMultiWindowMode
         webMapHost.onHostPause()
         super.onPause()
     }
 
     override fun onStop() {
+        HeadunitLinkReceiverService.isForegroundUiVisible = false
         simLoopJob?.cancel()
         simLoopJob = null
         isSimRunning = false
@@ -368,6 +446,7 @@ class HeadunitMainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         simLoopJob?.cancel()
         healthTickJob?.cancel()
         returnCountdownJob?.cancel()
+        HeadunitSessionStateHolder.onFusedGuidanceChanged = null
         aaTelemetryReceiver?.let { runCatching { unregisterReceiver(it) } }
         aaTelemetryReceiver = null
         webMapHost.destroyHost()
@@ -407,6 +486,7 @@ class HeadunitMainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
         arrivalReturnBanner = findViewById(R.id.arrivalReturnBanner)
         tvArrivalBannerText = findViewById(R.id.tvArrivalBannerText)
+        migrationNoticeBanner = findViewById(R.id.migrationNoticeBanner)
 
         idleDashboardContainer = findViewById(R.id.idleDashboardContainer)
         idleColumnsContainer = findViewById(R.id.idleColumnsContainer)
@@ -440,12 +520,17 @@ class HeadunitMainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         tvStageRouteBadge = findViewById(R.id.tvStageRouteBadge)
         tvStageDestination = findViewById(R.id.tvStageDestination)
         tvStageSessionStatus = findViewById(R.id.tvStageSessionStatus)
+        tvStageSplitRatioInfo = findViewById(R.id.tvStageSplitRatioInfo)
+        btnStageAaSelfMode = findViewById(R.id.btnStageAaSelfMode)
+        btnStageAaSettings = findViewById(R.id.btnStageAaSettings)
         btnToggleOverlay = findViewById(R.id.btnToggleOverlay)
 
         tvSimulationBanner = findViewById(R.id.tvSimulationBanner)
         tvTelemetrySourceBadge = findViewById(R.id.tvTelemetrySourceBadge)
+        tvSplitLiveRatioBadge = findViewById(R.id.tvSplitLiveRatioBadge)
         tvStatusBanner = findViewById(R.id.tvStatusBanner)
         cardTelemetryWaiting = findViewById(R.id.cardTelemetryWaiting)
+        btnWaitingGrantNotif = findViewById(R.id.btnWaitingGrantNotif)
         cardNextTurn = findViewById(R.id.cardNextTurn)
         cardTripSummary = findViewById(R.id.cardTripSummary)
         ivNextTurnArrow = findViewById(R.id.ivNextTurnArrow)
@@ -460,6 +545,13 @@ class HeadunitMainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         ivFollowingTurnArrow = findViewById(R.id.ivFollowingTurnArrow)
         tvFollowingDistanceBasis = findViewById(R.id.tvFollowingDistanceBasis)
         tvFollowingTurnRoad = findViewById(R.id.tvFollowingTurnRoad)
+        cardThirdTurn = findViewById(R.id.cardThirdTurn)
+        ivThirdTurnArrow = findViewById(R.id.ivThirdTurnArrow)
+        tvThirdDistanceBasis = findViewById(R.id.tvThirdDistanceBasis)
+        tvThirdTurnRoad = findViewById(R.id.tvThirdTurnRoad)
+        panelQuickActionsRow = findViewById(R.id.panelQuickActionsRow)
+        btnPanelSplitMaps = findViewById(R.id.btnPanelSplitMaps)
+        btnPanelOverlay = findViewById(R.id.btnPanelOverlay)
         btnSimPauseResume = findViewById(R.id.btnSimPauseResume)
     }
 
@@ -500,6 +592,11 @@ class HeadunitMainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             appearanceStore.headunitPanelFontScale = next
             appearanceStore.webViewTextZoomPercent = next.percent.coerceAtMost(150)
             applyAppearanceAndLayout()
+            if (HeadunitSessionStateHolder.displayMode == HeadunitDisplayMode.COMPANION_SPLIT_OR_ASSIST ||
+                HeadunitSessionStateHolder.displayMode == HeadunitDisplayMode.ANDROID_AUTO_SELF_MODE
+            ) {
+                renderActiveRealTelemetry()
+            }
         }
 
         btnSplitRatio.setOnClickListener {
@@ -517,12 +614,25 @@ class HeadunitMainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             endActiveModeAndReturnIdle()
         }
 
+        findViewById<MaterialButton>(R.id.btnMigrationDismiss).setOnClickListener {
+            appearanceStore.alpha6MigratedFromAaBannerPending = false
+            migrationNoticeBanner.visibility = View.GONE
+        }
+        findViewById<MaterialButton>(R.id.btnMigrationSwitchAa).setOnClickListener {
+            appearanceStore.defaultNavigationModeName = NavigationCoordinator.DefaultNavMode.AA_SELF_MODE.name
+            appearanceStore.alpha6MigratedFromAaBannerPending = false
+            migrationNoticeBanner.visibility = View.GONE
+            refreshEnvironmentReadiness()
+            Toast.makeText(this, R.string.nav_mode_aa, Toast.LENGTH_SHORT).show()
+        }
+
+        // Maps-First primary standby launch button (NEVER starts AA unless user explicitly opted into AA mode)
         btnIdlePrimaryLaunch.setOnClickListener {
             val defaultMode = NavigationCoordinator.DefaultNavMode.fromName(appearanceStore.defaultNavigationModeName)
-            val eval = HeadunitSessionStateHolder.lastEnvEvaluation
+            val snap = HeadunitSessionStateHolder.lastEnvSnapshot
             when {
                 defaultMode == NavigationCoordinator.DefaultNavMode.AA_SELF_MODE &&
-                    eval?.recommendedRoute == HeadunitEnvironmentPolicy.RecommendedNavRoute.ROUTE_D_LOCAL_AA_SELF_MODE -> {
+                    HeadunitSessionStateHolder.lastEnvEvaluation?.aaExperimentalAvailable == true -> {
                     val acts = coordinator.onManualStartMode(
                         NavigationCoordinator.DefaultNavMode.AA_SELF_MODE,
                         HeadunitSessionStateHolder.activeDestination?.toCoordinatorContext(),
@@ -531,8 +641,7 @@ class HeadunitMainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                     )
                     executeCoordinatorActions(acts)
                 }
-                defaultMode == NavigationCoordinator.DefaultNavMode.GOOGLE_MAPS_NATIVE &&
-                    HeadunitSessionStateHolder.lastEnvSnapshot?.mapsInstalled == true -> {
+                snap?.mapsInstalled == true -> {
                     val acts = coordinator.onManualStartMode(
                         NavigationCoordinator.DefaultNavMode.GOOGLE_MAPS_NATIVE,
                         HeadunitSessionStateHolder.activeDestination?.toCoordinatorContext(),
@@ -541,32 +650,15 @@ class HeadunitMainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                     )
                     executeCoordinatorActions(acts)
                 }
-                eval?.recommendedRoute == HeadunitEnvironmentPolicy.RecommendedNavRoute.ROUTE_D_LOCAL_AA_SELF_MODE -> {
-                    enterAaSelfModeBridge()
-                    triggerAaSelfModeLaunch()
-                }
-                eval?.recommendedRoute == HeadunitEnvironmentPolicy.RecommendedNavRoute.ROUTE_F1_SPLIT_SCREEN_MAPS -> {
-                    enterCompanionMode()
-                    launchSplitScreenMaps()
-                }
-                eval?.recommendedRoute == HeadunitEnvironmentPolicy.RecommendedNavRoute.NATIVE_MAPS_HANDOFF -> {
-                    enterCompanionMode()
-                    launchNativeGoogleMaps()
-                }
                 else -> showEnvironmentSetupGuideDialog()
             }
         }
         findViewById<MaterialButton>(R.id.btnIdleOpenCompanion).setOnClickListener {
-            if (HeadunitSessionStateHolder.lastEnvEvaluation?.recommendedRoute ==
-                HeadunitEnvironmentPolicy.RecommendedNavRoute.ROUTE_D_LOCAL_AA_SELF_MODE
-            ) {
-                enterAaSelfModeBridge()
-            } else {
-                enterCompanionMode()
-            }
+            enterCompanionMode()
         }
         findViewById<MaterialButton>(R.id.btnIdleNativeMaps).setOnClickListener {
-            launchNativeGoogleMaps()
+            enterCompanionMode()
+            launchNativeGoogleMaps(preferAdjacentSplit = false)
         }
         findViewById<MaterialButton>(R.id.btnEnvSetupGuide).setOnClickListener {
             showEnvironmentSetupGuideDialog()
@@ -575,18 +667,35 @@ class HeadunitMainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             enterSimulationMode()
         }
 
-        findViewById<MaterialButton>(R.id.btnStageAaSelfMode).setOnClickListener { triggerAaSelfModeLaunch() }
-        findViewById<MaterialButton>(R.id.btnStageAaSettings).setOnClickListener {
+        btnStageAaSelfMode.setOnClickListener { triggerAaSelfModeLaunch() }
+        btnStageAaSettings.setOnClickListener {
             if (!OpenHeadunitBridge.openAndroidAutoSettings(this)) {
                 showEnvironmentSetupGuideDialog()
             }
         }
-        findViewById<MaterialButton>(R.id.btnLaunchSplitMaps).setOnClickListener { launchSplitScreenMaps() }
+        findViewById<MaterialButton>(R.id.btnLaunchSplitMaps).setOnClickListener {
+            launchNativeGoogleMaps(preferAdjacentSplit = true)
+        }
         btnToggleOverlay.setOnClickListener { toggleLargeFontOverlay() }
         findViewById<MaterialButton>(R.id.btnEnableNotifAccess).setOnClickListener {
             startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
         }
-        findViewById<MaterialButton>(R.id.btnLaunchMapsHandoff).setOnClickListener { launchNativeGoogleMaps() }
+        btnWaitingGrantNotif.setOnClickListener {
+            startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+        }
+        findViewById<MaterialButton>(R.id.btnEnableA11yAssist).setOnClickListener {
+            showAccessibilityConsentOrOpenSettings()
+        }
+        findViewById<MaterialButton>(R.id.btnMapReadabilityGuide).setOnClickListener {
+            showMapReadabilityGuideDialog()
+        }
+        findViewById<MaterialButton>(R.id.btnLaunchMapsHandoff).setOnClickListener {
+            launchNativeGoogleMaps(preferAdjacentSplit = false)
+        }
+        btnPanelSplitMaps.setOnClickListener {
+            launchNativeGoogleMaps(preferAdjacentSplit = true)
+        }
+        btnPanelOverlay.setOnClickListener { toggleLargeFontOverlay() }
 
         btnWebLayoutToggle.setOnClickListener {
             val nextDesktop = !appearanceStore.webDesktopLayoutEnabled
@@ -594,7 +703,9 @@ class HeadunitMainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             applyWebLayoutPreference(reload = true)
         }
         findViewById<MaterialButton>(R.id.btnWebReload).setOnClickListener { webMapHost.reload() }
-        findViewById<MaterialButton>(R.id.btnWebOpenNativeMaps).setOnClickListener { launchNativeGoogleMaps() }
+        findViewById<MaterialButton>(R.id.btnWebOpenNativeMaps).setOnClickListener {
+            launchNativeGoogleMaps(preferAdjacentSplit = false)
+        }
 
         findViewById<MaterialButton>(R.id.btnZoomIn).setOnClickListener {
             mapPrefs = mapPrefs.copy(zoomLevel = (mapPrefs.zoomLevel + 0.5f).coerceAtMost(19.0f))
@@ -627,10 +738,19 @@ class HeadunitMainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         }
     }
 
+    private fun refreshMigrationBanner() {
+        migrationNoticeBanner.visibility = if (appearanceStore.alpha6MigratedFromAaBannerPending) {
+            View.VISIBLE
+        } else {
+            View.GONE
+        }
+    }
+
     private fun buildCoordinatorPolicy(): NavigationCoordinator.Policy = NavigationCoordinator.Policy(
         defaultMode = NavigationCoordinator.DefaultNavMode.fromName(appearanceStore.defaultNavigationModeName),
         autoStartOnBleReceive = appearanceStore.autoStartOnBleReceive,
         confirmReplaceWhileNavigating = appearanceStore.confirmReplaceWhileNavigating,
+        nativeMapsPresentation = NavigationCoordinator.NativeMapsPresentation.fromName(appearanceStore.nativeMapsPresentationName),
         fallbackToNativeMapsOnAaFailure = appearanceStore.fallbackToNativeMapsOnAaFailure,
         aaPresentation = NavigationCoordinator.AaLaunchPresentation.fromName(appearanceStore.aaLaunchPresentationName),
         autoReturnHomeOnArrival = appearanceStore.autoReturnHomeOnArrival,
@@ -646,7 +766,12 @@ class HeadunitMainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             aaSelfModeReady = aaReady,
             nativeGoogleMapsReady = snap?.mapsInstalled == true,
             notificationAccessGranted = GoogleMapsNotificationCompanionService.isConnected,
-            yuaNavInForeground = HeadunitLinkReceiverService.isForegroundUiVisible
+            yuaNavInForeground = HeadunitLinkReceiverService.isForegroundUiVisible || isInMultiWindowMode,
+            accessibilityAssistEnabled = GoogleMapsAccessibilityDataSourceService.isServiceConnected &&
+                appearanceStore.accessibilitySourceConsented &&
+                appearanceStore.accessibilitySourceEnabled,
+            multiWindowSupported = snap?.multiWindowSupported ?: true,
+            isInMultiWindowMode = isInMultiWindowMode
         )
     }
 
@@ -693,11 +818,59 @@ class HeadunitMainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                         ?: ResolvedDestination(action.incoming.label, null, null, null, action.incoming.query, null)
                     showReplaceDestinationDialog(incoming)
                 }
+                is NavigationCoordinator.Action.LaunchNativeMaps -> {
+                    val resolved = pendingResolvedDestinationByGen.remove(action.generation)
+                        ?: HeadunitSessionStateHolder.activeDestination
+                        ?: ResolvedDestination(action.destination.label, null, null, null, action.destination.query, null)
+                    HeadunitSessionStateHolder.activeDestination = resolved
+                    HeadunitSessionStateHolder.startNewSession(action.generation)
+                    enterCompanionMode()
+                    val outcome = launchNativeGoogleMaps(preferAdjacentSplit = action.preferAdjacentSplit)
+                    when (outcome) {
+                        MapsLaunchOutcome.MAPS_NOT_INSTALLED -> {
+                            val failActs = coordinator.onLaunchFailed(
+                                action.generation,
+                                getString(R.string.msg_maps_not_installed),
+                                balBlocked = false
+                            )
+                            executeCoordinatorActions(failActs)
+                        }
+                        MapsLaunchOutcome.FAILED_BAL_OR_SECURITY -> {
+                            val failActs = coordinator.onLaunchFailed(
+                                action.generation,
+                                "Android background launch restricted",
+                                balBlocked = true
+                            )
+                            executeCoordinatorActions(failActs)
+                        }
+                        MapsLaunchOutcome.LAUNCHED_FULLSCREEN_FALLBACK -> {
+                            if (Settings.canDrawOverlays(this)) {
+                                startOverlayForegroundService(LargeFontNavigationOverlayService.ACTION_SHOW)
+                                HeadunitSessionStateHolder.overlayActive = true
+                                refreshOverlayButtonLabel()
+                            }
+                            Toast.makeText(
+                                this,
+                                getString(R.string.msg_auto_started_maps, action.destination.label),
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        }
+                        MapsLaunchOutcome.LAUNCHED_ADJACENT_IN_SPLIT,
+                        MapsLaunchOutcome.LAUNCHED_ADJACENT_REQUESTED_FROM_FULLSCREEN -> {
+                            Toast.makeText(
+                                this,
+                                getString(R.string.msg_auto_started_maps, action.destination.label),
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        }
+                    }
+                }
                 is NavigationCoordinator.Action.LaunchAaSelfMode -> {
                     val resolved = pendingResolvedDestinationByGen.remove(action.generation)
                         ?: HeadunitSessionStateHolder.activeDestination
                         ?: ResolvedDestination(action.destination.label, null, null, null, action.destination.query, null)
                     HeadunitSessionStateHolder.activeDestination = resolved
+                    HeadunitSessionStateHolder.startNewSession(action.generation)
                     enterAaSelfModeBridge()
                     val preferSplit = action.presentation == NavigationCoordinator.AaLaunchPresentation.SPLIT_SCREEN_ADJACENT
                     triggerAaSelfModeLaunch(preferAdjacentSplit = preferSplit)
@@ -712,18 +885,12 @@ class HeadunitMainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                         Toast.LENGTH_SHORT
                     ).show()
                 }
-                is NavigationCoordinator.Action.LaunchNativeMaps -> {
-                    val resolved = pendingResolvedDestinationByGen.remove(action.generation)
-                        ?: HeadunitSessionStateHolder.activeDestination
-                        ?: ResolvedDestination(action.destination.label, null, null, null, action.destination.query, null)
-                    HeadunitSessionStateHolder.activeDestination = resolved
-                    enterCompanionMode()
-                    launchNativeGoogleMaps()
-                    Toast.makeText(
+                is NavigationCoordinator.Action.PostLaunchActionNotification -> {
+                    HeadunitLinkReceiverService.postLaunchActionNotification(
                         this,
-                        getString(R.string.msg_auto_started_maps, action.destination.label),
-                        Toast.LENGTH_SHORT
-                    ).show()
+                        action.destination.label,
+                        action.reason
+                    )
                 }
                 is NavigationCoordinator.Action.ScheduleReturnHome -> {
                     startArrivalCountdownUi(action.generation, action.delayMs)
@@ -747,10 +914,7 @@ class HeadunitMainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                     }
                 }
                 NavigationCoordinator.Action.ClearSessionTelemetry -> {
-                    HeadunitSessionStateHolder.latestAaTelemetry = null
-                    HeadunitSessionStateHolder.latestCompanionGuidance = null
-                    LargeFontNavigationOverlayService.pushAaTelemetryUpdate(null)
-                    LargeFontNavigationOverlayService.pushGuidanceUpdate(null)
+                    HeadunitSessionStateHolder.clearSessionTelemetry()
                     renderActiveRealTelemetry()
                 }
             }
@@ -772,6 +936,7 @@ class HeadunitMainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 query = share.rawText.lines().firstOrNull()?.take(120),
                 origin = null
             )
+            // Strictly respect linkResolver's viewport-only safety: NEVER turn viewportHint into fake pinCoordinate!
             val destination = when (res) {
                 is LinkResolutionResult.Resolved -> res.destination
                 is LinkResolutionResult.NeedsConfirmation -> res.destination ?: fallbackDest
@@ -814,11 +979,20 @@ class HeadunitMainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     }
 
     private fun registerAaTelemetryBridge() {
+        // Passive receiver only; NEVER initiates AA or Open Headunit unless user explicitly chooses AA experimental mode!
         aaTelemetryReceiver = OpenHeadunitBridge.registerTelemetryReceiver(
             context = this,
             onTelemetry = { telemetry ->
                 val active = telemetry?.takeIf { !it.isStopSignal }
                 HeadunitSessionStateHolder.latestAaTelemetry = active
+                if (telemetry != null) {
+                    val obs = OpenHeadunitNavContract.toGuidanceObservation(
+                        telemetry = telemetry,
+                        sessionId = HeadunitSessionStateHolder.fusionEngine.activeSessionId(),
+                        observedMonotonicMs = SystemClock.elapsedRealtime()
+                    )
+                    HeadunitSessionStateHolder.ingestGuidanceObservation(obs)
+                }
                 LargeFontNavigationOverlayService.pushAaTelemetryUpdate(active)
                 runOnUiThread {
                     if (telemetry != null) {
@@ -866,32 +1040,35 @@ class HeadunitMainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         HeadunitSessionStateHolder.lastEnvSnapshot = snap
         HeadunitSessionStateHolder.lastEnvEvaluation = eval
 
-        tvEnvGmsMaps.text = if (snap.gmsInstalled && snap.mapsInstalled) {
+        // Maps-First environment summary (NO AA/OHU requirements shown as blockers on primary dashboard!)
+        tvEnvGmsMaps.text = if (snap.mapsInstalled) {
             getString(R.string.env_gms_ok_fmt, snap.mapsVersion ?: "OK")
         } else {
             getString(R.string.env_gms_missing)
         }
-        tvEnvAaStatus.text = when {
-            !snap.androidAutoInstalled -> getString(R.string.env_aa_missing)
-            eval.requiresManualHeadunitServerAfterReboot ->
-                getString(R.string.env_aa_server_fmt, snap.androidAutoVersion ?: "OK")
-            else -> getString(R.string.env_aa_ok_fmt, snap.androidAutoVersion ?: "OK")
-        }
-        tvEnvReceiverStatus.text = if (snap.openHeadunitInstalled) {
-            getString(R.string.env_ohu_ok_fmt, snap.openHeadunitVersion ?: "OK")
+        tvEnvAaStatus.text = if (GoogleMapsNotificationCompanionService.isConnected) {
+            getString(R.string.env_notif_access_ok)
         } else {
-            getString(R.string.env_ohu_missing)
+            getString(R.string.env_notif_access_missing)
+        }
+        val a11yReady = GoogleMapsAccessibilityDataSourceService.isServiceConnected &&
+            appearanceStore.accessibilitySourceConsented &&
+            appearanceStore.accessibilitySourceEnabled
+        tvEnvReceiverStatus.text = if (a11yReady) {
+            getString(R.string.env_a11y_ok)
+        } else {
+            getString(R.string.env_a11y_off)
         }
 
-        btnIdlePrimaryLaunch.text = when (eval.recommendedRoute) {
-            HeadunitEnvironmentPolicy.RecommendedNavRoute.ROUTE_D_LOCAL_AA_SELF_MODE ->
+        val defaultMode = NavigationCoordinator.DefaultNavMode.fromName(appearanceStore.defaultNavigationModeName)
+        btnIdlePrimaryLaunch.text = when {
+            defaultMode == NavigationCoordinator.DefaultNavMode.AA_SELF_MODE && eval.aaExperimentalAvailable ->
                 getString(R.string.btn_idle_aa_self_mode)
-            HeadunitEnvironmentPolicy.RecommendedNavRoute.ROUTE_F1_SPLIT_SCREEN_MAPS ->
-                getString(R.string.btn_idle_split_maps)
-            HeadunitEnvironmentPolicy.RecommendedNavRoute.NATIVE_MAPS_HANDOFF ->
+            eval.recommendedRoute == HeadunitEnvironmentPolicy.RecommendedNavRoute.ROUTE_F1_SPLIT_SCREEN_MAPS ->
+                getString(R.string.btn_idle_maps_split_primary)
+            eval.recommendedRoute == HeadunitEnvironmentPolicy.RecommendedNavRoute.NATIVE_MAPS_HANDOFF ->
                 getString(R.string.btn_idle_native_maps)
-            HeadunitEnvironmentPolicy.RecommendedNavRoute.SETUP_GUIDANCE_ONLY ->
-                getString(R.string.btn_env_setup_guide)
+            else -> getString(R.string.btn_env_setup_guide)
         }
     }
 
@@ -933,43 +1110,62 @@ class HeadunitMainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         val (snap, eval) = HeadunitEnvironmentInspector.inspect(this)
         HeadunitSessionStateHolder.lastEnvSnapshot = snap
         HeadunitSessionStateHolder.lastEnvEvaluation = eval
+        val split = WindowMetricsAndSplitHelper.measure(this, rootContainer)
         val msg = buildString {
+            appendLine("=== Primary Mode: Native Google Maps Split-Screen ===")
             appendLine("Android API: ${snap.androidSdkInt} (${snap.abiList.joinToString()})")
-            appendLine("GMS: ${if (snap.gmsInstalled) "OK (${snap.gmsVersion})" else "Missing"}")
             appendLine("Google Maps: ${if (snap.mapsInstalled) "OK (${snap.mapsVersion})" else "Missing"}")
-            appendLine("Android Auto: ${if (snap.androidAutoInstalled) "OK (${snap.androidAutoVersion})" else "Missing"}")
-            appendLine("Open Headunit (OHU): ${if (snap.openHeadunitInstalled) "OK (${snap.openHeadunitVersion})" else "Not installed (external Route C/D)"}")
-            appendLine("AA Self-Mode Path: ${eval.aaLaunchPath}")
-            appendLine("HW Video Decode (H.264/HEVC): ${eval.hardwareVideoDecodeReady} (H264=${snap.hardwareH264Decoders.size}, HEVC=${snap.hardwareHevcDecoders.size})")
-            appendLine("WebView: ${snap.webViewPackage ?: "N/A"} ${snap.webViewVersion ?: "N/A"} (${eval.webViewCompatibility})")
+            appendLine("GMS: ${if (snap.gmsInstalled) "OK (${snap.gmsVersion})" else "Missing"}")
+            appendLine("Multi-Window Support: ${snap.multiWindowSupported} (Active now: ${split.isInMultiWindowMode}, Window=${split.windowWidthDp}×${split.windowHeightDp}dp)")
+            appendLine("Primary Source (Maps Notification Access): ${if (GoogleMapsNotificationCompanionService.isConnected) "Connected" else "Not granted"}")
+            appendLine("Optional Source (Passive Accessibility): ${if (GoogleMapsAccessibilityDataSourceService.isServiceConnected && appearanceStore.accessibilitySourceEnabled) "Active" else "Off"}")
+            appendLine("Backup Overlay (SYSTEM_ALERT_WINDOW): ${snap.overlayPermissionGranted}")
+            appendLine()
+            appendLine("=== Optional Experimental Mode (AA / OHU) ===")
+            appendLine("Android Auto: ${if (snap.androidAutoInstalled) "Installed (${snap.androidAutoVersion})" else "Not installed (Not required for Maps mode)"}")
+            appendLine("Open Headunit: ${if (snap.openHeadunitInstalled) "Installed (${snap.openHeadunitVersion})" else "Not installed (Not required for Maps mode)"}")
             if (eval.diagnosticNotes.isNotEmpty()) {
                 appendLine()
                 eval.diagnosticNotes.forEach { appendLine("• $it") }
             }
-            appendLine()
-            appendLine("External Open Headunit Setup (Optional, zero proprietary APK or key bundled):")
-            appendLine("1. Install Google Maps & Android Auto from Google Play.")
-            appendLine("2. Install Open Headunit (AGPL-3.0) from GitHub Releases.")
-            appendLine("3. In Open Headunit -> Settings -> Navigation -> Share navigation with apps -> enable YuaNav.")
-            appendLine("4. To adjust AA DPI/Resolution/Audio from YuaNav Settings, enable 'Allow external configuration' in Open Headunit.")
-            if (eval.requiresManualHeadunitServerAfterReboot) {
-                appendLine("5. On Android 10 (AA 16.4+) / AA 17.4+, enable Developer Settings -> Start Headunit Server (127.0.0.1:5277) in Android Auto.")
-            }
         }
-        val builder = AlertDialog.Builder(this)
-            .setTitle(R.string.aa_setup_guide_title)
+        AlertDialog.Builder(this)
+            .setTitle(R.string.btn_env_setup_guide)
             .setMessage(msg)
             .setPositiveButton(android.R.string.ok, null)
-        if (!snap.openHeadunitInstalled) {
-            builder.setNeutralButton("Open Headunit GitHub") { _, _ ->
-                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(OpenHeadunitBridge.OPEN_HEADUNIT_GITHUB_URL)))
+            .setNeutralButton(R.string.btn_enable_notif_access) { _, _ ->
+                startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
             }
-        } else if (snap.androidAutoInstalled) {
-            builder.setNeutralButton(R.string.btn_stage_aa_settings) { _, _ ->
-                OpenHeadunitBridge.openAndroidAutoSettings(this)
-            }
+            .show()
+    }
+
+    private fun showAccessibilityConsentOrOpenSettings() {
+        if (appearanceStore.accessibilitySourceConsented && appearanceStore.accessibilitySourceEnabled) {
+            startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+            return
         }
-        builder.show()
+        AlertDialog.Builder(this)
+            .setTitle(R.string.a11y_consent_title)
+            .setMessage(R.string.a11y_consent_body)
+            .setPositiveButton(R.string.btn_a11y_consent_agree) { _, _ ->
+                appearanceStore.accessibilitySourceConsented = true
+                appearanceStore.accessibilitySourceEnabled = true
+                refreshEnvironmentReadiness()
+                startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+    }
+
+    private fun showMapReadabilityGuideDialog() {
+        AlertDialog.Builder(this)
+            .setTitle(R.string.map_readability_title)
+            .setMessage(R.string.map_readability_body)
+            .setPositiveButton(android.R.string.ok, null)
+            .setNeutralButton(R.string.btn_open_display_settings) { _, _ ->
+                runCatching { startActivity(Intent(Settings.ACTION_DISPLAY_SETTINGS)) }
+            }
+            .show()
     }
 
     private fun setupWebHostCallbacks() {
@@ -1004,18 +1200,30 @@ class HeadunitMainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, dp.toFloat(), resources.displayMetrics).toInt()
 
     /**
-     * Responsive geometry adapter covering 800×480 to 1920×1080, Tab S9, and S25 Ultra portrait/landscape.
-     * Preserves alpha.4's wide landscape cockpit while preventing ANY clipping on phones or short displays.
+     * Responsive geometry adapter using ACTUAL WindowMetrics (Section 3 & 5).
+     *
+     * Key alpha.6 behaviors:
+     * - When in OS Multi-Window split-screen (or narrow companion pane <640dp in Maps Companion mode),
+     *   hides the wasted left stage so YuaNav dedicates 100% of its right-side split window to the
+     *   large-text 1-3 maneuver panel — 1st maneuver is ALWAYS immediately visible without scrolling!
+     * - Hides internal split-ratio toggle when OS multi-window controls the external Maps divider
+     *   (never presents a fake ratio slider that does not move the OS divider).
      */
     private fun applyResponsiveGeometry() {
-        val widthDp = resources.configuration.screenWidthDp.coerceAtLeast(320)
-        val heightDp = resources.configuration.screenHeightDp.coerceAtLeast(320)
+        val split = WindowMetricsAndSplitHelper.measure(this, rootContainer)
+        HeadunitSessionStateHolder.lastSplitReport = split
+
+        val widthDp = split.windowWidthDp
+        val heightDp = split.windowHeightDp
         val isCompactWidth = widthDp < 640
         val isShortHeight = heightDp < 460
         val layoutOpt = appearanceStore.headunitLayout
-        val hidePanel = layoutOpt == HeadunitLayoutOption.FULLSCREEN_MAP
+        val mode = HeadunitSessionStateHolder.displayMode
+        val isDedicatedRightSplitPane = mode == HeadunitDisplayMode.COMPANION_SPLIT_OR_ASSIST &&
+            (split.isInMultiWindowMode || isCompactWidth)
+        val hidePanel = !isDedicatedRightSplitPane && layoutOpt == HeadunitLayoutOption.FULLSCREEN_MAP
 
-        // 1. Top bar: 1 row on wide screens, 2 clean rows on narrow portrait phones
+        // 1. Top bar: 1 row on >=640dp, clean 2 compact rows on narrow phones / split panes
         if (isCompactWidth) {
             topAutomotiveBarContainer.orientation = LinearLayout.VERTICAL
             topBarPrimaryGroup.layoutParams = LinearLayout.LayoutParams(
@@ -1039,7 +1247,10 @@ class HeadunitMainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             )
         }
 
-        // 2. Idle Standby Dashboard: 2 columns on wide screens, vertical stack on narrow phones
+        // Only show internal split ratio button when layout ratio actually applies (NEVER fake OS divider control!)
+        btnSplitRatio.visibility = if (split.isInMultiWindowMode || isDedicatedRightSplitPane) View.GONE else View.VISIBLE
+
+        // 2. Idle Standby Dashboard: 2 columns on >=640dp, single-column vertical stack on narrow phones/splits
         val outerPad = dpToPx(if (isShortHeight || isCompactWidth) 10 else 16)
         idleColumnsContainer.setPadding(outerPad, outerPad, outerPad, outerPad)
         val cardPad = dpToPx(if (isShortHeight || isCompactWidth) 14 else 20)
@@ -1069,10 +1280,31 @@ class HeadunitMainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             )
         }
 
-        // 3. Active Workspace: Horizontal split on wide screens, Vertical stack on narrow portrait phones
+        // 3. Active Workspace
         val cs = ConstraintSet()
         cs.clone(activeWorkspaceContainer)
-        if (isCompactWidth) {
+
+        if (isDedicatedRightSplitPane) {
+            // Dedicated Right-Side Split-Screen Native Guidance Pane:
+            // 100% of YuaNav's split window goes to the 1-3 maneuver panel (1st turn ALWAYS visible at top, ZERO scroll!)
+            cs.setVisibility(R.id.mapContainer, View.GONE)
+            cs.setVisibility(R.id.panelDivider, View.GONE)
+            cs.setVisibility(R.id.guidanceScroll, View.VISIBLE)
+            panelQuickActionsRow.visibility = View.VISIBLE
+
+            cs.clear(R.id.guidanceScroll)
+            cs.connect(R.id.guidanceScroll, ConstraintSet.TOP, ConstraintSet.PARENT_ID, ConstraintSet.TOP)
+            cs.connect(R.id.guidanceScroll, ConstraintSet.BOTTOM, ConstraintSet.PARENT_ID, ConstraintSet.BOTTOM)
+            cs.connect(R.id.guidanceScroll, ConstraintSet.START, ConstraintSet.PARENT_ID, ConstraintSet.START)
+            cs.connect(R.id.guidanceScroll, ConstraintSet.END, ConstraintSet.PARENT_ID, ConstraintSet.END)
+            cs.constrainWidth(R.id.guidanceScroll, ConstraintSet.MATCH_CONSTRAINT)
+            cs.constrainHeight(R.id.guidanceScroll, ConstraintSet.MATCH_CONSTRAINT)
+        } else if (isCompactWidth) {
+            // Non-companion narrow portrait (Simulation / Web Preview / AA Bridge): clean vertical stack
+            cs.setVisibility(R.id.mapContainer, View.VISIBLE)
+            cs.setVisibility(R.id.guidanceScroll, if (hidePanel) View.GONE else View.VISIBLE)
+            cs.setVisibility(R.id.panelDivider, if (hidePanel) View.GONE else View.VISIBLE)
+            panelQuickActionsRow.visibility = View.GONE
             val mapPercent = if (hidePanel) 1.0f else 0.42f
             cs.setGuidelinePercent(R.id.guidelineSplitH, mapPercent)
             cs.clear(R.id.mapContainer)
@@ -1098,6 +1330,11 @@ class HeadunitMainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             cs.constrainWidth(R.id.guidanceScroll, ConstraintSet.MATCH_CONSTRAINT)
             cs.constrainHeight(R.id.guidanceScroll, ConstraintSet.MATCH_CONSTRAINT)
         } else {
+            // Wide fullscreen landscape (>=640dp)
+            cs.setVisibility(R.id.mapContainer, View.VISIBLE)
+            cs.setVisibility(R.id.guidanceScroll, if (hidePanel) View.GONE else View.VISIBLE)
+            cs.setVisibility(R.id.panelDivider, if (hidePanel) View.GONE else View.VISIBLE)
+            panelQuickActionsRow.visibility = View.GONE
             cs.setGuidelinePercent(R.id.guidelineSplit, layoutOpt.mapWeightPercent)
             cs.clear(R.id.mapContainer)
             cs.connect(R.id.mapContainer, ConstraintSet.TOP, ConstraintSet.PARENT_ID, ConstraintSet.TOP)
@@ -1123,22 +1360,51 @@ class HeadunitMainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             cs.constrainHeight(R.id.guidanceScroll, ConstraintSet.MATCH_CONSTRAINT)
         }
         cs.applyTo(activeWorkspaceContainer)
-
+        mapContainer.visibility = if (isDedicatedRightSplitPane) View.GONE else View.VISIBLE
+        panelDivider.visibility = if (isDedicatedRightSplitPane || hidePanel) View.GONE else View.VISIBLE
         guidanceScroll.visibility = if (hidePanel) View.GONE else View.VISIBLE
-        panelDivider.visibility = if (hidePanel) View.GONE else View.VISIBLE
 
-        val arrowDp = if (isShortHeight) 48 else 60
-        ivNextTurnArrow.layoutParams = ivNextTurnArrow.layoutParams.apply {
-            width = dpToPx(arrowDp)
-            height = dpToPx(arrowDp)
+        // Live split status badge
+        if (split.isInMultiWindowMode) {
+            val posLabel = when (split.panePosition) {
+                SplitPanePosition.RIGHT -> "R"
+                SplitPanePosition.LEFT -> "L"
+                SplitPanePosition.TOP -> "T"
+                SplitPanePosition.BOTTOM -> "B"
+                else -> "MW"
+            }
+            val splitDesc = getString(
+                R.string.split_status_active_fmt,
+                split.estimatedAdjacentPercent,
+                split.yuaNavWidthPercent,
+                posLabel
+            )
+            tvStageSplitRatioInfo.text = splitDesc
+            tvSplitLiveRatioBadge.visibility = View.VISIBLE
+            tvSplitLiveRatioBadge.text = splitDesc
+        } else {
+            tvStageSplitRatioInfo.text = getString(R.string.split_status_fullscreen_note)
+            tvSplitLiveRatioBadge.visibility = View.GONE
         }
     }
 
     private fun applyAppearanceAndLayout() {
         applyResponsiveGeometry()
 
+        val split = HeadunitSessionStateHolder.lastSplitReport ?: WindowMetricsAndSplitHelper.measure(this, rootContainer)
         val uiScale = appearanceStore.uiFontScale.multiplier.coerceAtMost(1.5f)
-        val panelScale = appearanceStore.headunitPanelFontScale.multiplier
+        val rawPanelScale = appearanceStore.headunitPanelFontScale.multiplier
+        // Cap effective panel scale smoothly ONLY on ultra-narrow split panes so digits never clip horizontally
+        val panelWidthDp = if (split.isInMultiWindowMode || split.windowWidthDp < 640) {
+            split.windowWidthDp
+        } else {
+            (split.windowWidthDp * (1f - appearanceStore.headunitLayout.mapWeightPercent).coerceAtLeast(0.28f)).toInt()
+        }
+        val safePanelScale = when {
+            panelWidthDp < 280 -> rawPanelScale.coerceAtMost(1.30f)
+            panelWidthDp < 350 -> rawPanelScale.coerceAtMost(1.60f)
+            else -> rawPanelScale
+        }
 
         btnCycleFont.text = "${appearanceStore.headunitPanelFontScale.percent}%"
         btnSplitRatio.text = appearanceStore.headunitLayout.label
@@ -1146,15 +1412,22 @@ class HeadunitMainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         tvIdleHeroTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 24f * uiScale)
         tvIdleHeroDesc.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f * uiScale)
 
-        // Independent native panel scaling: 100% / 125% / 150% / 200% (never shrink to fake fit!)
-        tvNextTurnDistance.setTextSize(TypedValue.COMPLEX_UNIT_SP, 24f * panelScale)
-        tvNextTurnRoad.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f * panelScale)
-        tvCurrentRoadValue.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f * panelScale)
-        tvFollowingTurnRoad.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f * panelScale.coerceAtMost(1.6f))
-        val metricScale = panelScale.coerceAtMost(1.40f)
+        // Independent native panel scaling: 100% / 125% / 150% / 200%
+        tvNextTurnDistance.setTextSize(TypedValue.COMPLEX_UNIT_SP, 24f * safePanelScale)
+        tvNextTurnRoad.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f * safePanelScale)
+        tvCurrentRoadValue.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f * safePanelScale.coerceAtMost(1.6f))
+        tvFollowingTurnRoad.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f * safePanelScale.coerceAtMost(1.55f))
+        tvThirdTurnRoad.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f * safePanelScale.coerceAtMost(1.45f))
+        val metricScale = safePanelScale.coerceAtMost(1.35f)
         tvRemainingTime.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f * metricScale)
         tvRemainingDistance.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f * metricScale)
         tvEta.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f * metricScale)
+
+        val arrowDp = if (split.windowHeightDp < 440 || panelWidthDp < 310) 46 else 60
+        ivNextTurnArrow.layoutParams = ivNextTurnArrow.layoutParams.apply {
+            width = dpToPx(arrowDp)
+            height = dpToPx(arrowDp)
+        }
 
         webMapHost.setHtmlTextZoomPercent(appearanceStore.webViewTextZoomPercent)
         applyWebLayoutPreference(reload = false)
@@ -1193,26 +1466,9 @@ class HeadunitMainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         idleDashboardContainer.visibility = View.VISIBLE
         activeWorkspaceContainer.visibility = View.GONE
         tvSimulationBanner.visibility = View.GONE
+        applyResponsiveGeometry()
         updateModePill(getString(R.string.mode_idle), com.yuanav.ui.R.color.yn_status_neutral_bg, com.yuanav.ui.R.color.yn_status_neutral_fg)
         refreshIdleInfo()
-    }
-
-    private fun enterAaSelfModeBridge() {
-        HeadunitSessionStateHolder.displayMode = HeadunitDisplayMode.ANDROID_AUTO_SELF_MODE
-        stopSimulationLoop()
-        idleDashboardContainer.visibility = View.GONE
-        activeWorkspaceContainer.visibility = View.VISIBLE
-        mapView.visibility = View.GONE
-        simMapControls.visibility = View.GONE
-        webPreviewContainer.visibility = View.GONE
-        companionHostContainer.visibility = View.VISIBLE
-        tvSimulationBanner.visibility = View.GONE
-        btnSimPauseResume.visibility = View.GONE
-        tvStageRouteBadge.text = getString(R.string.stage_route_d_badge)
-        updateModePill(getString(R.string.mode_aa_bridge_short), com.yuanav.ui.R.color.yn_primary_container, com.yuanav.ui.R.color.yn_on_primary_container)
-        refreshStageHeader()
-        renderActiveRealTelemetry()
-        refreshOverlayButtonLabel()
     }
 
     private fun enterCompanionMode() {
@@ -1226,8 +1482,33 @@ class HeadunitMainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         companionHostContainer.visibility = View.VISIBLE
         tvSimulationBanner.visibility = View.GONE
         btnSimPauseResume.visibility = View.GONE
-        tvStageRouteBadge.text = getString(R.string.stage_route_f1_badge)
+        // Maps-First: hide AA buttons on primary Maps stage!
+        btnStageAaSelfMode.visibility = View.GONE
+        btnStageAaSettings.visibility = View.GONE
+        tvStageRouteBadge.text = getString(R.string.stage_maps_primary_badge)
         updateModePill(getString(R.string.mode_companion_short), com.yuanav.ui.R.color.yn_primary_container, com.yuanav.ui.R.color.yn_on_primary_container)
+        applyAppearanceAndLayout()
+        refreshStageHeader()
+        renderActiveRealTelemetry()
+        refreshOverlayButtonLabel()
+    }
+
+    private fun enterAaSelfModeBridge() {
+        HeadunitSessionStateHolder.displayMode = HeadunitDisplayMode.ANDROID_AUTO_SELF_MODE
+        stopSimulationLoop()
+        idleDashboardContainer.visibility = View.GONE
+        activeWorkspaceContainer.visibility = View.VISIBLE
+        mapView.visibility = View.GONE
+        simMapControls.visibility = View.GONE
+        webPreviewContainer.visibility = View.GONE
+        companionHostContainer.visibility = View.VISIBLE
+        tvSimulationBanner.visibility = View.GONE
+        btnSimPauseResume.visibility = View.GONE
+        btnStageAaSelfMode.visibility = View.VISIBLE
+        btnStageAaSettings.visibility = View.VISIBLE
+        tvStageRouteBadge.text = getString(R.string.stage_route_d_badge)
+        updateModePill(getString(R.string.mode_aa_bridge_short), com.yuanav.ui.R.color.yn_primary_container, com.yuanav.ui.R.color.yn_on_primary_container)
+        applyAppearanceAndLayout()
         refreshStageHeader()
         renderActiveRealTelemetry()
         refreshOverlayButtonLabel()
@@ -1265,6 +1546,7 @@ class HeadunitMainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         } ?: GoogleMapsWebSecurityPolicy.buildDefaultOverviewUrl(appearanceStore.effectiveLanguageTag()).url
 
         HeadunitSessionStateHolder.activeWebPreviewUrl = targetUrl
+        applyAppearanceAndLayout()
         updateModePill(getString(R.string.mode_web_preview), com.yuanav.ui.R.color.yn_status_warn_bg, com.yuanav.ui.R.color.yn_status_warn_fg)
         tvStatusBanner.visibility = View.VISIBLE
         tvStatusBanner.text = getString(R.string.web_preview_banner)
@@ -1289,8 +1571,10 @@ class HeadunitMainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         cardTelemetryWaiting.visibility = View.GONE
         cardNextTurn.visibility = View.VISIBLE
         cardTripSummary.visibility = View.VISIBLE
+        cardThirdTurn.visibility = View.GONE
         btnSimPauseResume.visibility = View.VISIBLE
         btnSimPauseResume.text = getString(R.string.btn_sim_pause)
+        applyAppearanceAndLayout()
         updateModePill(getString(R.string.mode_simulation), com.yuanav.ui.R.color.yn_status_err_bg, com.yuanav.ui.R.color.yn_status_err_fg)
 
         if (simPlayer == null) {
@@ -1345,6 +1629,10 @@ class HeadunitMainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         isSimRunning = false
     }
 
+    /**
+     * Safely clears navigation session, maneuvers, overlay, and timers while keeping BLE v2,
+     * pairings, settings, and phone calls/music completely untouched. NEVER force-stops Google Maps!
+     */
     private fun endActiveModeAndReturnIdle() {
         cancelArrivalCountdownUi()
         stopSimulationLoop()
@@ -1368,20 +1656,23 @@ class HeadunitMainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             while (isActive) {
                 delay(5_000L)
                 var changed = false
+                val fusedBefore = HeadunitSessionStateHolder.latestFusedGuidance
+                val fusedNow = HeadunitSessionStateHolder.evaluateFreshGuidance()
+                if (fusedNow.staleCleared || (fusedBefore?.firstManeuver != null && fusedNow.firstManeuver == null)) {
+                    val acts = coordinator.onTelemetryStaleTimeout(coordinator.snapshot().sessionGeneration)
+                    executeCoordinatorActions(acts)
+                    changed = true
+                }
                 val aa = HeadunitSessionStateHolder.latestAaTelemetry
                 if (aa != null && OpenHeadunitNavContract.isStale(aa)) {
                     HeadunitSessionStateHolder.latestAaTelemetry = null
                     LargeFontNavigationOverlayService.pushAaTelemetryUpdate(null)
-                    val acts = coordinator.onTelemetryStaleTimeout(coordinator.snapshot().sessionGeneration)
-                    executeCoordinatorActions(acts)
                     changed = true
                 }
                 val comp = HeadunitSessionStateHolder.latestCompanionGuidance
                 if (comp != null && GoogleMapsNotificationParser.isStale(comp)) {
                     HeadunitSessionStateHolder.latestCompanionGuidance = null
                     LargeFontNavigationOverlayService.pushGuidanceUpdate(null)
-                    val acts = coordinator.onTelemetryStaleTimeout(coordinator.snapshot().sessionGeneration)
-                    executeCoordinatorActions(acts)
                     changed = true
                 }
                 if (changed && (HeadunitSessionStateHolder.displayMode == HeadunitDisplayMode.ANDROID_AUTO_SELF_MODE ||
@@ -1394,6 +1685,13 @@ class HeadunitMainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     }
 
     private fun renderActiveRealTelemetry() {
+        val fused = HeadunitSessionStateHolder.evaluateFreshGuidance()
+        if (fused.primarySource != null && (fused.maneuvers.isNotEmpty() || fused.isRerouting)) {
+            renderFusedGuidance(fused)
+            return
+        }
+
+        // Legacy fallback if raw state exists directly
         val aa = HeadunitSessionStateHolder.latestAaTelemetry
         val aaSnap = aa?.let { OpenHeadunitNavContract.toSnapshot(it) }
         if (aaSnap != null) {
@@ -1415,19 +1713,199 @@ class HeadunitMainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             tvTelemetrySourceBadge.visibility = View.VISIBLE
             tvTelemetrySourceBadge.text = getString(R.string.telemetry_source_notif)
             tvStatusBanner.visibility = View.GONE
-            renderSnapshot(GoogleMapsNotificationParser.toSnapshot(notif))
+            renderSnapshot(GoogleMapsNotificationParser.toSnapshot(notif), explicitEtaOverride = notif.etaText)
             return
         }
 
+        // No authentic live guidance -> calm waiting card (NEVER fabricated road or fake distance!)
         cardTelemetryWaiting.visibility = View.VISIBLE
+        btnWaitingGrantNotif.visibility = if (
+            HeadunitSessionStateHolder.displayMode == HeadunitDisplayMode.COMPANION_SPLIT_OR_ASSIST &&
+            !GoogleMapsNotificationCompanionService.isConnected
+        ) View.VISIBLE else View.GONE
         cardNextTurn.visibility = View.GONE
         cardTripSummary.visibility = View.GONE
         cardCurrentRoad.visibility = View.GONE
         cardFollowingTurn.visibility = View.GONE
+        cardThirdTurn.visibility = View.GONE
         tvTelemetrySourceBadge.visibility = View.GONE
         if (HeadunitSessionStateHolder.displayMode != HeadunitDisplayMode.WEB_PREVIEW_EXPERIMENTAL) {
+            val split = HeadunitSessionStateHolder.lastSplitReport
+            if (split != null && split.isInMultiWindowMode && split.panePosition == SplitPanePosition.LEFT) {
+                tvStatusBanner.visibility = View.VISIBLE
+                tvStatusBanner.text = getString(R.string.msg_maps_split_side_hint)
+            } else {
+                tvStatusBanner.visibility = View.GONE
+            }
+        }
+    }
+
+    /**
+     * Adaptive 1-3 maneuver renderer powered by [FusedGuidanceState] and [GuidancePanelCapacityPolicy].
+     */
+    private fun renderFusedGuidance(fused: FusedGuidanceState) {
+        val split = HeadunitSessionStateHolder.lastSplitReport ?: WindowMetricsAndSplitHelper.measure(this, rootContainer)
+        val panelWidthDp = if (split.isInMultiWindowMode || split.windowWidthDp < 640) {
+            split.windowWidthDp
+        } else {
+            (split.windowWidthDp * (1f - appearanceStore.headunitLayout.mapWeightPercent).coerceAtLeast(0.28f)).toInt()
+        }
+        val panelHeightDp = (split.windowHeightDp - if (split.windowWidthDp < 640) 96 else 56).coerceAtLeast(220)
+
+        val hasTripSummary = fused.remainingDurationSeconds != null ||
+            fused.remainingDistanceMeters != null ||
+            fused.etaText != null ||
+            fused.etaEpochMs != null
+
+        val plan = GuidancePanelCapacityPolicy.compute(
+            GuidancePanelCapacityPolicy.PanelBudget(
+                availableWidthDp = panelWidthDp,
+                availableHeightDp = panelHeightDp,
+                panelFontMultiplier = appearanceStore.headunitPanelFontScale.multiplier,
+                systemFontScale = resources.configuration.fontScale,
+                allowMultiManeuvers = appearanceStore.showUpToThreeManeuvers,
+                hasRealSecondTurn = fused.secondManeuver != null,
+                hasRealThirdTurn = fused.thirdManeuver != null,
+                hasRealCurrentRoad = fused.currentRoad != null,
+                hasRealTripSummary = hasTripSummary
+            )
+        )
+
+        tvSimulationBanner.visibility = View.GONE
+        tvTelemetrySourceBadge.visibility = View.VISIBLE
+        tvTelemetrySourceBadge.text = when {
+            fused.contributingSources.size >= 2 &&
+                GuidanceSourceKind.GOOGLE_MAPS_NOTIFICATION in fused.contributingSources &&
+                GuidanceSourceKind.GOOGLE_MAPS_ACCESSIBILITY in fused.contributingSources ->
+                getString(R.string.telemetry_source_fused_maps)
+            fused.primarySource == GuidanceSourceKind.GOOGLE_MAPS_NOTIFICATION ->
+                getString(R.string.telemetry_source_notif)
+            fused.primarySource == GuidanceSourceKind.GOOGLE_MAPS_ACCESSIBILITY ->
+                getString(R.string.telemetry_source_a11y)
+            fused.primarySource == GuidanceSourceKind.ANDROID_AUTO_CHANNEL_10 ->
+                getString(R.string.telemetry_source_aa)
+            else -> getString(R.string.mode_companion_short)
+        }
+
+        if (fused.isRerouting) {
+            cardTelemetryWaiting.visibility = View.GONE
+            cardNextTurn.visibility = View.VISIBLE
+            ivNextTurnArrow.maneuver = ManeuverType.UNKNOWN
+            tvNextTurnDistance.text = getString(R.string.state_rerouting_short)
+            tvNextTurnRoad.text = getString(R.string.state_rerouting_body)
+            cardTripSummary.visibility = View.GONE
+            cardFollowingTurn.visibility = View.GONE
+            cardThirdTurn.visibility = View.GONE
+            cardCurrentRoad.visibility = if (fused.currentRoad != null && plan.showCurrentRoad) {
+                tvCurrentRoadValue.text = fused.currentRoad!!.value
+                View.VISIBLE
+            } else View.GONE
+            tvStatusBanner.visibility = View.GONE
+            return
+        }
+
+        if (!fused.conflictNote.isNullOrBlank()) {
+            tvStatusBanner.visibility = View.VISIBLE
+            tvStatusBanner.text = fused.conflictNote
+        } else if (split.isInMultiWindowMode && split.panePosition == SplitPanePosition.LEFT) {
+            tvStatusBanner.visibility = View.VISIBLE
+            tvStatusBanner.text = getString(R.string.msg_maps_split_side_hint)
+        } else {
             tvStatusBanner.visibility = View.GONE
         }
+
+        // Priority 1: 1st Maneuver Hero Card (ALWAYS visible without scrolling!)
+        val first = fused.firstManeuver
+        if (first == null) {
+            cardTelemetryWaiting.visibility = View.VISIBLE
+            cardNextTurn.visibility = View.GONE
+            cardTripSummary.visibility = View.GONE
+            cardFollowingTurn.visibility = View.GONE
+            cardThirdTurn.visibility = View.GONE
+            cardCurrentRoad.visibility = View.GONE
+            return
+        }
+
+        cardTelemetryWaiting.visibility = View.GONE
+        cardNextTurn.visibility = View.VISIBLE
+        ivNextTurnArrow.layoutParams = ivNextTurnArrow.layoutParams.apply {
+            width = dpToPx(plan.primaryArrowDp)
+            height = dpToPx(plan.primaryArrowDp)
+        }
+        ivNextTurnArrow.maneuver = first.maneuver
+        tvNextTurnDistance.setTextSize(TypedValue.COMPLEX_UNIT_SP, 24f * plan.effectivePanelFontScale)
+        tvNextTurnRoad.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f * plan.effectivePanelFontScale)
+        tvNextTurnRoad.maxLines = plan.nextTurnRoadMaxLines
+        tvNextTurnDistance.text = first.distanceMeters?.let { formatMeters(it) } ?: getString(R.string.value_unknown)
+        val firstRoadDisplay = buildString {
+            first.roadName?.takeIf { it.isNotBlank() }?.let { append(it) }
+            if (isEmpty()) first.instructionText?.takeIf { it.isNotBlank() }?.let { append(it) }
+            if (first.maneuver == ManeuverType.ROUNDABOUT && first.roundaboutExitNumber != null) {
+                if (isNotEmpty()) append(" · ")
+                append("#${first.roundaboutExitNumber}")
+            }
+        }.ifBlank { getString(R.string.value_unknown) }
+        tvNextTurnRoad.text = firstRoadDisplay
+
+        // Priority 2: Trip Summary (Remaining Time / Distance / ETA)
+        if (plan.showTripSummary) {
+            cardTripSummary.visibility = View.VISIBLE
+            tvRemainingTime.text = fused.remainingDurationSeconds?.value?.let { sec ->
+                "${(sec / 60).coerceAtLeast(1)} ${getString(R.string.unit_min)}"
+            } ?: getString(R.string.value_unknown)
+            tvRemainingDistance.text = fused.remainingDistanceMeters?.value?.let { formatMeters(it) }
+                ?: getString(R.string.value_unknown)
+            tvEta.text = fused.etaText?.value?.takeIf { it.isNotBlank() }
+                ?: fused.etaEpochMs?.value?.let { etaFormatter.format(Date(it)) }
+                ?: getString(R.string.value_unknown)
+        } else {
+            cardTripSummary.visibility = View.GONE
+        }
+
+        // Priority 3: 2nd Upcoming Maneuver (ONLY when real verified data & vertical space permit!)
+        val second = fused.secondManeuver
+        if (plan.showSecondTurn && second != null) {
+            cardFollowingTurn.visibility = View.VISIBLE
+            ivFollowingTurnArrow.maneuver = second.maneuver
+            tvFollowingDistanceBasis.text = formatSecondaryDistanceWithBasis(second.distanceMeters, second.distanceBasis)
+            tvFollowingTurnRoad.text = second.roadName?.takeIf { it.isNotBlank() }
+                ?: second.instructionText?.takeIf { it.isNotBlank() }
+                ?: getString(R.string.value_unknown)
+        } else {
+            cardFollowingTurn.visibility = View.GONE
+        }
+
+        // Priority 4: 3rd Upcoming Maneuver (ONLY when real verified data & vertical space permit!)
+        val third = fused.thirdManeuver
+        if (plan.showThirdTurn && third != null) {
+            cardThirdTurn.visibility = View.VISIBLE
+            ivThirdTurnArrow.maneuver = third.maneuver
+            tvThirdDistanceBasis.text = formatSecondaryDistanceWithBasis(third.distanceMeters, third.distanceBasis)
+            tvThirdTurnRoad.text = third.roadName?.takeIf { it.isNotBlank() }
+                ?: third.instructionText?.takeIf { it.isNotBlank() }
+                ?: getString(R.string.value_unknown)
+        } else {
+            cardThirdTurn.visibility = View.GONE
+        }
+
+        // Priority 5: Current Road (ONLY when real verified current road exists & space permits!)
+        val curRoad = fused.currentRoad?.value
+        if (plan.showCurrentRoad && !curRoad.isNullOrBlank()) {
+            cardCurrentRoad.visibility = View.VISIBLE
+            tvCurrentRoadValue.text = curRoad
+        } else {
+            cardCurrentRoad.visibility = View.GONE
+        }
+    }
+
+    private fun formatSecondaryDistanceWithBasis(distanceMeters: Int?, basis: ManeuverDistanceBasis): String {
+        if (distanceMeters == null) return ""
+        val basisLabel = when (basis) {
+            ManeuverDistanceBasis.FROM_PREVIOUS_TURN -> getString(R.string.basis_from_next_turn)
+            ManeuverDistanceBasis.FROM_CURRENT_POSITION -> getString(R.string.basis_from_vehicle)
+            ManeuverDistanceBasis.UNKNOWN -> ""
+        }
+        return "$basisLabel ${formatMeters(distanceMeters)}".trim()
     }
 
     private fun renderSnapshot(snap: NavigationSnapshot, explicitEtaOverride: String? = null) {
@@ -1480,6 +1958,7 @@ class HeadunitMainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         } else {
             cardFollowingTurn.visibility = View.GONE
         }
+        cardThirdTurn.visibility = View.GONE
     }
 
     private fun refreshStageHeader() {
@@ -1489,15 +1968,21 @@ class HeadunitMainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         } else {
             getString(R.string.stage_dest_none)
         }
-        val eval = HeadunitSessionStateHolder.lastEnvEvaluation
         val coordState = coordinator.snapshot().state.name
-        val stateNote = buildString {
-            append("${HeadunitSessionStateHolder.aaBridgeSessionState} · $coordState")
-            if (eval?.requiresManualHeadunitServerAfterReboot == true) {
-                append(" · 127.0.0.1:5277")
+        val statusSummary = if (HeadunitSessionStateHolder.displayMode == HeadunitDisplayMode.ANDROID_AUTO_SELF_MODE) {
+            val eval = HeadunitSessionStateHolder.lastEnvEvaluation
+            buildString {
+                append("${HeadunitSessionStateHolder.aaBridgeSessionState} · $coordState")
+                if (eval?.requiresManualHeadunitServerAfterReboot == true) {
+                    append(" · 127.0.0.1:5277")
+                }
             }
+        } else {
+            val notifOk = if (GoogleMapsNotificationCompanionService.isConnected) "Notif:OK" else "Notif:OFF"
+            val a11yOk = if (GoogleMapsAccessibilityDataSourceService.isServiceConnected && appearanceStore.accessibilitySourceEnabled) "A11y:ON" else "A11y:OFF"
+            "$coordState · $notifOk · $a11yOk"
         }
-        tvStageSessionStatus.text = getString(R.string.stage_aa_state_fmt, stateNote)
+        tvStageSessionStatus.text = statusSummary
     }
 
     private fun updateModePill(text: String, bgColorRes: Int, fgColorRes: Int) {
@@ -1548,10 +2033,9 @@ class HeadunitMainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     }
 
     private fun refreshOverlayButtonLabel() {
-        btnToggleOverlay.text = getString(
-            if (HeadunitSessionStateHolder.overlayActive) R.string.btn_toggle_overlay_off
-            else R.string.btn_toggle_overlay_on
-        )
+        val labelRes = if (HeadunitSessionStateHolder.overlayActive) R.string.btn_toggle_overlay_off else R.string.btn_toggle_overlay_on
+        btnToggleOverlay.text = getString(labelRes)
+        btnPanelOverlay.text = getString(if (HeadunitSessionStateHolder.overlayActive) R.string.btn_toggle_overlay_off else R.string.btn_panel_overlay)
     }
 
     private fun startOverlayForegroundService(action: String) {
@@ -1592,40 +2076,35 @@ class HeadunitMainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         refreshOverlayButtonLabel()
     }
 
-    private fun launchSplitScreenMaps() {
-        val dest = HeadunitSessionStateHolder.activeDestination
-        val uri = if (dest != null) {
-            Uri.parse(GoogleMapsIntentHandoffProvider.buildNavigationUri(dest))
-        } else {
-            Uri.parse("https://www.google.com/maps/")
+    private fun launchNativeGoogleMaps(preferAdjacentSplit: Boolean): MapsLaunchOutcome {
+        val outcome = WindowMetricsAndSplitHelper.launchGoogleMaps(
+            context = this,
+            destination = HeadunitSessionStateHolder.activeDestination,
+            preferAdjacentSplit = preferAdjacentSplit,
+            isCurrentlyInMultiWindow = isInMultiWindowMode
+        )
+        HeadunitSessionStateHolder.lastMapsLaunchOutcome = outcome
+        when (outcome) {
+            MapsLaunchOutcome.LAUNCHED_ADJACENT_REQUESTED_FROM_FULLSCREEN -> {
+                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S_V2) {
+                    Toast.makeText(this, R.string.msg_split_hint, Toast.LENGTH_LONG).show()
+                }
+            }
+            MapsLaunchOutcome.LAUNCHED_FULLSCREEN_FALLBACK -> {
+                Toast.makeText(this, R.string.msg_split_degraded_fullscreen, Toast.LENGTH_SHORT).show()
+            }
+            MapsLaunchOutcome.MAPS_NOT_INSTALLED -> {
+                Toast.makeText(this, R.string.msg_maps_not_installed, Toast.LENGTH_LONG).show()
+                showEnvironmentSetupGuideDialog()
+            }
+            MapsLaunchOutcome.FAILED_BAL_OR_SECURITY -> {
+                Toast.makeText(this, R.string.msg_maps_not_installed, Toast.LENGTH_SHORT).show()
+            }
+            MapsLaunchOutcome.LAUNCHED_ADJACENT_IN_SPLIT -> {
+                // Clean adjacent split update; no intrusive toast needed
+            }
         }
-        val intent = LocalMapsEmbeddingProbe.buildSplitScreenGoogleMapsIntent(uri)
-        try {
-            startActivity(intent)
-            Toast.makeText(this, R.string.msg_split_hint, Toast.LENGTH_LONG).show()
-        } catch (_: Exception) {
-            Toast.makeText(this, R.string.msg_maps_not_installed, Toast.LENGTH_LONG).show()
-            showEnvironmentSetupGuideDialog()
-        }
-    }
-
-    private fun launchNativeGoogleMaps() {
-        val dest = HeadunitSessionStateHolder.activeDestination
-        val uri = if (dest != null) {
-            Uri.parse(GoogleMapsIntentHandoffProvider.buildNavigationUri(dest))
-        } else {
-            Uri.parse("https://www.google.com/maps/")
-        }
-        val intent = Intent(Intent.ACTION_VIEW, uri).apply {
-            setPackage(GoogleMapsIntentHandoffProvider.GOOGLE_MAPS_PACKAGE)
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        }
-        try {
-            startActivity(intent)
-        } catch (_: Exception) {
-            Toast.makeText(this, R.string.msg_maps_not_installed, Toast.LENGTH_LONG).show()
-            showEnvironmentSetupGuideDialog()
-        }
+        return outcome
     }
 
     private fun handleIncomingIntent(intent: Intent?) {
@@ -1656,10 +2135,13 @@ class HeadunitMainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
     private fun runAndLogEmbeddingProbe() {
         val report = LocalMapsEmbeddingProbe.runNonPrivilegedProbe(this, HeadunitSettingsActivity::class.java)
-        Log.i(TAG, "EMBEDDING_PROBE_REPORT: sdk=${report.androidSdkInt}, mapsInstalled=${report.googleMapsInstalled}, " +
-            "mapsVersion=${report.googleMapsVersion}, a1Supported=${report.a1ActivityEmbeddingCrossAppSupported}, " +
-            "a2VdCreated=${report.a2VirtualDisplayCreated}, a2OwnAllowed=${report.a2OwnActivityAllowedOnVirtualDisplay}, " +
-            "a2ExternalAllowed=${report.a2ExternalThirdPartyAllowedOnVirtualDisplay}, a2Detail=${report.a2ExternalProbeDetail}")
+        Log.i(
+            TAG,
+            "EMBEDDING_PROBE_REPORT: sdk=${report.androidSdkInt}, mapsInstalled=${report.googleMapsInstalled}, " +
+                "mapsVersion=${report.googleMapsVersion}, a1Supported=${report.a1ActivityEmbeddingCrossAppSupported}, " +
+                "a2VdCreated=${report.a2VirtualDisplayCreated}, a2OwnAllowed=${report.a2OwnActivityAllowedOnVirtualDisplay}, " +
+                "a2ExternalAllowed=${report.a2ExternalThirdPartyAllowedOnVirtualDisplay}, a2Detail=${report.a2ExternalProbeDetail}"
+        )
     }
 
     private fun showReplaceDestinationDialog(incoming: ResolvedDestination) {
@@ -1695,65 +2177,49 @@ class HeadunitMainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         } else {
             getString(R.string.value_unknown)
         }
-        val canUseRouteD = HeadunitSessionStateHolder.lastEnvEvaluation?.recommendedRoute ==
-            HeadunitEnvironmentPolicy.RecommendedNavRoute.ROUTE_D_LOCAL_AA_SELF_MODE
+        val canUseAaExperimental = HeadunitSessionStateHolder.lastEnvEvaluation?.aaExperimentalAvailable == true
 
         val builder = AlertDialog.Builder(this)
             .setTitle(titleRes)
             .setMessage(getString(R.string.dest_dialog_body_fmt, dest.label ?: "Google Maps", coordText))
-
-        if (canUseRouteD) {
-            builder
-                .setPositiveButton(R.string.btn_dest_aa_self_mode) { _, _ ->
-                    HeadunitSessionStateHolder.activeDestination = dest
-                    val acts = coordinator.onManualStartMode(
-                        NavigationCoordinator.DefaultNavMode.AA_SELF_MODE,
-                        dest.toCoordinatorContext(),
-                        buildCoordinatorPolicy(),
-                        buildCapabilities()
-                    )
-                    executeCoordinatorActions(acts)
-                }
-                .setNeutralButton(R.string.btn_dest_split_companion) { _, _ ->
-                    HeadunitSessionStateHolder.activeDestination = dest
-                    enterCompanionMode()
-                    launchSplitScreenMaps()
-                }
-                .setNegativeButton(
-                    if (isReplacement) R.string.btn_dest_keep_current else R.string.btn_dest_native_maps
-                ) { _, _ ->
-                    if (!isReplacement) {
-                        HeadunitSessionStateHolder.activeDestination = dest
-                        val acts = coordinator.onManualStartMode(
-                            NavigationCoordinator.DefaultNavMode.GOOGLE_MAPS_NATIVE,
-                            dest.toCoordinatorContext(),
-                            buildCoordinatorPolicy(),
-                            buildCapabilities()
-                        )
-                        executeCoordinatorActions(acts)
-                    }
-                }
-        } else {
-            builder
-                .setPositiveButton(R.string.btn_dest_split_companion) { _, _ ->
-                    HeadunitSessionStateHolder.activeDestination = dest
-                    enterCompanionMode()
-                    launchSplitScreenMaps()
-                }
-                .setNeutralButton(R.string.btn_dest_native_maps) { _, _ ->
-                    HeadunitSessionStateHolder.activeDestination = dest
-                    val acts = coordinator.onManualStartMode(
-                        NavigationCoordinator.DefaultNavMode.GOOGLE_MAPS_NATIVE,
-                        dest.toCoordinatorContext(),
-                        buildCoordinatorPolicy(),
-                        buildCapabilities()
-                    )
-                    executeCoordinatorActions(acts)
-                }
-                .setNegativeButton(
-                    if (isReplacement) R.string.btn_dest_keep_current else android.R.string.cancel,
-                    null
+            // Maps-First primary option!
+            .setPositiveButton(R.string.btn_dest_split_companion) { _, _ ->
+                HeadunitSessionStateHolder.activeDestination = dest
+                val acts = coordinator.onManualStartMode(
+                    NavigationCoordinator.DefaultNavMode.GOOGLE_MAPS_NATIVE,
+                    dest.toCoordinatorContext(),
+                    buildCoordinatorPolicy().copy(nativeMapsPresentation = NavigationCoordinator.NativeMapsPresentation.SPLIT_SCREEN_ADJACENT),
+                    buildCapabilities()
                 )
+                executeCoordinatorActions(acts)
+            }
+            .setNeutralButton(R.string.btn_dest_native_maps) { _, _ ->
+                HeadunitSessionStateHolder.activeDestination = dest
+                val acts = coordinator.onManualStartMode(
+                    NavigationCoordinator.DefaultNavMode.GOOGLE_MAPS_NATIVE,
+                    dest.toCoordinatorContext(),
+                    buildCoordinatorPolicy().copy(nativeMapsPresentation = NavigationCoordinator.NativeMapsPresentation.FULLSCREEN_WITH_OVERLAY),
+                    buildCapabilities()
+                )
+                executeCoordinatorActions(acts)
+            }
+
+        if (canUseAaExperimental && !isReplacement) {
+            builder.setNegativeButton(R.string.btn_dest_aa_self_mode) { _, _ ->
+                HeadunitSessionStateHolder.activeDestination = dest
+                val acts = coordinator.onManualStartMode(
+                    NavigationCoordinator.DefaultNavMode.AA_SELF_MODE,
+                    dest.toCoordinatorContext(),
+                    buildCoordinatorPolicy(),
+                    buildCapabilities()
+                )
+                executeCoordinatorActions(acts)
+            }
+        } else {
+            builder.setNegativeButton(
+                if (isReplacement) R.string.btn_dest_keep_current else android.R.string.cancel,
+                null
+            )
         }
         builder.show()
     }

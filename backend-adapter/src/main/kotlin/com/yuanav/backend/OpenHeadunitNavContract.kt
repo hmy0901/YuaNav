@@ -6,12 +6,18 @@ package com.yuanav.backend
 
 import com.yuanav.navigation.DataMode
 import com.yuanav.navigation.GpsStatus
+import com.yuanav.navigation.GuidanceCapabilityMatrix
+import com.yuanav.navigation.GuidanceObservation
+import com.yuanav.navigation.GuidanceSourceKind
+import com.yuanav.navigation.GuidanceTrustState
+import com.yuanav.navigation.ManeuverDistanceBasis
 import com.yuanav.navigation.ManeuverType
 import com.yuanav.navigation.NavigationSnapshot
 import com.yuanav.navigation.NetworkStatus
 import com.yuanav.navigation.RoutingState
 import com.yuanav.navigation.TopologyQuality
 import com.yuanav.navigation.TurnGuidance
+import com.yuanav.navigation.UpcomingManeuver
 
 /**
  * Public Intent contract & structured telemetry parser for Route D (Local AA Self-Mode external
@@ -280,6 +286,67 @@ object OpenHeadunitNavContract {
             activeRoute = null,
             attributionText = "Google Maps via Local AA Self-Mode Bridge (Open Headunit Channel 10)",
             statusBanner = telemetry.destination?.let { "目的地：$it" }
+        )
+    }
+
+    fun toGuidanceObservation(
+        telemetry: StructuredAaTelemetry,
+        sessionId: String,
+        observedMonotonicMs: Long,
+        ttlMs: Long = GuidanceCapabilityMatrix.AA_CHANNEL10_TTL_MS
+    ): GuidanceObservation {
+        if (telemetry.isStopSignal) {
+            return GuidanceObservation(
+                sessionId = sessionId,
+                routeRevision = null,
+                source = GuidanceSourceKind.ANDROID_AUTO_CHANNEL_10,
+                observedMonotonicMs = observedMonotonicMs,
+                ttlMs = ttlMs,
+                trustState = GuidanceTrustState.UNAVAILABLE,
+                isStopOrCleared = true
+            )
+        }
+        val instruction = buildString {
+            telemetry.actionText?.let { append(it) }
+            if (telemetry.maneuver == ManeuverType.ROUNDABOUT && telemetry.roundaboutExitNumber != null) {
+                if (isNotEmpty()) append(" · ")
+                append("#${telemetry.roundaboutExitNumber}")
+            }
+        }.ifBlank { null }
+
+        val first = UpcomingManeuver(
+            sequenceIndex = 0,
+            maneuver = telemetry.maneuver,
+            roadName = telemetry.nextRoad,
+            instructionText = instruction,
+            distanceMeters = telemetry.distanceMeters,
+            distanceBasis = if (telemetry.distanceMeters != null) {
+                ManeuverDistanceBasis.FROM_CURRENT_POSITION
+            } else {
+                ManeuverDistanceBasis.UNKNOWN
+            },
+            roundaboutExitNumber = telemetry.roundaboutExitNumber,
+            source = GuidanceSourceKind.ANDROID_AUTO_CHANNEL_10,
+            observedMonotonicMs = observedMonotonicMs,
+            trustState = GuidanceTrustState.VERIFIED_LIVE
+        )
+        return GuidanceObservation(
+            sessionId = sessionId,
+            routeRevision = null,
+            source = GuidanceSourceKind.ANDROID_AUTO_CHANNEL_10,
+            observedMonotonicMs = observedMonotonicMs,
+            ttlMs = ttlMs,
+            trustState = GuidanceTrustState.VERIFIED_LIVE,
+            maneuvers = if (telemetry.isReroutingText) emptyList() else listOf(first),
+            currentRoad = telemetry.currentRoad,
+            destinationName = telemetry.destination,
+            etaText = telemetry.estimatedArrivalText,
+            etaEpochMs = telemetry.remainingDurationSeconds?.let { telemetry.receivedAtEpochMs + it * 1000L },
+            remainingDistanceMeters = telemetry.remainingDistanceMeters,
+            remainingDurationSeconds = telemetry.remainingDurationSeconds,
+            isRerouting = telemetry.isReroutingText,
+            isExplicitArrival = telemetry.isExplicitArrivedText,
+            isStopOrCleared = false
         )
     }
 }

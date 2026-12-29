@@ -4,6 +4,38 @@ All notable changes to YuaNav will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.0-alpha.6] - 2026-12-29 (Prerelease — 方向轉為「原版 Google Maps 分割畫面主線」免 AA 開發娛樂主機／免 Open Headunit、多來源導航融合引擎、自適應 1–3 路口右側面板與 AA 實驗降格)
+
+### Architecture & Research (P0 / P1)
+- **原版 Google Maps 分割畫面主線架構（[ADR-013](docs/research/adr/ADR-013-native-maps-split-and-guidance-fusion.md)、[01-native-maps-split.md](docs/research/alpha.6/01-native-maps-split.md)）**：
+  - 承接 `alpha.5` 實體裝置（S25 Ultra + Tab S9）回饋，將主線預設導航模式由 `AA_SELF_MODE` 切換為 **`GOOGLE_MAPS_NATIVE`（原版 Google Maps 並排分割畫面）**，車機端零 Open Headunit、零 AA 開發娛樂主機、零 Root／ADB／Shizuku／付費 API 依賴。
+  - 原版 Maps 啟動旗標改為 `FLAG_ACTIVITY_NEW_TASK | FLAG_ACTIVITY_LAUNCH_ADJACENT | FLAG_ACTIVITY_CLEAR_TOP`（移除 `FLAG_ACTIVITY_MULTIPLE_TASK` 避免第二筆目的地產生重複 Maps Task），於 Android 10 (API 29) GMS 模擬器實證真實分割視窗（左 Maps `[0,0][635,720]` / 右 YuaNav `[645,0][1280,720]`）與任務重用。
+  - 新增 `WindowMetricsAndSplitHelper`（API 30+ `WindowManager.currentWindowMetrics/maximumWindowMetrics` + API 29 回退），進入分割視窗或 `<640dp` 時自動切換純右側大字導航面板、誠實呈現系統實際分割比例並隱藏無效假比例鈕。
+- **可替換多來源導航架構、融合引擎與新鮮度生命週期（[02-navigation-data-sources.md](docs/research/alpha.6/02-navigation-data-sources.md)、[03-maneuver-sequence-and-freshness.md](docs/research/alpha.6/03-maneuver-sequence-and-freshness.md)）**：
+  - 於 `:navigation-core` 新增 `GuidanceDataSourceModels.kt` 與 `NavigationGuidanceFusionEngine.kt`：支援 `sessionId`／`routeRevision` 隔離、monotonic TTL、明確距離基準（`FROM_CURRENT_POSITION` / `FROM_PREVIOUS_TURN` / `UNKNOWN`）、1–3 路口序列一致性檢查、偏航立即跨所有來源清空第 2/3 轉彎、方向衝突降級、`currentRoad` 絕不冒充目標道路，且強制禁止實驗 OCR 單獨產出轉向或覆蓋原生來源。
+  - 優先來源 `GoogleMapsNotificationCompanionService` 強化繁中／簡中／英文解析、圓環出口優先判定、顯式「接著／Then」第 2 轉彎、ETA、冷啟動掃描 `activeNotifications` 與有界公開 `RemoteViews` 文字備援。
+  - 新增選用預設關閉之 `GoogleMapsAccessibilityDataSourceService`（`isAccessibilityTool="false"`, `canPerformGestures="false"`, `packageNames="com.google.android.apps.maps"`，強制 App 內明確告知雙重同意，嚴格被動唯讀絕不自動操作 Maps UI）。
+- **原版 Maps 地圖路名放大誠實審查（[04-map-readability.md](docs/research/alpha.6/04-map-readability.md)）**：
+  - 誠實標記原版 Maps 獨立路名放大為 **`BLOCKED`**（平台未開放），絕不自動更動全系統 DPI；提供右側 100/125/150/200% 原生大字面板、分割寬度建議與可復原之系統顯示設定引導。
+- **自動抵達、Android 10–17 BAL 與發布安全稽核（[05-arrival-and-bal.md](docs/research/alpha.6/05-arrival-and-bal.md)、[06-compatibility-and-performance.md](docs/research/alpha.6/06-compatibility-and-performance.md)、[07-release-security.md](docs/research/alpha.6/07-release-security.md)）**：
+  - 擴充 `NavigationCoordinator`（`LAUNCHING`、`INTERRUPTED`、Maps-first 啟動與 BAL 失敗通知、安全抵達與防誤判、絕不 `force-stop` Maps/AA）。
+
+### Added & Changed
+- **一次性升級遷移與 AA 實驗降格（`:ui-core` + `:headunit`）**：
+  - `YuaNavAppearanceStore` 新增 `SPLIT_50_50` 與一次性 schema v6 遷移：原地升級 `alpha.5 → alpha.6` 時將舊版 `AA_SELF_MODE` 預設遷至 `GOOGLE_MAPS_NATIVE` 並顯示一次性可關閉提示橫幅，完整保留 BLE 永久配對、所有既有設定與手動切回 AA 實驗模式能力。
+  - `HeadunitSettingsActivity` 以 Maps-first 重新分組，將既有 AA Self-Mode 與 21 項 Open Headunit 設定預設收合於「進階／實驗模式」區，原版 Maps 主線絕不註冊 AA 廣播或啟動 OHU。
+- **右側自適應 1–3 路口面板與備援懸浮卡（`:headunit`）**：
+  - `GuidancePanelCapacityPolicy` 依真實視窗寬高與字體倍率動態分配版面，確保**第 1 轉彎永遠最大且免捲動完整可見**，第 2/3 轉彎僅在空間與真實來源同時允許時顯示；備援懸浮卡改渲染 `FusedGuidanceState` 並於 API 29 實證活體顯示與乾淨清除。
+- **測試、簽章與相容（`versionCode=6`）**：
+  - 全 14 模組自動化測試由 64 項擴增至 **75 / 75 PASS（20 測試套件）**，雙端 `lintVitalRelease` 通過，**0 新增運行期 APK 依賴**；沿用既有正式 RSA-4096 簽章憑證（`E6:D5:86:...`）支援直接覆蓋升級 `alpha.5`。
+
+### Known Limitations (Honest Disclosure)
+- **Maps 獨立道路文字放大（T09）為 `BLOCKED`**（平台未提供獨立 API）；API 29 模擬器預載 2019 年版 Google Maps `10.16.7` 受阻於 Google 強制升級牆（`maps.gstatic.com/gmm/upgrades/index.html`），故新版 Maps 即時道路導航通知、第 2/3 轉彎道路驗證與同路線像素字高實拍誠實標記 `NOT TESTED`，待實體 Tab S9 實機驗收。
+- **自動分割與抵達退出分割（T04 / T11）為 `PARTIAL`**：Android 10 全螢幕無法單靠公開旗標自動進入分割（須首次開啟多視窗），且 Android 公開 API 無法保證固定左右側、無法程式拖曳分割比例或強行關閉 OS 分割容器。
+- **倉庫公開化（T20）維持 `PRIVATE`**：全數安全掃描 0 秘密外洩，僅餘舊 commit `c239e67`/`5b066fc` 4 行無密碼家目錄路徑仍待使用者明確拍板選項 A/B，不改寫歷史亦不擅自公開。
+
+---
+
 ## [0.1.0-alpha.5] - 2026-12-28 (Prerelease — 合法單 APK 授權閘門實證 BLOCKED、Open Headunit 官方設定 IPC 實接、預設模式與自動抵達返回狀態機、手機/平板/車機響應式防裁切與大字懸浮卡根因修復)
 
 ### Research & Architecture (P0)

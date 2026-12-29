@@ -161,6 +161,8 @@ object LocalMapsEmbeddingProbe {
     /**
      * A3: Builds a compliant Split-Screen launch intent (`FLAG_ACTIVITY_LAUNCH_ADJACENT`)
      * so original Google Maps runs real GPS turn-by-turn side-by-side with YuaNav when in multi-window.
+     * Deliberately omits `FLAG_ACTIVITY_MULTIPLE_TASK` so subsequent destinations reuse Google Maps'
+     * existing split task instead of spawning duplicate Maps activities.
      */
     fun buildSplitScreenGoogleMapsIntent(navigationUri: Uri): Intent =
         Intent(Intent.ACTION_VIEW, navigationUri).apply {
@@ -168,7 +170,7 @@ object LocalMapsEmbeddingProbe {
             addFlags(
                 Intent.FLAG_ACTIVITY_NEW_TASK or
                     Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT or
-                    Intent.FLAG_ACTIVITY_MULTIPLE_TASK
+                    Intent.FLAG_ACTIVITY_CLEAR_TOP
             )
         }
 

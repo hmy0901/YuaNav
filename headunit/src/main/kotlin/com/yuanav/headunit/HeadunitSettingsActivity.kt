@@ -8,6 +8,7 @@ import android.content.Intent
 import android.content.res.Configuration
 import android.net.Uri
 import android.os.Bundle
+import android.provider.Settings
 import android.view.View
 import android.widget.EditText
 import android.widget.LinearLayout
@@ -20,6 +21,7 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.lifecycleScope
 import com.google.android.material.button.MaterialButton
 import com.yuanav.backend.OpenHeadunitSettingsContract
+import com.yuanav.navigation.GuidanceCapabilityMatrix
 import com.yuanav.navigation.NavigationCoordinator
 import com.yuanav.navigation.web.LocalMapsEmbeddingProbe
 import com.yuanav.transport.ble.AndroidKeystorePeerStore
@@ -44,13 +46,15 @@ import java.net.Inet4Address
 import java.net.NetworkInterface
 
 /**
- * Responsive Headunit Settings screen (v0.1.0-alpha.5).
+ * Responsive Maps-First Headunit Settings screen (v0.1.0-alpha.6).
  *
  * Groups:
- * - Default Navigation Mode, BLE Auto-Launch, Replacement Confirmation & Arrival Auto-Return (P0-D/E)
- * - Open Headunit Real Settings Integration via official AutomationReceiver ordered broadcast (P0-B/C)
- * - Independent Language, Theme, UI Font Size, Panel Font Size (100/125/150/200%), Split Layout
- * - Paired Phones, LAN Fallback, Environment Matrix, Embedding Probe, Web Backup, Public Updater
+ * 1. Default Native Maps Mode, Split Presentation, BLE Auto-Launch & Arrival Auto-Return
+ * 2. Live Guidance Data Sources (Notification primary, optional consented Passive Accessibility,
+ *    Multi-Maneuver display, Experimental OCR disclosure, Road-Label Readability guide)
+ * 3. Independent Language, Theme, UI Font, Panel Font (100/125/150/200%), Split Layout (50/50–70/30 + live ratio note)
+ * 4. Connection, Paired Phones, Capability Matrix, Diagnostics & GitHub Updater
+ * 5. Advanced / Experimental (Folded by default: AA Self-Mode + 21 Open Headunit IPC settings + Web Backup)
  */
 class HeadunitSettingsActivity : AppCompatActivity() {
 
@@ -65,21 +69,27 @@ class HeadunitSettingsActivity : AppCompatActivity() {
     private lateinit var settingsRightColumn: LinearLayout
 
     private lateinit var tvHuDefaultNavModeValue: TextView
+    private lateinit var tvHuNativeMapsPresentationValue: TextView
     private lateinit var tvHuAutoStartBleValue: TextView
     private lateinit var tvHuConfirmReplaceValue: TextView
-    private lateinit var tvHuAaPresentationValue: TextView
-    private lateinit var tvHuAaFallbackMapsValue: TextView
     private lateinit var tvHuAutoReturnArrivalValue: TextView
     private lateinit var tvHuArrivalDelayValue: TextView
     private lateinit var tvHuAutoReturnCancelValue: TextView
+
+    private lateinit var tvHuNotifAccessStatus: TextView
+    private lateinit var tvHuA11ySourceStatus: TextView
+    private lateinit var tvHuMultiManeuversValue: TextView
 
     private lateinit var tvHuLanguageValue: TextView
     private lateinit var tvHuThemeValue: TextView
     private lateinit var tvHuUiFontValue: TextView
     private lateinit var tvHuPanelFontValue: TextView
-    private lateinit var tvHuWebZoomValue: TextView
     private lateinit var tvHuSplitValue: TextView
 
+    private lateinit var experimentalAaContentContainer: View
+    private lateinit var tvHuAaPresentationValue: TextView
+    private lateinit var tvHuAaFallbackMapsValue: TextView
+    private lateinit var tvHuWebZoomValue: TextView
     private lateinit var tvOhuIntegrationStatus: TextView
     private lateinit var btnOhuSync: MaterialButton
     private lateinit var btnOhuConfigure: MaterialButton
@@ -88,6 +98,7 @@ class HeadunitSettingsActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         appearanceStore = YuaNavAppearanceStore(this)
+        appearanceStore.runAlpha6UpgradeMigrationIfNeeded()
         appearanceStore.applyThemeAndLocale(applyLocaleNow = false)
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_headunit_settings)
@@ -108,21 +119,27 @@ class HeadunitSettingsActivity : AppCompatActivity() {
         settingsRightColumn = findViewById(R.id.settingsRightColumn)
 
         tvHuDefaultNavModeValue = findViewById(R.id.tvHuDefaultNavModeValue)
+        tvHuNativeMapsPresentationValue = findViewById(R.id.tvHuNativeMapsPresentationValue)
         tvHuAutoStartBleValue = findViewById(R.id.tvHuAutoStartBleValue)
         tvHuConfirmReplaceValue = findViewById(R.id.tvHuConfirmReplaceValue)
-        tvHuAaPresentationValue = findViewById(R.id.tvHuAaPresentationValue)
-        tvHuAaFallbackMapsValue = findViewById(R.id.tvHuAaFallbackMapsValue)
         tvHuAutoReturnArrivalValue = findViewById(R.id.tvHuAutoReturnArrivalValue)
         tvHuArrivalDelayValue = findViewById(R.id.tvHuArrivalDelayValue)
         tvHuAutoReturnCancelValue = findViewById(R.id.tvHuAutoReturnCancelValue)
+
+        tvHuNotifAccessStatus = findViewById(R.id.tvHuNotifAccessStatus)
+        tvHuA11ySourceStatus = findViewById(R.id.tvHuA11ySourceStatus)
+        tvHuMultiManeuversValue = findViewById(R.id.tvHuMultiManeuversValue)
 
         tvHuLanguageValue = findViewById(R.id.tvHuLanguageValue)
         tvHuThemeValue = findViewById(R.id.tvHuThemeValue)
         tvHuUiFontValue = findViewById(R.id.tvHuUiFontValue)
         tvHuPanelFontValue = findViewById(R.id.tvHuPanelFontValue)
-        tvHuWebZoomValue = findViewById(R.id.tvHuWebZoomValue)
         tvHuSplitValue = findViewById(R.id.tvHuSplitValue)
 
+        experimentalAaContentContainer = findViewById(R.id.experimentalAaContentContainer)
+        tvHuAaPresentationValue = findViewById(R.id.tvHuAaPresentationValue)
+        tvHuAaFallbackMapsValue = findViewById(R.id.tvHuAaFallbackMapsValue)
+        tvHuWebZoomValue = findViewById(R.id.tvHuWebZoomValue)
         tvOhuIntegrationStatus = findViewById(R.id.tvOhuIntegrationStatus)
         btnOhuSync = findViewById(R.id.btnOhuSync)
         btnOhuConfigure = findViewById(R.id.btnOhuConfigure)
@@ -131,19 +148,15 @@ class HeadunitSettingsActivity : AppCompatActivity() {
 
         findViewById<MaterialButton>(R.id.btnHuSettingsBack).setOnClickListener { finish() }
 
-        // Group 1: Automation & Lifecycle
+        // Group 1: Maps-First Automation & Arrival Lifecycle
         findViewById<View>(R.id.rowHuDefaultNavMode).setOnClickListener { pickDefaultNavMode() }
+        findViewById<View>(R.id.rowHuNativeMapsPresentation).setOnClickListener { pickNativeMapsPresentation() }
         findViewById<View>(R.id.rowHuAutoStartBle).setOnClickListener {
             appearanceStore.autoStartOnBleReceive = !appearanceStore.autoStartOnBleReceive
             refreshSummaries()
         }
         findViewById<View>(R.id.rowHuConfirmReplace).setOnClickListener {
             appearanceStore.confirmReplaceWhileNavigating = !appearanceStore.confirmReplaceWhileNavigating
-            refreshSummaries()
-        }
-        findViewById<View>(R.id.rowHuAaPresentation).setOnClickListener { pickAaPresentation() }
-        findViewById<View>(R.id.rowHuAaFallbackMaps).setOnClickListener {
-            appearanceStore.fallbackToNativeMapsOnAaFailure = !appearanceStore.fallbackToNativeMapsOnAaFailure
             refreshSummaries()
         }
         findViewById<View>(R.id.rowHuAutoReturnArrival).setOnClickListener {
@@ -156,12 +169,38 @@ class HeadunitSettingsActivity : AppCompatActivity() {
             refreshSummaries()
         }
 
-        // Group 2 & 3: Appearance & Layout
+        // Group 2: Live Data Sources & Readability
+        findViewById<View>(R.id.rowHuNotifAccessSource).setOnClickListener {
+            startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+        }
+        findViewById<View>(R.id.rowHuA11ySource).setOnClickListener { handleAccessibilitySourceClick() }
+        findViewById<View>(R.id.rowHuMultiManeuvers).setOnClickListener {
+            appearanceStore.showUpToThreeManeuvers = !appearanceStore.showUpToThreeManeuvers
+            refreshSummaries()
+        }
+        findViewById<View>(R.id.rowHuOcrExperimental).setOnClickListener {
+            AlertDialog.Builder(this)
+                .setTitle(R.string.ocr_disclosure_title)
+                .setMessage(R.string.ocr_disclosure_body)
+                .setPositiveButton(android.R.string.ok, null)
+                .show()
+        }
+        findViewById<MaterialButton>(R.id.btnHuMapReadabilityGuide).setOnClickListener {
+            AlertDialog.Builder(this)
+                .setTitle(R.string.map_readability_title)
+                .setMessage(R.string.map_readability_body)
+                .setPositiveButton(android.R.string.ok, null)
+                .setNeutralButton(R.string.btn_open_display_settings) { _, _ ->
+                    runCatching { startActivity(Intent(Settings.ACTION_DISPLAY_SETTINGS)) }
+                }
+                .show()
+        }
+
+        // Group 3: Appearance & Layout
         findViewById<View>(R.id.rowHuLanguage).setOnClickListener { pickLanguage() }
         findViewById<View>(R.id.rowHuTheme).setOnClickListener { pickTheme() }
         findViewById<View>(R.id.rowHuUiFont).setOnClickListener { pickUiFont() }
         findViewById<View>(R.id.rowHuPanelFont).setOnClickListener { pickPanelFont() }
-        findViewById<View>(R.id.rowHuWebZoom).setOnClickListener { pickWebZoom() }
         findViewById<View>(R.id.rowHuSplitLayout).setOnClickListener { pickSplitLayout() }
         findViewById<MaterialButton>(R.id.btnHuResetDefaults).setOnClickListener {
             appearanceStore.resetToDefaults()
@@ -172,28 +211,10 @@ class HeadunitSettingsActivity : AppCompatActivity() {
             refreshSummaries()
         }
 
-        // Group 4: Open Headunit Real IPC Settings
-        btnOhuSync.setOnClickListener { syncOpenHeadunitStateAndSettings() }
-        btnOhuConfigure.setOnClickListener { showOpenHeadunitConfigMenu() }
-        btnOhuNightLive.setOnClickListener { pickLiveAaNightMode() }
-        btnOhuOpenApp.setOnClickListener {
-            if (!OpenHeadunitBridge.openOpenHeadunitSettings(this)) {
-                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(OpenHeadunitBridge.OPEN_HEADUNIT_GITHUB_URL)))
-            }
-        }
-
-        // Group 5 & 6: Connection, Diagnostics & Public Updater
+        // Group 4 & 5: Connection, Diagnostics & Updates
         findViewById<MaterialButton>(R.id.btnHuManagePeers).setOnClickListener { showPairedPeersDialog() }
         findViewById<MaterialButton>(R.id.btnHuLanToggle).setOnClickListener { toggleLanFallback() }
         findViewById<MaterialButton>(R.id.btnHuEnvMatrix).setOnClickListener { showEnvironmentMatrixDialog() }
-        findViewById<MaterialButton>(R.id.btnHuEmbeddingProbe).setOnClickListener { showEmbeddingProbeDialog() }
-        findViewById<MaterialButton>(R.id.btnHuOpenWebBackup).setOnClickListener {
-            startActivity(Intent(this, HeadunitMainActivity::class.java).apply {
-                action = HeadunitMainActivity.ACTION_OPEN_WEB_PREVIEW
-                addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-            })
-            finish()
-        }
         findViewById<MaterialButton>(R.id.btnHuDiagnostics).setOnClickListener { showDiagnosticsDialog() }
         findViewById<MaterialButton>(R.id.btnHuCheckUpdate).setOnClickListener {
             if (HeadunitSessionStateHolder.displayMode != HeadunitDisplayMode.IDLE_STANDBY) {
@@ -203,9 +224,48 @@ class HeadunitSettingsActivity : AppCompatActivity() {
             }
         }
 
+        // Group 6: Folded Experimental AA + Open Headunit IPC + Web Backup
+        findViewById<MaterialButton>(R.id.btnToggleExperimentalAa).setOnClickListener {
+            val showing = experimentalAaContentContainer.visibility == View.VISIBLE
+            experimentalAaContentContainer.visibility = if (showing) View.GONE else View.VISIBLE
+            if (!showing) refreshOhuIntegrationUi()
+        }
+        findViewById<View>(R.id.rowHuAaPresentation).setOnClickListener { pickAaPresentation() }
+        findViewById<View>(R.id.rowHuAaFallbackMaps).setOnClickListener {
+            appearanceStore.fallbackToNativeMapsOnAaFailure = !appearanceStore.fallbackToNativeMapsOnAaFailure
+            refreshSummaries()
+        }
+        findViewById<View>(R.id.rowHuWebZoom).setOnClickListener { pickWebZoom() }
+        btnOhuSync.setOnClickListener { syncOpenHeadunitStateAndSettings() }
+        btnOhuConfigure.setOnClickListener { showOpenHeadunitConfigMenu() }
+        btnOhuNightLive.setOnClickListener { pickLiveAaNightMode() }
+        btnOhuOpenApp.setOnClickListener {
+            if (!OpenHeadunitBridge.openOpenHeadunitSettings(this)) {
+                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(OpenHeadunitBridge.OPEN_HEADUNIT_GITHUB_URL)))
+            }
+        }
+        findViewById<MaterialButton>(R.id.btnHuEmbeddingProbe).setOnClickListener { showEmbeddingProbeDialog() }
+        findViewById<MaterialButton>(R.id.btnHuOpenWebBackup).setOnClickListener {
+            startActivity(Intent(this, HeadunitMainActivity::class.java).apply {
+                action = HeadunitMainActivity.ACTION_OPEN_WEB_PREVIEW
+                addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            })
+            finish()
+        }
+
+        // Auto-expand experimental section ONLY if user actively chose AA_SELF_MODE
+        if (appearanceStore.defaultNavigationModeName == NavigationCoordinator.DefaultNavMode.AA_SELF_MODE.name) {
+            experimentalAaContentContainer.visibility = View.VISIBLE
+        }
+
         applyResponsiveColumns()
         refreshSummaries()
         refreshOhuIntegrationUi()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        refreshSummaries()
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
@@ -214,7 +274,8 @@ class HeadunitSettingsActivity : AppCompatActivity() {
     }
 
     private fun applyResponsiveColumns() {
-        val wide = resources.configuration.screenWidthDp >= 640
+        val split = WindowMetricsAndSplitHelper.measure(this, findViewById(R.id.settingsRootContainer))
+        val wide = split.windowWidthDp >= 640
         val density = resources.displayMetrics.density
         val gapPx = (10 * density).toInt()
         if (wide) {
@@ -238,23 +299,52 @@ class HeadunitSettingsActivity : AppCompatActivity() {
         }
     }
 
+    private fun handleAccessibilitySourceClick() {
+        if (appearanceStore.accessibilitySourceEnabled) {
+            AlertDialog.Builder(this)
+                .setTitle(R.string.pref_a11y_source)
+                .setItems(arrayOf(getString(R.string.toggle_off), getString(R.string.btn_a11y_consent_agree))) { _, which ->
+                    if (which == 0) {
+                        appearanceStore.accessibilitySourceEnabled = false
+                        HeadunitSessionStateHolder.onDataSourceDisconnected(com.yuanav.navigation.GuidanceSourceKind.GOOGLE_MAPS_ACCESSIBILITY)
+                        refreshSummaries()
+                    } else {
+                        startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                    }
+                }
+                .setNegativeButton(android.R.string.cancel, null)
+                .show()
+            return
+        }
+        AlertDialog.Builder(this)
+            .setTitle(R.string.a11y_consent_title)
+            .setMessage(R.string.a11y_consent_body)
+            .setPositiveButton(R.string.btn_a11y_consent_agree) { _, _ ->
+                appearanceStore.accessibilitySourceConsented = true
+                appearanceStore.accessibilitySourceEnabled = true
+                refreshSummaries()
+                startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+    }
+
     private fun refreshSummaries() {
         val defaultMode = NavigationCoordinator.DefaultNavMode.fromName(appearanceStore.defaultNavigationModeName)
         tvHuDefaultNavModeValue.text = when (defaultMode) {
-            NavigationCoordinator.DefaultNavMode.AA_SELF_MODE -> getString(R.string.nav_mode_aa)
             NavigationCoordinator.DefaultNavMode.GOOGLE_MAPS_NATIVE -> getString(R.string.nav_mode_maps)
+            NavigationCoordinator.DefaultNavMode.AA_SELF_MODE -> getString(R.string.nav_mode_aa)
             NavigationCoordinator.DefaultNavMode.ASK_EACH_TIME -> getString(R.string.nav_mode_ask)
+        }
+        val mapsPres = NavigationCoordinator.NativeMapsPresentation.fromName(appearanceStore.nativeMapsPresentationName)
+        tvHuNativeMapsPresentationValue.text = when (mapsPres) {
+            NavigationCoordinator.NativeMapsPresentation.SPLIT_SCREEN_ADJACENT -> getString(R.string.maps_pres_split)
+            NavigationCoordinator.NativeMapsPresentation.FULLSCREEN_WITH_OVERLAY -> getString(R.string.maps_pres_fullscreen)
         }
         val onText = getString(R.string.toggle_on)
         val offText = getString(R.string.toggle_off)
         tvHuAutoStartBleValue.text = if (appearanceStore.autoStartOnBleReceive) onText else offText
         tvHuConfirmReplaceValue.text = if (appearanceStore.confirmReplaceWhileNavigating) onText else offText
-        val pres = NavigationCoordinator.AaLaunchPresentation.fromName(appearanceStore.aaLaunchPresentationName)
-        tvHuAaPresentationValue.text = when (pres) {
-            NavigationCoordinator.AaLaunchPresentation.SPLIT_SCREEN_ADJACENT -> getString(R.string.aa_pres_split)
-            NavigationCoordinator.AaLaunchPresentation.FULLSCREEN_WITH_OVERLAY -> getString(R.string.aa_pres_fullscreen)
-        }
-        tvHuAaFallbackMapsValue.text = if (appearanceStore.fallbackToNativeMapsOnAaFailure) onText else offText
         tvHuAutoReturnArrivalValue.text = if (appearanceStore.autoReturnHomeOnArrival) onText else offText
         tvHuArrivalDelayValue.text = when (appearanceStore.arrivalReturnDelaySeconds) {
             0 -> getString(R.string.delay_0s)
@@ -263,6 +353,27 @@ class HeadunitSettingsActivity : AppCompatActivity() {
             else -> getString(R.string.delay_3s)
         }
         tvHuAutoReturnCancelValue.text = if (appearanceStore.autoReturnHomeOnManualCancel) onText else offText
+
+        tvHuNotifAccessStatus.text = if (GoogleMapsNotificationCompanionService.isConnected) {
+            getString(R.string.env_notif_access_ok)
+        } else {
+            getString(R.string.env_notif_access_missing)
+        }
+        tvHuA11ySourceStatus.text = when {
+            GoogleMapsAccessibilityDataSourceService.isServiceConnected && appearanceStore.accessibilitySourceEnabled ->
+                getString(R.string.env_a11y_ok)
+            appearanceStore.accessibilitySourceEnabled ->
+                "${getString(R.string.toggle_on)} (System Accessibility toggle pending)"
+            else -> getString(R.string.env_a11y_off)
+        }
+        tvHuMultiManeuversValue.text = if (appearanceStore.showUpToThreeManeuvers) onText else offText
+
+        val pres = NavigationCoordinator.AaLaunchPresentation.fromName(appearanceStore.aaLaunchPresentationName)
+        tvHuAaPresentationValue.text = when (pres) {
+            NavigationCoordinator.AaLaunchPresentation.SPLIT_SCREEN_ADJACENT -> getString(R.string.aa_pres_split)
+            NavigationCoordinator.AaLaunchPresentation.FULLSCREEN_WITH_OVERLAY -> getString(R.string.aa_pres_fullscreen)
+        }
+        tvHuAaFallbackMapsValue.text = if (appearanceStore.fallbackToNativeMapsOnAaFailure) onText else offText
 
         tvHuLanguageValue.text = when (appearanceStore.language) {
             AppLanguageOption.FOLLOW_SYSTEM -> getString(R.string.lang_system)
@@ -278,11 +389,19 @@ class HeadunitSettingsActivity : AppCompatActivity() {
         tvHuUiFontValue.text = fontLabel(appearanceStore.uiFontScale)
         tvHuPanelFontValue.text = fontLabel(appearanceStore.headunitPanelFontScale)
         tvHuWebZoomValue.text = "${appearanceStore.webViewTextZoomPercent}%"
-        tvHuSplitValue.text = when (appearanceStore.headunitLayout) {
-            HeadunitLayoutOption.SPLIT_65_35 -> getString(R.string.layout_65_35)
+
+        val prefSplitLabel = when (appearanceStore.headunitLayout) {
+            HeadunitLayoutOption.SPLIT_50_50 -> getString(R.string.layout_50_50)
             HeadunitLayoutOption.SPLIT_60_40 -> getString(R.string.layout_60_40)
+            HeadunitLayoutOption.SPLIT_65_35 -> getString(R.string.layout_65_35)
             HeadunitLayoutOption.SPLIT_70_30 -> getString(R.string.layout_70_30)
             HeadunitLayoutOption.FULLSCREEN_MAP -> getString(R.string.layout_fullscreen)
+        }
+        val liveSplit = HeadunitSessionStateHolder.lastSplitReport
+        tvHuSplitValue.text = if (liveSplit != null && liveSplit.isInMultiWindowMode) {
+            "$prefSplitLabel · Live ${liveSplit.estimatedAdjacentPercent}/${liveSplit.yuaNavWidthPercent}"
+        } else {
+            prefSplitLabel
         }
     }
 
@@ -484,14 +603,14 @@ class HeadunitSettingsActivity : AppCompatActivity() {
 
     private fun pickDefaultNavMode() {
         val vals = listOf(
-            NavigationCoordinator.DefaultNavMode.AA_SELF_MODE,
             NavigationCoordinator.DefaultNavMode.GOOGLE_MAPS_NATIVE,
-            NavigationCoordinator.DefaultNavMode.ASK_EACH_TIME
+            NavigationCoordinator.DefaultNavMode.ASK_EACH_TIME,
+            NavigationCoordinator.DefaultNavMode.AA_SELF_MODE
         )
         val labels = arrayOf(
-            getString(R.string.nav_mode_aa),
             getString(R.string.nav_mode_maps),
-            getString(R.string.nav_mode_ask)
+            getString(R.string.nav_mode_ask),
+            getString(R.string.nav_mode_aa)
         )
         val cur = NavigationCoordinator.DefaultNavMode.fromName(appearanceStore.defaultNavigationModeName)
         val idx = vals.indexOf(cur).coerceAtLeast(0)
@@ -499,6 +618,32 @@ class HeadunitSettingsActivity : AppCompatActivity() {
             .setTitle(R.string.pref_default_nav_mode)
             .setSingleChoiceItems(labels, idx) { d, w ->
                 appearanceStore.defaultNavigationModeName = vals[w].name
+                appearanceStore.alpha6MigratedFromAaBannerPending = false
+                if (vals[w] == NavigationCoordinator.DefaultNavMode.AA_SELF_MODE) {
+                    experimentalAaContentContainer.visibility = View.VISIBLE
+                }
+                refreshSummaries()
+                d.dismiss()
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+    }
+
+    private fun pickNativeMapsPresentation() {
+        val vals = listOf(
+            NavigationCoordinator.NativeMapsPresentation.SPLIT_SCREEN_ADJACENT,
+            NavigationCoordinator.NativeMapsPresentation.FULLSCREEN_WITH_OVERLAY
+        )
+        val labels = arrayOf(
+            getString(R.string.maps_pres_split),
+            getString(R.string.maps_pres_fullscreen)
+        )
+        val cur = NavigationCoordinator.NativeMapsPresentation.fromName(appearanceStore.nativeMapsPresentationName)
+        val idx = vals.indexOf(cur).coerceAtLeast(0)
+        AlertDialog.Builder(this)
+            .setTitle(R.string.pref_native_maps_presentation)
+            .setSingleChoiceItems(labels, idx) { d, w ->
+                appearanceStore.nativeMapsPresentationName = vals[w].name
                 refreshSummaries()
                 d.dismiss()
             }
@@ -662,8 +807,9 @@ class HeadunitSettingsActivity : AppCompatActivity() {
 
     private fun pickSplitLayout() {
         val labels = arrayOf(
-            getString(R.string.layout_65_35),
+            getString(R.string.layout_50_50),
             getString(R.string.layout_60_40),
+            getString(R.string.layout_65_35),
             getString(R.string.layout_70_30),
             getString(R.string.layout_fullscreen)
         )
@@ -723,20 +869,24 @@ class HeadunitSettingsActivity : AppCompatActivity() {
 
     private fun showEnvironmentMatrixDialog() {
         val (snap, eval) = HeadunitEnvironmentInspector.inspect(this)
+        val split = WindowMetricsAndSplitHelper.measure(this, findViewById(R.id.settingsRootContainer))
         val reportText = buildString {
-            appendLine("Tier: ${eval.tier}")
+            appendLine("=== Primary Environment (Maps-First) ===")
             appendLine("Recommended Route: ${eval.recommendedRoute}")
             appendLine("Android API: ${snap.androidSdkInt} · ABIs: ${snap.abiList.joinToString()}")
             appendLine("GMS: ${snap.gmsInstalled} (${snap.gmsVersion ?: "N/A"})")
             appendLine("Google Maps: ${snap.mapsInstalled} (${snap.mapsVersion ?: "N/A"})")
+            appendLine("Multi-Window: ${snap.multiWindowSupported} (Active=${split.isInMultiWindowMode}, ${split.windowWidthDp}×${split.windowHeightDp}dp)")
+            appendLine("Overlay Permission: ${snap.overlayPermissionGranted}")
+            appendLine()
+            appendLine("=== Data Source Capability Matrix ===")
+            for (cap in GuidanceCapabilityMatrix.allCapabilities()) {
+                appendLine("• ${cap.displayNameEn}: next=${cap.providesNextTurn}, 2-3=${cap.providesFollowingTurns}, curRoad=${cap.providesCurrentRoad}, ttl=${cap.defaultTtlMs / 1000}s")
+            }
+            appendLine()
+            appendLine("=== Optional Experimental AA ===")
             appendLine("Android Auto: ${snap.androidAutoInstalled} (${snap.androidAutoVersion ?: "N/A"})")
-            appendLine("Open Headunit (OHU): ${snap.openHeadunitInstalled} (${snap.openHeadunitVersion ?: "N/A"})")
-            appendLine("AA Self-Mode Path: ${eval.aaLaunchPath}")
-            appendLine("Manual Headunit Server After Reboot: ${eval.requiresManualHeadunitServerAfterReboot}")
-            appendLine("Notification Listener Connected: ${GoogleMapsNotificationCompanionService.isConnected}")
-            appendLine("WebView: ${snap.webViewPackage ?: "N/A"} ${snap.webViewVersion ?: "N/A"} (${eval.webViewCompatibility})")
-            appendLine("HW H.264 Decoders: ${snap.hardwareH264Decoders.ifEmpty { listOf("None") }.joinToString()}")
-            appendLine("HW HEVC Decoders: ${snap.hardwareHevcDecoders.ifEmpty { listOf("None") }.joinToString()}")
+            appendLine("Open Headunit: ${snap.openHeadunitInstalled} (${snap.openHeadunitVersion ?: "N/A"})")
             if (eval.diagnosticNotes.isNotEmpty()) {
                 appendLine()
                 eval.diagnosticNotes.forEach { appendLine("• $it") }
@@ -776,17 +926,22 @@ class HeadunitSettingsActivity : AppCompatActivity() {
     private fun showDiagnosticsDialog() {
         val ble = BleCapabilityInspector.inspect(this)
         val coordSnap = HeadunitSessionStateHolder.coordinator.snapshot()
+        val fused = HeadunitSessionStateHolder.evaluateFreshGuidance()
         val msg = buildString {
-            appendLine("App: com.yuanav.headunit v0.1.0-alpha.5 (versionCode=5)")
+            appendLine("App: com.yuanav.headunit v0.1.0-alpha.6 (versionCode=6)")
             appendLine("License: AGPL-3.0-only (zero proprietary Google SDKs or private keys)")
             appendLine("Wire Protocol: v2 (Identity Prefix: ${identityStore.getOrCreateIdentityId().take(12)}…)")
+            appendLine("Settings Schema: v${appearanceStore.settingsSchemaVersion}")
             appendLine("Coordinator State: ${coordSnap.state} (gen=${coordSnap.sessionGeneration}, provider=${coordSnap.activeProvider})")
             appendLine("Default Nav Mode: ${appearanceStore.defaultNavigationModeName} (AutoStart=${appearanceStore.autoStartOnBleReceive})")
+            appendLine("Guidance Fusion: primary=${fused.primarySource ?: "NONE"}, trust=${fused.trustState}, maneuvers=${fused.maneuvers.size}")
+            appendLine("Notification Listener Connected: ${GoogleMapsNotificationCompanionService.isConnected}")
+            appendLine("Passive Accessibility Connected: ${GoogleMapsAccessibilityDataSourceService.isServiceConnected} (Consented=${appearanceStore.accessibilitySourceConsented}, Enabled=${appearanceStore.accessibilitySourceEnabled})")
             appendLine("BLE Lifecycle State: ${HeadunitLinkReceiverService.currentLifecycleState}")
             appendLine("BLE Audio Touched (HFP/A2DP/AVRCP): ${ble.audioProfilesTouched}")
             appendLine("Paired Phones: ${peerStore.loadAllPeers().size}")
             appendLine("Overlay Active: ${HeadunitSessionStateHolder.overlayActive} (Last Error: ${HeadunitSessionStateHolder.lastOverlayError ?: "None"})")
-            appendLine("Updater Mode: Public Anonymous (Legacy PAT stored: ${patStore.hasToken()})")
+            appendLine("Updater Mode: Public Anonymous / Optional PAT (Legacy PAT stored: ${patStore.hasToken()})")
         }
         AlertDialog.Builder(this)
             .setTitle(R.string.pref_diagnostics)
@@ -814,7 +969,7 @@ class HeadunitSettingsActivity : AppCompatActivity() {
             getString(R.string.updater_open_manual)
         )
         AlertDialog.Builder(this)
-            .setTitle(getString(R.string.updater_title_fmt, "v0.1.0-alpha.5"))
+            .setTitle(getString(R.string.updater_title_fmt, "v0.1.0-alpha.6"))
             .setItems(items) { _, which ->
                 when (which) {
                     0 -> runUpdateCheck()
@@ -828,9 +983,9 @@ class HeadunitSettingsActivity : AppCompatActivity() {
                     }
                     2 -> {
                         patStore.clearToken()
-                        Toast.makeText(this, R.string.msg_pat_cleared, Toast.LENGTH_SHORT).show()
+                        Toast.makeText(this, R.string.msg_pat_cleared, Toast.LENGTH_LONG).show()
                     }
-                    3 -> promptForPat()
+                    3 -> promptPatEntry()
                     4 -> startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(GitHubPrivateUpdater.MANUAL_RELEASES_URL)))
                 }
             }
@@ -838,15 +993,22 @@ class HeadunitSettingsActivity : AppCompatActivity() {
             .show()
     }
 
-    private fun promptForPat() {
-        val input = EditText(this).apply { hint = getString(R.string.updater_pat_hint) }
+    private fun promptPatEntry() {
+        val edit = EditText(this).apply { hint = getString(R.string.updater_pat_hint) }
         AlertDialog.Builder(this)
             .setTitle(R.string.updater_pat_title)
             .setMessage(R.string.updater_pat_desc)
-            .setView(input)
+            .setView(edit)
             .setPositiveButton(R.string.btn_save_encrypted) { _, _ ->
-                patStore.saveToken(input.text.toString())
-                Toast.makeText(this, R.string.msg_pat_saved, Toast.LENGTH_SHORT).show()
+                val v = edit.text?.toString()?.trim().orEmpty()
+                if (v.isNotEmpty()) {
+                    patStore.saveToken(v)
+                    Toast.makeText(this, R.string.msg_pat_saved, Toast.LENGTH_SHORT).show()
+                }
+            }
+            .setNeutralButton(R.string.updater_pat_empty) { _, _ ->
+                patStore.clearToken()
+                Toast.makeText(this, R.string.msg_pat_cleared, Toast.LENGTH_SHORT).show()
             }
             .setNegativeButton(android.R.string.cancel, null)
             .show()
@@ -856,12 +1018,12 @@ class HeadunitSettingsActivity : AppCompatActivity() {
         lifecycleScope.launch {
             val result = updater.checkForUpdates(
                 bearerToken = patStore.loadToken(),
-                currentVersionName = "0.1.0-alpha.5",
+                currentVersionName = "0.1.0-alpha.6",
                 channel = patStore.channel,
                 target = AppVariantTarget.HEADUNIT
             )
             when (result) {
-                is UpdateCheckResult.UpdateAvailable -> promptInstallUpdate(result.update)
+                is UpdateCheckResult.UpdateAvailable -> showUpdateAvailableDialog(result.update)
                 is UpdateCheckResult.UpToDate ->
                     Toast.makeText(this@HeadunitSettingsActivity, getString(R.string.msg_up_to_date_fmt, result.currentVersion), Toast.LENGTH_LONG).show()
                 is UpdateCheckResult.Offline ->
@@ -870,7 +1032,7 @@ class HeadunitSettingsActivity : AppCompatActivity() {
                     AlertDialog.Builder(this@HeadunitSettingsActivity)
                         .setTitle(R.string.updater_auth_title)
                         .setMessage(result.reason)
-                        .setPositiveButton(R.string.updater_pat_title) { _, _ -> promptForPat() }
+                        .setPositiveButton(R.string.updater_pat_title) { _, _ -> promptPatEntry() }
                         .setNeutralButton(R.string.btn_manual_download) { _, _ ->
                             startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(result.manualReleaseUrl)))
                         }
@@ -885,17 +1047,20 @@ class HeadunitSettingsActivity : AppCompatActivity() {
         }
     }
 
-    private fun promptInstallUpdate(update: AvailableUpdate) {
+    private fun showUpdateAvailableDialog(update: AvailableUpdate) {
         val previewBadge = if (update.isPreview) getString(R.string.updater_preview_badge) else ""
         AlertDialog.Builder(this)
             .setTitle(getString(R.string.updater_found_title_fmt, update.tagName))
             .setMessage(getString(R.string.updater_found_desc_fmt, previewBadge, update.title, update.apkAsset.name))
-            .setPositiveButton(R.string.btn_download_verify) { _, _ -> downloadAndVerify(update) }
+            .setPositiveButton(R.string.btn_download_verify) { _, _ -> downloadAndInstall(update) }
+            .setNeutralButton(R.string.btn_manual_download) { _, _ ->
+                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(update.htmlUrl)))
+            }
             .setNegativeButton(android.R.string.cancel, null)
             .show()
     }
 
-    private fun downloadAndVerify(update: AvailableUpdate) {
+    private fun downloadAndInstall(update: AvailableUpdate) {
         lifecycleScope.launch {
             when (
                 val res = updater.downloadAndVerifyUpdate(
@@ -907,12 +1072,12 @@ class HeadunitSettingsActivity : AppCompatActivity() {
                 )
             ) {
                 is UpdateDownloadResult.ReadyToInstall -> {
-                    val intent = GitHubPrivateUpdater.buildOfficialInstallIntent(
+                    val installIntent = GitHubPrivateUpdater.buildOfficialInstallIntent(
                         this@HeadunitSettingsActivity,
                         "$packageName.fileprovider",
                         File(res.apkPath)
                     )
-                    startActivity(intent)
+                    startActivity(installIntent)
                 }
                 is UpdateDownloadResult.Cancelled ->
                     Toast.makeText(this@HeadunitSettingsActivity, res.reason, Toast.LENGTH_SHORT).show()
@@ -932,9 +1097,9 @@ class HeadunitSettingsActivity : AppCompatActivity() {
             NetworkInterface.getNetworkInterfaces().toList()
                 .flatMap { it.inetAddresses.toList() }
                 .firstOrNull { !it.isLoopbackAddress && it is Inet4Address }
-                ?.hostAddress ?: "127.0.0.1"
+                ?.hostAddress ?: "0.0.0.0"
         } catch (_: Exception) {
-            "127.0.0.1"
+            "0.0.0.0"
         }
     }
 }

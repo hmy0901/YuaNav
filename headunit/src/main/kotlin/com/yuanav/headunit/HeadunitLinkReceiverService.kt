@@ -49,6 +49,7 @@ class HeadunitLinkReceiverService : Service() {
         private const val NOTIF_SERVICE_ID = 1001
         private const val NOTIF_LINK_ID = 1002
         private const val NOTIF_RETURN_ID = 1003
+        private const val NOTIF_LAUNCH_ACTION_ID = 1005
 
         @Volatile
         var isForegroundUiVisible: Boolean = false
@@ -111,6 +112,49 @@ class HeadunitLinkReceiverService : Service() {
                 .setContentIntent(pendingIntent)
                 .build()
             nm.notify(NOTIF_RETURN_ID, notif)
+        }
+
+        /**
+         * Posts a BAL-compliant actionable notification when Android 10-17 prevents automatic
+         * background launch of Google Maps or YuaNav (no relaunch loops, no full-screen-intent abuse).
+         */
+        fun postLaunchActionNotification(
+            context: Context,
+            destinationLabel: String,
+            reason: String
+        ) {
+            val store = YuaNavAppearanceStore(context)
+            val lctx = store.localizedContext(context)
+            val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            nm.createNotificationChannel(
+                NotificationChannel(
+                    CHANNEL_LINKS,
+                    lctx.getString(R.string.notif_channel_links),
+                    NotificationManager.IMPORTANCE_HIGH
+                )
+            )
+            val openIntent = Intent(context, HeadunitMainActivity::class.java).apply {
+                action = HeadunitMainActivity.ACTION_OPEN_COMPANION
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+            }
+            val piFlags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            val pendingIntent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                val opts = ActivityOptions.makeBasic()
+                    .setPendingIntentBackgroundActivityStartMode(ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED)
+                    .toBundle()
+                PendingIntent.getActivity(context, 2005, openIntent, piFlags, opts)
+            } else {
+                PendingIntent.getActivity(context, 2005, openIntent, piFlags)
+            }
+            val notif = NotificationCompat.Builder(context, CHANNEL_LINKS)
+                .setSmallIcon(R.drawable.ic_yuanav_launcher)
+                .setContentTitle(lctx.getString(R.string.notif_launch_action_title_fmt, destinationLabel))
+                .setContentText(reason)
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setAutoCancel(true)
+                .setContentIntent(pendingIntent)
+                .build()
+            nm.notify(NOTIF_LAUNCH_ACTION_ID, notif)
         }
     }
 

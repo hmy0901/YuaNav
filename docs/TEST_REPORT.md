@@ -1,8 +1,8 @@
-# YuaNav 測試與驗收矩陣報告（`v0.1.0-alpha.5`）
+# YuaNav 測試與驗收矩陣報告（`v0.1.0-alpha.6`）
 
-> **測試日期**：2026-12-28
-> **測試環境**：Debian GNU/Linux 13、Temurin JDK 17、Gradle 9.3.1、AGP 9.1.1、Android SDK 37 / 29、Robolectric 4.14.1 (API 29)、Android 10 (API 29) AOSP 實機模擬器（QEMU TCG + SwiftShader）。
-> **誠實原則**：嚴格區分「Host JVM / Robolectric 自動化測試」、「Android 10 API 29 模擬器實測」、「使用者既有 S25 Ultra + Tab S9 實機回報（保留原文不覆蓋）」與「未接入本機實體硬體之待驗收項（`NOT TESTED`）」。依規格第 11 節：**核心完成只在 T04–T07 同時通過時成立**；本版因 T04（單 APK 合法 AA 接收引擎）`BLOCKED` 且 T06（獨立地圖路名放大）`BLOCKED` / AA 整體 DPI 實機量測 `PARTIAL`，誠實宣告核心目標**尚未全數達標**。
+> **測試日期**：2026-12-29
+> **測試環境**：Debian GNU/Linux 13、Temurin JDK 17.0.21.1、Gradle 9.3.1、AGP 9.1.1、Android SDK 37 / 29、Robolectric 4.14.1 (API 29)、Android 10 (API 29) Google APIs 模擬器（`yuanav_api29_gms`, QEMU TCG + SwiftShader, 3.5 GB RAM, `1280×720 @ 160dpi`, 預載 Google Maps `10.16.7`）。
+> **誠實原則**：嚴格區分「Host JVM / Robolectric 單元測試」、「Fixture / Parser 驗證」、「Android 10 API 29 模擬器實測」、「使用者既有 `alpha.5` S25 Ultra + Tab S9 實機回報（保留原文不覆蓋）」與「未接入本機實體硬體／實體道路之待驗收項（`NOT TESTED`）」。**絕不以單元測試、模擬器或合成資料冒充真實道路導航或實車效能！**
 
 ---
 
@@ -13,60 +13,64 @@
 ./gradlew test :headunit:lintVitalRelease :mobile:lintVitalRelease \
   :headunit:assembleRelease :mobile:assembleRelease --no-daemon
 ```
-執行結果：**64 / 64 通過（0 失敗、0 錯誤、0 略過，橫跨 18 個測試套件）**；雙端 `lintVitalRelease` 通過；雙端沿用正式 RSA-4096 Release Keystore 簽章建置通過（`versionCode=5`）。
+執行結果：**75 / 75 通過（20 個測試套件，0 失敗、0 錯誤、0 略過）**；雙端 `lintVitalRelease` 通過（0 錯誤、0 資源格式警告）；雙端沿用既有正式 RSA-4096 Release Keystore 簽章建置通過（`versionCode=6`, `versionName="0.1.0-alpha.6"`）。
 
 | 測試套件 | 模組 | 測試數 | 結果 | 驗證重點 |
 | :--- | :--- | :---: | :---: | :--- |
-| `ProtocolAndReliabilityTest` | `core-protocol` | 5 | PASS | Wire v1/v2 編解碼、CRC-32C、ECDH/HKDF/SAS、AEAD AAD、20-byte 分片、ACK/重試/去重/防重放 |
-| `PermanentPairingAndReconnectTest` | `core-protocol` | 3 | PASS | 首次 SAS + 原子 `PAIR_COMMIT/ACK`、RPA MAC 輪換下連續 10 次靜默重連 0 SAS、Fail-Closed 攻擊防禦、有界佇列 |
+| `ProtocolAndReliabilityTest` | `core-protocol` | 5 | PASS | Wire v1/v2、CRC-32C、ECDH/HKDF/SAS、AES-GCM AAD、20-byte 分片、ACK/重試/去重/防重放 |
+| `PermanentPairingAndReconnectTest` | `core-protocol` | 3 | PASS | 首次 SAS + `PAIR_COMMIT/ACK`、RPA MAC 輪換下連續 10 次靜默重連 0 SAS、Fail-Closed 攻擊防禦 |
 | `BlePermissionMatrixTest` | `transport-ble` | 1 | PASS | API 29 與 API 37 BLE 權限矩陣 |
-| `BleRadioRecoveryTest` | `transport-ble` | 4 | PASS | 藍牙開關 5 輪自動重啟保留信任免 SAS、Stale Callback 隔離、HAL 熱身有界退避復原、缺權限停於 `PERMISSION_REQUIRED` |
-| `LanFallbackIntegrationTest` | `transport-lan` | 1 | PASS | 本機真實 TCP Wire v2 首次配對 + 3 次靜默傳送 + 攻擊者拒收 + API 37 權限 |
-| `GoogleMapsLinkResolverTest` | `link-resolver` | 5 | PASS | 短網址展開、`!3d!4d` vs `@lat,lng` 分離、多途經點、SSRF／網域偽造／HTTP 降級防護 |
+| `BleRadioRecoveryTest` | `transport-ble` | 4 | PASS | 藍牙 off/on 5 輪自動重啟保留信任免 SAS、Stale Callback 隔離、HAL 熱身有界退避 |
+| `LanFallbackIntegrationTest` | `transport-lan` | 1 | PASS | 本機真實 TCP Wire v2 配對 + 3 次靜默傳送 + 攻擊者拒收 + API 37 權限 |
+| `GoogleMapsLinkResolverTest` | `link-resolver` | 5 | PASS | 短網址展開、`!3d!4d` vs `@lat,lng` 分離、多途經點、SSRF／網域偽造防護 |
 | `GeoMathAndResilienceTest` | `navigation-core` | 2 | PASS | Haversine／局部投影精度、亂序過期 GPS 忽略 |
-| `NavigationCoordinatorTest` | `navigation-core` | 5 | PASS | **（alpha.5 新增）** 預設模式自動啟動與 `messageId` 冪等防重送、AA 真正終點抵達倒數與返回、途經點／單純 STOP／斷線／偏航／過期舊會話絕不誤判抵達、導航中新目的地替換確認與舊事件隔離、原版 Maps 通知抵達與 Android BAL 備援通知區分 |
-| `RouteFilterAndNavigationTest` | `route-filter` | 5 | PASS | 既有拓撲過濾、標籤防碰撞、GPS 遺失／斷網／偏航狀態機、純 CPU 前處理微基準 |
-| `BackendAdaptersTest` | `backend-adapter` | 4 | PASS | 官方 Maps Intent、ToS 防護、通知輔助解析與 45 秒過期、Navigation SDK 契約映射 |
-| `HeadunitBridgeAndEnvironmentTest` | `backend-adapter` | 3 | PASS | API 29 四層環境能力分級、Open Headunit Channel 10 結構化導航欄位解析與缺漏不偽造、STOP 與 30 秒過期自動清除 |
-| `OpenHeadunitSettingsContractTest` | `backend-adapter` | 3 | PASS | **（alpha.5 新增）** 21 項白名單設定鍵與上游真實編碼字串（`"Auto"`/`"H.264"`/`"H.265"`）JSON 往返、100/150/200% AA 邏輯 DPI 與 HUIG `748×450 dp` 下限計算、Ordered Broadcast 回覆解碼與敏感欄位隔離 |
+| `NavigationCoordinatorTest` | `navigation-core` | 7 | PASS | **（alpha.6 擴充 5→7）** Maps-first 預設啟動與冪等、BAL 啟動失敗通知、分割返回與抵達防誤判、AA 實驗回歸 |
+| `NavigationGuidanceFusionEngineTest` | `navigation-core` | 3 | PASS | **（alpha.6 新增）** Session/routeRevision 隔離、monotonic TTL、1–3 路口序列、偏航跨來源清除、方向衝突降級、OCR 禁單獨輸出、`currentRoad` 不冒充下一條路 |
+| `RouteFilterAndNavigationTest` | `route-filter` | 5 | PASS | 拓撲過濾、標籤防碰撞、GPS 遺失／斷網／偏航狀態機 |
+| `BackendAdaptersTest` | `backend-adapter` | 4 | PASS | 官方 Maps Intent、ToS 防護、通知輔助與過期、SDK 契約 |
+| `HeadunitBridgeAndEnvironmentTest` | `backend-adapter` | 3 | PASS | **（alpha.6 更新）** Maps-first 主線能力推薦（免 AA/OHU）+ 獨立 `aaExperimentalAvailable` + Channel 10 回歸 |
+| `MapsGuidanceParsersTest` | `backend-adapter` | 2 | PASS | **（alpha.6 新增）** 繁中／簡中／英文導航通知（圓環出口優先、顯式「接著／Then」第 2 轉彎、ETA）與被動無障礙（主橫幅、接著副標、停車步驟 `FROM_PREVIOUS_TURN`、忽略探索頁） |
+| `OpenHeadunitSettingsContractTest` | `backend-adapter` | 3 | PASS | 21 項白名單設定 JSON 往返、100/150/200% DPI 規劃器與 Ordered Broadcast 解碼（AA 實驗保留） |
 | `FrameMetricsTrackerTest` | `map-renderer` | 1 | PASS | FPS 與掉幀追蹤 |
-| `GoogleMapsWebSecurityPolicyTest` | `navigation-web` | 4 | PASS | 官方 HTTPS 白名單、攔截非安全協議／偽造網域、外部跳轉偵測、Geolocation 限制 |
-| `YuaNavAppearanceStoreTest` | `ui-core` | 1 | PASS | **（alpha.5 擴充）** API 29 四語系、主題、**200% (`SUPER_LARGE`) 字級**、預設導航模式、自動啟動、抵達返回延遲與 AA 縮放偏好持久化及重置 |
-| `GitHubUpdaterAndVerifierTest` | `updater` | 6 | PASS | 匿名公開 GitHub API 查詢（零 Auth 標頭）、`ALPHA`/`BETA`/`STABLE` 明確選頻、公開下載、單次重試、跨主機零 Auth 外洩、SHA-256／包名／防降級／簽章校驗與舊 PAT 清除 |
-| `HeadunitMultiResolutionUiTest` | `headunit` | 9 | PASS | **（alpha.5 擴充 5→9）** API 29 下 **800×480**、**1024×600**、**1280×720**、**1280×800**、**1920×720**、**1920×1080**、**S25 Ultra 橫向 915×412dp**、**S25 Ultra 直向 412×915dp（主畫面＋設定頁）**、200% 大字與長路名無裁切，以及即時 Channel 10 廣播＋STOP 清除 |
-| `MobileShareIntentTest` | `mobile` | 2 | PASS | API 29 下原樣保留 Google Maps 分享文字與短網址、獨立偏好持久化與手機端 UI 零破壞回歸 |
+| `GoogleMapsWebSecurityPolicyTest` | `navigation-web` | 4 | PASS | 官方 HTTPS 白名單、攔截非安全協議／偽造網域、外部跳轉偵測 |
+| `YuaNavAppearanceStoreTest` | `ui-core` | 2 | PASS | **（alpha.6 擴充 1→2）** 偏好持久化 + **`alpha.5 → alpha.6` 一次性 schema v6 遷移**（保留既有設定且尊重使用者手動切回 AA） |
+| `GitHubUpdaterAndVerifierTest` | `updater` | 6 | PASS | 匿名公開 API、選頻下載、跨主機零 Auth 外洩、SHA-256／包名／防降級／簽章驗證與舊 PAT 清除 |
+| `HeadunitMultiResolutionUiTest` | `headunit` | 12 | PASS | **（alpha.6 擴充 9→12）** 全解析度（800×480–1920×1080、S25 Ultra 橫直向）＋ **3 項窄分割右窗格（448×720 / 512×800 / 320×480）**免捲動第 1 轉彎、3 轉彎呈現、偏航清除與收合 AA 實驗設定 |
+| `MobileShareIntentTest` | `mobile` | 2 | PASS | API 29 保留原樣分享文字與短網址、手機端 UI 零破壞回歸 |
 
 ---
 
-## 2. 本版強制驗收矩陣（T01–T18，對應規格第 11 節）
+## 2. 本版強制驗收矩陣（T01–T20，對應規格第 9 節）
 
-| ID | 驗收項目 | 狀態 | 設備與版本環境 | 結果摘要與實測證據 |
+| ID | 驗收項目 | 狀態 | 環境 / Maps / Android 版本 | 實際步驟、證據與誠實限制 |
 | :---: | :--- | :---: | :--- | :--- |
-| **T01** | 原 52 項基準及新增測試，雙端 build/`lintVitalRelease`；保留既有模組及功能 | **PASS** | Host JVM + Robolectric API 29 (`JDK 17`, `AGP 9.1.1`) | **64 / 64 PASS**（原 52 項全過 + 新增 12 項，18 套件 0 失敗）；`:headunit:lintVitalRelease`、`:mobile:lintVitalRelease` 與雙端正式簽章 `assembleRelease` 全過。 |
-| **T02** | `alpha.4 → alpha.5` 同正式簽章原地升級；全設定與配對保留 | **PASS** | `apksigner verify` + API 29 AOSP 模擬器 (`yuanav_alpha5_aosp`) | 雙端 V2 憑證 SHA-256 維持 `E6:D5:86:...`；先裝 `alpha.4 (v4)` 產生 `YN-HU-8ff1e0da-47a9-4fed-83f7-8740e9123594` 與偏好檔，再以 `pm install -r -g` 覆蓋 `alpha.5 (v5)` 雙端回傳 `Success`，`versionCode=5`、`T02_IDENTITY_MATCH=TRUE` 且設定 100% 保留。 |
-| **T03** | 手機／車機單端及雙端 BLE off/on、10 次分享 exactly-once、重啟、待傳與安全解除配對 | **PARTIAL**（單元通過）／**NOT TESTED**（alpha.5 實機回歸） | Host JVM (`BleRadioRecoveryTest` 4/4, `PermanentPairingAndReconnectTest` 3/3)；未接實體 S25 Ultra / Tab S9 | Wire v2 與藍牙復原狀態機全數回歸通過；使用者既有 `alpha.3/alpha.4` 實機已驗證配對保留與分享穩定，alpha.5 實機複測列入短版清單。 |
-| **T04** | 無另裝 Open Headunit 的普通 APK 實際接收真實 Google Maps AA 導航；檢查必要依賴與授權 | **BLOCKED** | 上游 `andreknieriem/open-headunit` (`dedd4b1eda79`) 實源核實與 GAL mTLS 規格稽核 | 真實 AA 發送端（`gearhead`）強制要求由 Google Automotive Link Root CA 簽發之 mTLS 用戶端憑證；Google 無公開／開源接收端憑證，且嚴禁複製／擷取／代理 `res/raw/privkey` 或包裹第三方 APK（詳見 `01-receiver-and-licensing.md`）。 |
-| **T05** | YuaNav 前景內真實地圖＋原生大字面板同時可見、實際觸控、同步真實事件；外部 App 不接管畫面 | **PARTIAL** | 上游實源核實 + `OpenHeadunitBridge` 實作；**實體 Tab S9 並排實測 `NOT TESTED`** | 非特權跨 UID `VirtualDisplay` 遭系統封鎖且上游 `NetworkStreamOutput` 暴露 LAN (`0.0.0.0:5000`) 且無觸控輸入而排除。本版透過 `no_ui=true` + `AapProjectionActivity`（`exported=true`, `resizeableActivity=true`）之 `FLAG_ACTIVITY_LAUNCH_ADJACENT` 並排分割協作達成合規最高解（仍須外部 Open Headunit 與多視窗支援）。 |
-| **T06** | 同一路線 100/150/200% 地圖道路名稱實際量測及截圖，區分整體縮放／地理縮放／獨立文字 | **PARTIAL**（獨立路名 `BLOCKED`；AA 整體 DPI 控制已實作；實機像素量測 `NOT TESTED`） | `OpenHeadunitSettingsContractTest` (3/3) + 上游 `AnnouncedDensityPolicy.kt` 核實；無實體 Tab S9 / 車機接入 | 獨立僅放大 Google 地圖路名為平台未開放（`BLOCKED`）。本版已實接 Open Headunit `resolutionId` + `dpi-pixel-density` + `dpi-floor-override`（同步縮放路名與 AA UI、會縮小 dp 視野，標示 HUIG `748×450 dp` 下限），並將 YuaNav 原生面板擴充至 200%；同路線 100/150/200% 實機像素字高截圖待實機補測。 |
-| **T07** | 轉彎路口可辨識，導航步驟、距離、道路名稱、ETA 等有可信即時來源，過期清除 | **PARTIAL**（模擬器＋單元通過；實體 Open Headunit 實車串流 `NOT TESTED`） | `HeadunitBridgeAndEnvironmentTest` + `HeadunitMultiResolutionUiTest` + API 29 模擬器實拍 | 實測驗證 Channel 10 結構化欄位（下一轉向、200% 距離、3 行長路名、目前道路、目的地、圓環出口、剩餘時間／距離與 ETA），缺漏欄位不偽造，STOP 與 30 秒逾時自動清除；真實道路 AA 串流待 Tab S9 實機確認（alpha.4 實機尚未測即時遙測）。 |
-| **T08** | Open Headunit 對應常用設定真的作用於協商／渲染／解碼／音訊，重啟或續接後保留 | **PARTIAL**（JSON／IPC 契約與 UI 狀態驗證 PASS；實體安裝 Open Headunit 端對端生效 `NOT TESTED`） | `OpenHeadunitSettingsContractTest` (3/3) + API 29 設定頁實拍 | 21 項安全白名單鍵與真實上游編碼字串（`"Auto"`/`"H.264"`/`"H.265"`）、`maps-audio-only`、日夜即時同步及未安裝時誠實停用均已驗證；實際寫入已啟用 *Allow external configuration* 之實體 Open Headunit 生效待實機驗收。 |
-| **T09** | AA 預設模式接 BLE 目的地自動啟動；無重複模式選擇、不重送導航 | **PARTIAL**（狀態機與冪等單元 PASS；實體 BLE→AA 實測 `NOT TESTED`） | `NavigationCoordinatorTest` (5/5) + `YuaNavAppearanceStoreTest` | 已驗證預設 `AA_SELF_MODE` 收到 BLE 後直接啟動免選模式、`messageId` 冪等去重、新目的地替換確認與舊世代隔離；實機 BLE→Open Headunit 自動啟動待實機驗收。 |
-| **T10** | Google Maps 原生模式同樣自動啟動；替換確認、失敗備援、每次詢問選項符合設定 | **PARTIAL**（狀態機與設定單元 PASS；實機 Google Maps 啟動 `NOT TESTED`） | `NavigationCoordinatorTest` (5/5) + `HeadunitSettingsActivity` | 完整實作 `GOOGLE_MAPS_NATIVE`、`ASK_EACH_TIME`、替換確認與選用 `fallbackToNativeMapsOnAaFailure`（預設關閉，不靜默切換）；實機驗證待補。 |
-| **T11** | AA 真實抵達事件、自動返回、下一筆分享正常；取消、STOP、斷線、偏航、途經點不誤判 | **PARTIAL**（完整邊界單元 PASS；實車真實抵達 `NOT TESTED`） | `NavigationCoordinatorTest` (5/5) | 單元嚴格驗證真正終點（`EVENT_DESTINATION <= 50m` + 終點確認）觸發 3 秒倒數並返回，而單純 STOP、斷線、偏航、途經點、過期舊會話皆絕不誤判；真實道路抵達待實車（乘客／停車）驗收。 |
-| **T12** | 原版 Maps 真實抵達判斷、自動返回與 Android 背景限制驗證；無可靠事件或權限則標記阻塞 | **PARTIAL**（狀態機＋通知解析強化 PASS；Android 17 Tab S9 BAL 實機行為 `NOT TESTED`） | `NavigationCoordinatorTest` + `GoogleMapsNotificationCompanionService` | 誠實揭露 `google.navigation:` Intent 無官方完成回傳；改以使用者授權 `NotificationListenerService` 嚴格過濾導航通知辨識終點抵達，並區分前景直接返回 vs BAL 阻擋時發送合規 `MODE_BACKGROUND_ACTIVITY_START_ALLOWED` 通知（絕不 `force-stop` Maps）；Android 17 實機返回行為待實測。 |
-| **T13** | 多解析度、手機橫直向、平板、超寬、insets、不同 density/fontScale、長路名、大字及四語系無裁切 | **PASS**（Robolectric 9 場景 + API 29 7 張無 ANR 實拍；實體 S25 Ultra 挖孔實機複測待確認） | `HeadunitMultiResolutionUiTest` (9/9) + `yuanav_alpha5_aosp` 7 張實拍（`meta_chunks=[]`） | 實證修復手機直向（`411dp` 雙列頂列／單欄垂直堆疊）、手機橫向（`914×411 dp` 短高度緊湊）、`800×480`–`1920×1080` 與 200% 大字長路名（誠實註記 `800×480` + `65/35` + `200%` 下距離折兩行、建議改 `60/40` 或 `150%`）。 |
-| **T14** | 懸浮卡如可用實測顯示與可信資料，授權撤銷／逾時／結束安全清除 | **PASS**（API 29 模擬器實測顯示＋即時資料＋安全清除）／**NOT TESTED**（實體 Tab S9 Android 17 複測） | `yuanav_alpha5_aosp` `dumpsys window windows` + 實拍截圖 | 根因修復（`specialUse` FGS + API 30+ `WindowContext` + 內建 Channel 10 + 5s 看門狗）；實測驗證 `Window #2 appop=SYSTEM_ALERT_WINDOW` 實際渲染即時導航資訊，且 STOP/HIDE 後 `OVERLAY_CLEANLY_REMOVED`。 |
-| **T15** | 手機離線後車機繼續真實導航；HFP/A2DP/AVRCP、導航語音及音訊焦點共存 | **NOT TESTED**（實體車機／通話環境） | 程式碼確認 YuaNav BLE 零音訊 Profile 介入並實接 Open Headunit `maps-audio-only` | 尚無實體車機與通話設備接入本機，誠實標記 `NOT TESTED`，列入實車驗收清單。 |
-| **T16** | API 29 與較新 Android 相容、冷開機、後台、斷線、服務恢復；無 Root、無手機投影 | **PARTIAL**（API 29 實機模擬器與相容架構驗證 PASS；Android 17 Tab S9 與實體 Android 10 車機冷開機 `NOT TESTED`） | API 29 模擬器 + manifest/單元稽核 | 零 Root、零手機投影、零無障礙繞過；誠實提示 AA 16.4+/17.4+ 冷開機後須手動啟用 Headunit Server (`127.0.0.1:5277`)。 |
-| **T17** | 真實硬體 30 分鐘導航 FPS / 掉幀 / 延遲 / CPU / PSS / 溫度，模擬器測試另標 | **NOT TESTED**（實體硬體）；**PARTIAL（僅 API 29 模擬器待機基準）** | `yuanav_alpha5_aosp` `dumpsys meminfo com.yuanav.headunit` | API 29 模擬器待機 **`54,737 KB (~53.5 MB) TOTAL PSS`**、**`WebViews: 0`**、`Activities: 1`、`Views: 136`（嚴格聲明：絕不代表實體車機硬體 GPU 30 分鐘 FPS／散熱／延遲）。 |
-| **T18** | 公開安全及授權掃描、匿名 GitHub 查詢／下載／校驗／更新；仍 Private 則誠實標記 | **PARTIAL（HOLD PRIVATE）** | 全工作樹 204 檔 / Git 258 文字 blob / 12 支 APK / 7 張 PNG / GitHub 元資料 + `curl` 實測 | **0 筆真實秘密／Token／私鑰／Google 參考私鑰外洩**、`AGPL-3.0-only` 合規；因舊 commit `c239e67`/`5b066fc` 4 行路徑尚待使用者明確 A/B 決策，本版維持 **`PRIVATE`**（實測匿名 API `HTTP 404`），`:updater` 單元 6/6 PASS 待轉 Public 後實機驗收。 |
+| **T01** | 基準與升級（原簽章覆蓋 `alpha.5`，配對及設定保留，遷移正確） | **PASS（API 29 模擬器 + 單元）** / **NOT TESTED（實體 S25 Ultra + Tab S9）** | `apksigner` + `YuaNavAppearanceStoreTest` + `yuanav_api29_gms` (API 29) | 雙端憑證 V2 SHA-256 `E6:D5:86:...` 100% 吻合；API 29 模擬器實測 `alpha.5 (v5)` → `pm install -r -g` `alpha.6 (v6)`：`com.yuanav.headunit` `userId=10147` 保留（`firstInstallTime=13:33:46`, `lastUpdateTime=13:47:27`），`com.yuanav.mobile` `userId=10146` 保留（`firstInstallTime=14:43:16`, `lastUpdateTime=14:46:33`）；單元驗證一次性 `AA_SELF_MODE → GOOGLE_MAPS_NATIVE` 遷移保留全部設定與手動切回能力。 |
+| **T02** | 免 AA 依賴（未安裝 OHU、未啟動 AA 開發娛樂主機，Maps 主模式可運作） | **PASS（API 29 模擬器 + 單元）** / **NOT TESTED（實體 Tab S9）** | `yuanav_api29_gms`（無 OHU、未啟 AA）+ `HeadunitBridgeAndEnvironmentTest` | 截圖 `01_standby_maps_first_1280x720.png`、`02_settings_maps_first_1280x720.png` 與 `03_stage_companion_1280x720.png` 證實主線零 AA/OHU 依賴、AA 實驗區預設收合且 Maps 啟動路徑絕不啟動 AA/OHU。 |
+| **T03** | 自動接收（手機分享一次，車機正確接收並解析，不重複啟動） | **PARTIAL（單元 PASS）** / **NOT TESTED（實體 BLE 雙機）** | `NavigationCoordinatorTest` (7/7), `GoogleMapsLinkResolverTest` (5/5), `MobileShareIntentTest` (2/2) | 驗證 `(messageId, sessionGeneration)` 冪等防重送、精確座標 vs `@lat,lng` 分離與自動啟動 Maps 動作；實體 S25 Ultra → Tab S9 端對端 BLE 分享待實機驗收。 |
+| **T04** | 自動分割（Maps 左、YuaNav 右，無每次手動選擇，實際視窗證據） | **PARTIAL** | `yuanav_api29_gms` (API 29, `1280×720`, Maps `10.16.7`) | **已實證**：真實 Android 10 分割視窗（`Stack id=4 [0,0][635,720]` Maps 左 + `Stack id=2 [645,0][1280,720]` YuaNav 右，截圖 `06_real_split_maps_left_yuanav_right_1280x720.png`），YuaNav 自動切純右窗格並顯示 `System Split: Maps ~50% / YuaNav 50% (R)`；第二筆目的地（`0x14001000`）維持分割且零重複 Task。<br>**誠實限制**：API 29 全螢幕發送 `LAUNCH_ADJACENT` 不會自動進入分割（須首次開啟一次多視窗）；Android 公開 API 不保證固定左右順序或程式控管比例；Android 17 Tab S9（One UI App Pair）實機行為待測。 |
+| **T05** | 第一轉彎（真實導航箭頭、道路、距離即時更新，與 Maps 一致） | **PARTIAL（單元／Parser／UI 通過）** / **NOT TESTED（更新版真實 Maps 道路導航）** | `MapsGuidanceParsersTest`, `NavigationGuidanceFusionEngineTest`, `HeadunitMultiResolutionUiTest`；API 29 Maps `10.16.7` | 通知解析（繁中／簡中／英文、圓環出口優先、冷啟動掃描）與右側大字首卡驗證 PASS；**誠實限制**：API 29 模擬器預載 Maps `10.16.7` 受阻於 Google 強制升級牆（`maps.gstatic.com/gmm/upgrades/index.html`, `ERR_CONNECTION_CLOSED`），故更新版真實 Maps 即時通知串流須於實體 Tab S9 實測。 |
+| **T06** | 第二／第三轉彎（有真實序列時正確顯示，順序與距離基準可證實；無來源不算 PASS） | **PARTIAL（融合／Parser／UI 驗證通過）** / **NOT TESTED（實車更新版 Maps）** | `NavigationGuidanceFusionEngineTest`, `MapsGuidanceParsersTest`, `HeadunitMultiResolutionUiTest` (3 窄分割場景) | 已實作 `ManeuverDistanceBasis`（`FROM_CURRENT_POSITION` / `FROM_PREVIOUS_TURN` / `UNKNOWN`）、通知「接著／Then」第 2 轉彎與選用被動無障礙第 2–3 轉彎；無來源時僅顯示 1 筆或等待卡，絕不捏造。因純通知來源多數路況僅提供 1 筆、第 3 筆須使用者停車手動展開步驟搭配無障礙，且實車新版 Maps 尚未實測，誠實標記 `PARTIAL` / `NOT TESTED`。 |
+| **T07** | 偏航／重規劃（清除舊序列，不顯示過期轉向） | **PARTIAL（單元＋UI 驗證 PASS）** / **NOT TESTED（實車偏航）** | `NavigationGuidanceFusionEngineTest`, `HeadunitMultiResolutionUiTest` (3 窄分割重規劃清除斷言) | 驗證 `isRerouting=true` 立即跨所有來源清空第 2/3 轉彎與快取、無 `routeRevision` 錨點不一致即作廢舊序列、TTL 逾時自動清除；實車道路偏航待實測。 |
+| **T08** | 目前道路與 ETA（真實可驗證欄位，不猜測；缺欄位明示） | **PARTIAL（單元＋UI 驗證 PASS）** / **NOT TESTED（實車新版 Maps）** | `NavigationGuidanceFusionEngineTest`, `MapsGuidanceParsersTest` | 強制過濾與第 1 轉彎路名相同之未證實 `currentRoad`；各欄位具獨立 `TimedField` TTL，缺漏維持 `null` 隱藏或顯示「—」不猜測；實車新版 Maps 欄位觀察待實機驗收。 |
+| **T09** | 字體可讀性（同路線對照，分別驗證 Maps 路名與右側 100/150/200%） | **BLOCKED（Maps 獨立路名 API）** / **PASS（右側 100–200% 面板）** / **NOT TESTED（新版 Maps 同路線像素字高實拍）** | `04-map-readability.md` + `HeadunitMultiResolutionUiTest` + API 29 截圖 `05`–`09` | 原版 Maps 無第三方獨立路名字級 API（`BLOCKED`）；右側原生面板 100/125/150/200% 已驗證 PASS；同路線實拍因模擬器 Maps `10.16.7` 升級牆無法渲染圖磚，已列 Tab S9 3 分鐘對照步驟（絕不偽造截圖）。 |
+| **T10** | 響應式（全尺寸及分割視窗、長路名、大字無重要裁切） | **PASS（Robolectric 12 場景 + API 29 模擬器 9 張實拍）** / **NOT TESTED（實體 S25 Ultra 挖孔複測）** | `HeadunitMultiResolutionUiTest` (12/12) + `screenshots/01`–`09` (`meta_chunks=[]`) | 涵蓋 `800×480`、`1024×600`、`1280×720`、`1280×800`、`1920×720`、`1920×1080`、S25 Ultra 橫直向與 `448×720`/`512×800`/`320×480` 窄分割右窗格，確認第 1 轉彎免捲動完整可見且零重要裁切（誠實記錄 `800×480` 左側底部 2 條輔助連結位於 `ScrollView` 底部）。 |
+| **T11** | 抵達返回（真實抵達事件後自動回 YuaNav 主畫面，不需操作） | **PARTIAL（狀態機驗證 PASS；分割強制退出平台受限）** / **NOT TESTED（實車抵達）** | `NavigationCoordinatorTest` (7/7), `05-arrival-and-bal.md` | 單元驗證明確終點抵達後 3 秒倒數自動回待機並清場；誠實標記 Android 公開 API 無法強制關閉 OS 分割容器或把左側 Maps 退出分割（僅右側 YuaNav 回待機；全螢幕遭 BAL 阻擋時發送合規通知）。實車抵達待測。 |
+| **T12** | 誤判防護（經過目的地、紅燈、偏航、斷線不誤判抵達） | **PASS（狀態機單元）** / **NOT TESTED（實車道路）** | `NavigationCoordinatorTest` (7/7) | 嚴格驗證通知消失轉 `INTERRUPTED`、偏航轉 `REROUTING`、途經點／停紅燈／GPS 接近／AA STOP／斷線皆絕不誤觸 `ARRIVED`；實車道路待測。 |
+| **T13** | 下一目的地（返回後可自動開始下一次導航，無舊回呼干擾） | **PARTIAL（狀態機＋API 29 任務重用 PASS）** / **NOT TESTED（實體雙機連續導航）** | `NavigationCoordinatorTest` + API 29 `am stack list` (`taskId=10` 重用) | 驗證返回後遞增 `sessionGeneration`、倒數期間新目的地立刻取消舊回呼，且 API 29 分割第二筆目的地零重複 Maps Task；實體雙機連續導航待測。 |
+| **T14** | BLE 回歸（雙端藍牙 off/on、重啟、重送、10 次分享與去重） | **PARTIAL（單元 14/14 PASS）** / **NOT TESTED（alpha.6 實體雙機回歸）** | `ProtocolAndReliabilityTest` (5), `PermanentPairingAndReconnectTest` (3), `BleRadioRecoveryTest` (4), `BlePermissionMatrixTest` (1), `LanFallbackIntegrationTest` (1) | BLE v2 協定、加密、Keystore、重放防護與藍牙復原程式碼零妥協全數通過單元測試；實體 S25 Ultra + Tab S9 10 次分享與藍牙開關回歸待實機複測。 |
+| **T15** | 權限與 BAL（Android 10/17 拒絕、撤回、鎖屏、背景限制安全降級） | **PARTIAL（單元＋API 29 驗證）** / **NOT TESTED（實體 Android 17 Tab S9）** | `NavigationCoordinatorTest`, `GoogleMapsNotificationCompanionService`, `GoogleMapsAccessibilityDataSourceService`, `05-arrival-and-bal.md` | 通知／無障礙斷線或撤回即時清場不殘留；BAL 被拒發送合規可操作通知（零 `USE_FULL_SCREEN_INTENT`／無障礙繞過）；Android 17 Tab S9 實機鎖屏與 BAL 行為待測。 |
+| **T16** | 懸浮備援（真實資料渲染、逾時清除、不遮擋重要導航資訊） | **PASS（API 29 模擬器實證）** / **NOT TESTED（實體 Tab S9 Android 17）** | `yuanav_api29_gms` `dumpsys window windows` + `04_backup_overlay_live_1280x720.png` | 實證 `appop=SYSTEM_ALERT_WINDOW` (`ty=APPLICATION_OVERLAY`, `NOT_FOCUSABLE`) 活體渲染融合狀態（無資料顯示等待＋過期清除提示），關閉後驗證 `OVERLAY_CLEANLY_REMOVED`；不註冊 AA 廣播於 Maps 主線。Tab S9 Android 17 實機待測。 |
+| **T17** | AA 實驗模式（原功能保留，Maps 主模式不啟動 AA/OHU） | **PASS（單元＋UI 驗證）** / **NOT TESTED（實體 OHU 切換測試）** | `NavigationCoordinatorTest`, `OpenHeadunitSettingsContractTest`, `YuaNavAppearanceStoreTest`, `02_settings_maps_first_1280x720.png` | 原有 21 項 OHU IPC 與 AA 生命週期完整保留並收折於「進階／實驗模式」區，預設停用；Maps 主線絕不呼叫 AA/OHU。 |
+| **T18** | 音訊與獨立性（手機離線後車機導航繼續，不干擾原車通話音樂） | **NOT TESTED（實體車機／雙機飛航測試）** | 程式碼確認零 HFP/A2DP/AVRCP 介入、絕不 `force-stop` Maps/AA、車機僅需自身 GPS/網路 | 尚未接入實體車機通話與飛航實測，誠實標記 `NOT TESTED`，列入實機驗收清單。 |
+| **T19** | 效能（實測 CPU/PSS/更新延遲/卡頓/ANR；模擬器不冒充實車） | **PARTIAL（僅 API 29 模擬器待機基準）** / **NOT TESTED（實體硬體 30 分鐘）** | `yuanav_api29_gms` `dumpsys meminfo com.yuanav.headunit` | API 29 模擬器待機 **`TOTAL PSS = 54,840 KB (~53.6 MB)`**、`SWAP = 0 KB`、**`WebViews = 0`**、`Views = 158`（嚴格標示：僅代表 QEMU TCG 模擬器基準，不代表實體 Android 10 車機 GPU 30 分鐘散熱／FPS／更新延遲）。 |
+| **T20** | 發布與公開閘門（雙 APK、簽章、checksum、版本一致；匿名更新依公開狀態驗證） | **PARTIAL（HOLD PRIVATE，安全掃描全 PASS）** | `apksigner`, `sha256sum`, `07-release-security.md`, `curl` | 雙 APK `versionCode=6`、V2 簽章指紋 `E6:D5:86:...`、`SHA256SUMS.txt`、0 新增依賴、全 14 支 APK 與工作樹 0 秘密外洩、9 張 PNG `meta_chunks=[]` 全 PASS；倉庫因舊歷史 4 行路徑待 A/B 決策維持 `PRIVATE`（匿名 API 實測 `HTTP 404`）。 |
 
 ---
 
-## 3. 最終交付產物與校驗碼（`dist/v0.1.0-alpha.5/`）
+## 3. 最終交付產物與校驗碼（`dist/v0.1.0-alpha.6/`）
 
-| 產物 | 大小 | `applicationId` / 版本 | 正式簽章憑證 SHA-256（沿用 alpha.2–4） | 檔案 SHA-256 | 升級方式 |
+| 產物 | 大小 | `applicationId` / 版本 | 正式簽章憑證 SHA-256（沿用 alpha.2–5） | 檔案 SHA-256 | 升級方式 |
 | :--- | :---: | :--- | :--- | :--- | :--- |
-| `yuanav-headunit-v0.1.0-alpha.5-release.apk` | 13,173,564 B (~12.6 MB) | `com.yuanav.headunit`<br>`versionCode=5` (`0.1.0-alpha.5`) | `E6:D5:86:E1:0A:6D:AE:95:63:8C:57:BD:DB:CB:3A:61:B5:3B:31:0D:EC:77:DA:23:8D:9B:AC:E3:01:28:E9:BD` | `01a025992cf0ec173d1210f97fccff816490185fbe8fffd15e896889868fcffc` | **直接原地覆蓋 `alpha.4` 正式版**（保留既有配對與設定） |
-| `yuanav-mobile-v0.1.0-alpha.5-release.apk` | 12,727,134 B (~12.1 MB) | `com.yuanav.mobile`<br>`versionCode=5` (`0.1.0-alpha.5`) | `E6:D5:86:E1:0A:6D:AE:95:63:8C:57:BD:DB:CB:3A:61:B5:3B:31:0D:EC:77:DA:23:8D:9B:AC:E3:01:28:E9:BD` | `13dd859ea15bdd78fb2ab1953ff5577ff4696b17d7c9ceb3727d27fdddf6cb` | **直接原地覆蓋 `alpha.4` 正式版**（保留既有配對與設定） |
+| `yuanav-headunit-v0.1.0-alpha.6-release.apk` | 13,361,496 B (~12.7 MB) | `com.yuanav.headunit`<br>`versionCode=6` (`0.1.0-alpha.6`) | `E6:D5:86:E1:0A:6D:AE:95:63:8C:57:BD:DB:CB:3A:61:B5:3B:31:0D:EC:77:DA:23:8D:9B:AC:E3:01:28:E9:BD` | `f2e82a28ff108473f7d8fdece5c7480dc42f3446918d5e6c186942e9b1ea9fda` | **直接原地覆蓋 `alpha.5` 正式版**（保留配對與設定，一次性遷移 AA→Maps 預設） |
+| `yuanav-mobile-v0.1.0-alpha.6-release.apk` | 12,731,662 B (~12.1 MB) | `com.yuanav.mobile`<br>`versionCode=6` (`0.1.0-alpha.6`) | `E6:D5:86:E1:0A:6D:AE:95:63:8C:57:BD:DB:CB:3A:61:B5:3B:31:0D:EC:77:DA:23:8D:9B:AC:E3:01:28:E9:BD` | `58af83d2cda74479fcf319f69a718e3be2356e26c710f6b00b06746b4f9e30e0` | **直接原地覆蓋 `alpha.5` 正式版**（保留配對、設定與手機端原 UI） |
 | `SHA256SUMS.txt` | 216 B | — | — | 內含雙端 Release APK SHA-256 | 供手動核對與 `:updater` 驗證 |
