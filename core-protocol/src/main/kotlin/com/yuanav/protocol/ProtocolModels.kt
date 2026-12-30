@@ -478,6 +478,7 @@ data class AuthRejectedPayload(
         const val REASON_INVALID_PROOF = 2
         const val REASON_PAIRING_CANCELLED = 3
         const val REASON_KEY_MISMATCH = 4
+        const val REASON_STORAGE_FAILURE = 5
 
         fun decode(bytes: ByteArray): AuthRejectedPayload {
             val buf = ByteBuffer.wrap(bytes).order(ByteOrder.BIG_ENDIAN)

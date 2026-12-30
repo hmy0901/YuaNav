@@ -9,6 +9,7 @@ import com.yuanav.protocol.ShareLinkPayload
 import com.yuanav.protocol.TrustedPeerCredential
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -33,9 +34,8 @@ class LanFallbackIntegrationTest {
             headunitDisplayName = "Test Headunit",
             port = 0,
             lookupTrustedPeer = { mobId -> trustedStore[mobId] },
-            onPairingPending = { mobId, mobName, sas, masterKey, decide ->
+            onPairingPending = { _, _, sas, _, decide ->
                 headunitSas = sas
-                trustedStore[mobId] = TrustedPeerCredential(mobId, mobName, masterKey)
                 decide(true)
             },
             onShareLinkReceived = { _, payload, isDup ->
@@ -44,7 +44,11 @@ class LanFallbackIntegrationTest {
                     latch.countDown()
                 }
             },
-            onStatus = {}
+            onStatus = {},
+            onPairingCommitted = { mobId, mobName, masterKey ->
+                trustedStore[mobId] = TrustedPeerCredential(mobId, mobName, masterKey)
+                true
+            }
         )
 
         val boundPort = server.start()
@@ -82,6 +86,30 @@ class LanFallbackIntegrationTest {
                 ShareLinkPayload("evil", "https://maps.app.goo.gl/evil", System.currentTimeMillis())
             )
             assertTrue("Unpaired peer must be rejected", evilRes is SendResult.Failed)
+        } finally {
+            server.stop()
+        }
+    }
+
+    @Test
+    fun failedTrustPersistenceRejectsPairCommit() = runTest {
+        val savedCredentials = ConcurrentHashMap<String, TrustedPeerCredential>()
+        val server = LanHeadunitFallbackServer(
+            headunitIdentityId = "hu-storage-failure",
+            headunitDisplayName = "Car",
+            port = 0,
+            lookupTrustedPeer = { savedCredentials[it] },
+            onPairingPending = { _, _, _, _, decide -> decide(true) },
+            onShareLinkReceived = { _, _, _ -> },
+            onStatus = {},
+            onPairingCommitted = { _, _, _ -> false }
+        )
+        val port = server.start()
+        try {
+            val client = LanMobileFallbackClient("mobile-storage-failure", "Phone")
+            val pair = client.startFirstPairOverLan("127.0.0.1", port)!!
+            assertFalse("A failed trust write must not receive PAIR_COMMIT_ACK", pair.confirmAndCommit())
+            assertTrue(savedCredentials.isEmpty())
         } finally {
             server.stop()
         }

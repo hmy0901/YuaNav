@@ -37,6 +37,7 @@ import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Optional LAN TCP fallback server (Wire Protocol v2).
@@ -55,8 +56,8 @@ class LanHeadunitFallbackServer(
     private val localMetadataProvider: (() -> SessionAuthTrailingExtension?)? = null,
     private val onPeerMetadata: (peerIdentityId: String, metadata: PeerMetadataPayload) -> Int =
         { _, _ -> AckPayload.STATUS_METADATA_UNAUTHORIZED },
-    private val onPairingCommitted: (peerIdentityId: String, peerName: String, masterPairKey: ByteArray) -> Unit =
-        { _, _, _ -> }
+    private val onPairingCommitted: (peerIdentityId: String, peerName: String, masterPairKey: ByteArray) -> Boolean =
+        { _, _, _ -> false }
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val authServer = HeadunitPairingAndAuthServer(
@@ -154,14 +155,16 @@ class LanHeadunitFallbackServer(
                 val commitEnv = readFrame(input)?.let { WireEnvelope.decode(it) } ?: return
                 val approved = withTimeoutOrNull(45_000L) { decisionDeferred.await() } == true
                 val (verified, ackOrReject) = authServer.verifyAndAckPairCommit(pending, commitEnv, approved)
-                if (verified) {
-                    onPairingCommitted(
+                val finalResponse = if (verified) {
+                    if (onPairingCommitted(
                         pending.mobileIdentityId,
                         pending.mobileDisplayName,
                         pending.material.masterPairKey.copyOf()
-                    )
+                    )) ackOrReject else authServer.rejectPairCommitForStorageFailure(commitEnv)
+                } else {
+                    ackOrReject
                 }
-                writeFrame(output, ackOrReject.encode())
+                writeFrame(output, finalResponse.encode())
                 return
             }
 
@@ -399,6 +402,15 @@ class LanMobileFallbackClient(
                 out.write(confirmBytes)
                 out.flush()
 
+                val localSyncAcked = AtomicBoolean(false)
+                val peerSyncApplied = AtomicBoolean(false)
+                val metadataSyncStarted = AtomicBoolean(false)
+                val bothMetadataSyncDone = CompletableDeferred<Boolean>()
+                fun completeMetadataSyncIfReady() {
+                    if (localSyncAcked.get() && peerSyncApplied.get()) {
+                        bothMetadataSyncDone.complete(true)
+                    }
+                }
                 val channel = ReliableEncryptedChannel(
                     role = SessionRole.MOBILE,
                     sessionKeys = outcome.freshSessionKeys,
@@ -412,8 +424,13 @@ class LanMobileFallbackClient(
                     },
                     ackTimeoutMs = 3_000L,
                     maxRetries = 3,
-                    onControlOrMetadataReceived = { _, plaintext ->
-                        onPeerMetadata(outcome.peerIdentityId, PeerMetadataPayload.decode(plaintext))
+                    onControlOrMetadataReceived = { type, plaintext ->
+                        val status = onPeerMetadata(outcome.peerIdentityId, PeerMetadataPayload.decode(plaintext))
+                        if (type == MessageType.PEER_METADATA_SYNC && status == AckPayload.STATUS_OK) {
+                            peerSyncApplied.set(true)
+                            completeMetadataSyncIfReady()
+                        }
+                        status
                     }
                 )
                 val metadataWaiters = ConcurrentHashMap<Int, CompletableDeferred<Int>>()
@@ -462,12 +479,19 @@ class LanMobileFallbackClient(
                         if (caps != null && (caps and PeerCapabilities.CAP_PEER_METADATA_V1) != 0) {
                             val profile = localMetadataProvider?.invoke()
                             if (profile != null) {
-                                channel.sendPeerMetadataSync(
+                                metadataSyncStarted.set(true)
+                                val syncResult = channel.sendPeerMetadataSync(
                                     PeerMetadataPayload(
                                         profile.displayName, profile.nameRevision, profile.updatedAtEpochMs,
                                         profile.capabilitiesMask
                                     )
                                 )
+                                if (syncResult is SendResult.Acked &&
+                                    syncResult.ack.statusCode == AckPayload.STATUS_OK
+                                ) {
+                                    localSyncAcked.set(true)
+                                    completeMetadataSyncIfReady()
+                                }
                             }
                             return@launch
                         }
@@ -475,7 +499,10 @@ class LanMobileFallbackClient(
                     }
                 }
                 val result = channel.sendShareLink(payload)
-                withTimeoutOrNull(1_500L) { probeJob.join() }
+                withTimeoutOrNull(2_500L) {
+                    probeJob.join()
+                    if (metadataSyncStarted.get()) bothMetadataSyncDone.await()
+                }
                 probeJob.cancel()
                 readerJob.cancel()
                 result

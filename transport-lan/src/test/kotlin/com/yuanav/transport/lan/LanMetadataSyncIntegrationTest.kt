@@ -49,6 +49,7 @@ class LanMetadataSyncIntegrationTest {
             },
             onPairingCommitted = { peerId, peerName, key ->
                 savedCredentials[peerId] = TrustedPeerCredential(peerId, peerName, key)
+                true
             }
         )
         val port = server.start()

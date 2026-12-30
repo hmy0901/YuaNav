@@ -152,7 +152,24 @@ private class SharedPreferencesDisplayProfilePersistence(
             .putLong("updated_at_epoch_ms", profile.updatedAtEpochMs)
             .putInt("schema_version", LocalDisplayProfile.SCHEMA_VERSION)
             .commit()
-        if (committed) confirmedProfiles[prefsName] = ConfirmedProfile(profile)
+        if (committed) {
+            confirmedProfiles[prefsName] = ConfirmedProfile(profile)
+        } else {
+            val prior = confirmedProfiles[prefsName]?.profile
+            val rollback = prefs.edit()
+            if (prior == null) {
+                rollback.remove("display_name")
+                    .remove("name_revision")
+                    .remove("updated_at_epoch_ms")
+                    .remove("schema_version")
+            } else {
+                rollback.putString("display_name", prior.displayName)
+                    .putLong("name_revision", prior.nameRevision)
+                    .putLong("updated_at_epoch_ms", prior.updatedAtEpochMs)
+                    .putInt("schema_version", prior.schemaVersion)
+            }
+            rollback.apply()
+        }
         committed
     }
 

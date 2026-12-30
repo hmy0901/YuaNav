@@ -36,10 +36,11 @@ class DisplayNameAndPeerMetadataTest {
             "a\nb", "a\u0000b", "a\u0085b", "a\u2028b", "a\u202Eb",
             "a\u2066b", "a\u200Eb", "a\u061Cb", "a\u200Bb", "a\uFEFFb",
             "a\u200Cb", "a\u2060b", "a\u180Eb", "a\u00ADb", "a\u200Db",
-            "\nName", "Name\t", "\u034FName", "\uFE0F"
+            "a\u2063b", "\nName", "Name\t", "\u034FName", "\uFE0F"
         ).forEach { assertFails(it) { DisplayNameRules.normalizeAndValidate(it) } }
         assertEquals("👩‍🚀", DisplayNameRules.normalizeAndValidate("👩‍🚀"))
         assertEquals("⬛", DisplayNameRules.normalizeAndValidate("\u2B1B"))
+        assertEquals("⬜", DisplayNameRules.normalizeAndValidate("\u2B1C"))
         assertFails { DisplayNameRules.decodeUtf8(byteArrayOf(0xC3.toByte(), 0x28)) }
     }
 

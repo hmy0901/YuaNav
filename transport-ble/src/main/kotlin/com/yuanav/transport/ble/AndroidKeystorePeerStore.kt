@@ -91,6 +91,8 @@ class AndroidKeystorePeerStore(
             synchronized(storeLock) {
                 if (prefs.edit().putBoolean(KEY_AUTO_SEND, value).commit()) {
                     confirmedValues[KEY_AUTO_SEND] = value
+                } else {
+                    restoreConfirmedValues(KEY_AUTO_SEND)
                 }
             }
         }
@@ -100,7 +102,11 @@ class AndroidKeystorePeerStore(
         private set(value) {
             synchronized(storeLock) {
                 val editor = prefs.edit().putString(KEY_DEFAULT_PEER_ID, value)
-                if (editor.commit()) confirmedValues[KEY_DEFAULT_PEER_ID] = value
+                if (editor.commit()) {
+                    confirmedValues[KEY_DEFAULT_PEER_ID] = value
+                } else {
+                    restoreConfirmedValues(KEY_DEFAULT_PEER_ID)
+                }
             }
         }
 
@@ -148,6 +154,13 @@ class AndroidKeystorePeerStore(
             if (committed) {
                 confirmedValues[peerPrefKey(record.peerIdentityId)] = entry
                 if (updateDefault) confirmedValues[KEY_DEFAULT_PEER_ID] = record.peerIdentityId
+            } else {
+                val changedKeys = if (updateDefault) {
+                    arrayOf(peerPrefKey(record.peerIdentityId), KEY_DEFAULT_PEER_ID)
+                } else {
+                    arrayOf(peerPrefKey(record.peerIdentityId))
+                }
+                restoreConfirmedValues(*changedKeys)
             }
             committed
         }
@@ -196,10 +209,14 @@ class AndroidKeystorePeerStore(
 
     @Synchronized
     fun setDefaultPeer(peerIdentityId: String): Boolean {
-        if (findByIdentityId(peerIdentityId) == null) return false
         return synchronized(storeLock) {
+            if (findByIdentityId(peerIdentityId) == null) return@synchronized false
             val committed = prefs.edit().putString(KEY_DEFAULT_PEER_ID, peerIdentityId).commit()
-            if (committed) confirmedValues[KEY_DEFAULT_PEER_ID] = peerIdentityId
+            if (committed) {
+                confirmedValues[KEY_DEFAULT_PEER_ID] = peerIdentityId
+            } else {
+                restoreConfirmedValues(KEY_DEFAULT_PEER_ID)
+            }
             committed
         }
     }
@@ -215,7 +232,11 @@ class AndroidKeystorePeerStore(
             replacement[3] = encodeB64(newAddress.toByteArray())
             replacement[6] = connectedAtMs.toString()
             val encoded = replacement.joinToString("|")
-            if (prefs.edit().putString(key, encoded).commit()) confirmedValues[key] = encoded
+            if (prefs.edit().putString(key, encoded).commit()) {
+                confirmedValues[key] = encoded
+            } else {
+                restoreConfirmedValues(key)
+            }
         }
     }
 
@@ -266,6 +287,7 @@ class AndroidKeystorePeerStore(
                 confirmedValues[sidecarKey] = sidecar
                 AckPayload.STATUS_OK
             } else {
+                restoreConfirmedValues(key, sidecarKey)
                 AckPayload.STATUS_BAD_FORMAT
             }
         }
@@ -284,6 +306,13 @@ class AndroidKeystorePeerStore(
                 confirmedValues.remove(peerKey)
                 confirmedValues.remove(metadataKey)
                 if (removeDefault) confirmedValues.remove(KEY_DEFAULT_PEER_ID)
+            } else {
+                val changedKeys = if (removeDefault) {
+                    arrayOf(peerKey, metadataKey, KEY_DEFAULT_PEER_ID)
+                } else {
+                    arrayOf(peerKey, metadataKey)
+                }
+                restoreConfirmedValues(*changedKeys)
             }
             ok
         }
@@ -342,6 +371,23 @@ class AndroidKeystorePeerStore(
 
     private fun peerPrefKey(peerIdentityId: String): String = "$PEER_KEY_PREFIX$peerIdentityId"
     private fun peerMetadataKey(peerIdentityId: String): String = "$PEER_METADATA_PREFIX$peerIdentityId"
+    private fun restoreConfirmedValues(vararg keys: String) {
+        val editor = prefs.edit()
+        keys.forEach { key ->
+            when (val value = confirmedValues[key]) {
+                null -> editor.remove(key)
+                is String -> editor.putString(key, value)
+                is Boolean -> editor.putBoolean(key, value)
+                is Int -> editor.putInt(key, value)
+                is Long -> editor.putLong(key, value)
+                is Float -> editor.putFloat(key, value)
+                is Set<*> -> editor.putStringSet(key, value.filterIsInstance<String>().toMutableSet())
+                else -> editor.remove(key)
+            }
+        }
+        editor.apply()
+    }
+
     private fun parseMetadata(peerIdentityId: String): Triple<Long, Long, Int>? {
         return try {
             val fields = (confirmedValues[peerMetadataKey(peerIdentityId)] as? String)?.split("|") ?: return null

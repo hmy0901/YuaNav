@@ -344,6 +344,13 @@ class HeadunitPairingAndAuthServer(
         return true to ackEnv
     }
 
+    fun rejectPairCommitForStorageFailure(commitEnvelope: WireEnvelope): WireEnvelope =
+        buildRejectEnvelope(
+            commitEnvelope.messageId,
+            AuthRejectedPayload.REASON_STORAGE_FAILURE,
+            "無法保存永久配對信任，請稍後重試"
+        )
+
     /**
      * Validates incoming silent reconnect request against persistent trusted peers.
      * Strictly fail-closed for unknown peers or invalid HMAC proofs.

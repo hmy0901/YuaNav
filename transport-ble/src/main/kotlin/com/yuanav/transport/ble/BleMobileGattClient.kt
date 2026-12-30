@@ -119,13 +119,9 @@ class BleMobileGattClient(
     @Volatile
     private var rxChar: BluetoothGattCharacteristic? = null
     @Volatile
-    private var infoChar: BluetoothGattCharacteristic? = null
-    @Volatile
     private var usableMtu: Int = ProtocolConstants.MIN_BLE_ATT_PAYLOAD_BYTES
     @Volatile
     private var connectedReadyDeferred: CompletableDeferred<Boolean>? = null
-    @Volatile
-    private var infoReadPendingGeneration: Long? = null
     @Volatile
     private var mtuSettledDeferred: CompletableDeferred<Int>? = null
     @Volatile
@@ -147,9 +143,6 @@ class BleMobileGattClient(
 
     @Volatile
     private var metadataSession: MetadataSession? = null
-    @Volatile
-    var pendingCharInfoHint: CharInfoReadHint? = null
-        private set
     @Volatile
     private var controlReassembler: ChunkReassembler = ChunkReassembler()
     private val transferSeq = AtomicInteger(1)
@@ -504,14 +497,12 @@ class BleMobileGattClient(
         activeGatt = null
         activePeerIdentityId = null
         rxChar = null
-        infoChar = null
         activeChannel = null
         metadataSession?.let { session ->
             session.negotiationJob?.cancel()
             session.probeWaiters.values.forEach { it.cancel() }
         }
         metadataSession = null
-        pendingCharInfoHint = null
         controlReassembler = ChunkReassembler()
 
         connectedReadyDeferred?.complete(false)
@@ -700,7 +691,6 @@ class BleMobileGattClient(
             }
             val svc = gatt.getService(BleProtocolUuids.SERVICE_UUID)
             rxChar = svc?.getCharacteristic(BleProtocolUuids.CHAR_RX_WRITE_UUID)
-            infoChar = svc?.getCharacteristic(BleProtocolUuids.CHAR_INFO_READ_UUID)
             val tx = svc?.getCharacteristic(BleProtocolUuids.CHAR_TX_NOTIFY_UUID)
             if (rxChar == null || tx == null) {
                 connectedReadyDeferred?.complete(false)
@@ -722,14 +712,14 @@ class BleMobileGattClient(
                     connectedReadyDeferred?.complete(false)
                 }
             } else {
-                finishSubscriptionSetup(gatt, generation)
+                connectedReadyDeferred?.complete(true)
             }
         }
 
         override fun onDescriptorWrite(gatt: BluetoothGatt, descriptor: BluetoothGattDescriptor, status: Int) {
             if (isStale(gatt)) return
             if (status == BluetoothGatt.GATT_SUCCESS) {
-                finishSubscriptionSetup(gatt, generation)
+                connectedReadyDeferred?.complete(true)
             } else {
                 connectedReadyDeferred?.complete(false)
             }
@@ -742,68 +732,6 @@ class BleMobileGattClient(
         ) {
             if (isStale(gatt)) return
             writeDoneDeferred?.complete(status)
-        }
-
-        @Deprecated("Deprecated in API 33")
-        @Suppress("DEPRECATION")
-        override fun onCharacteristicRead(
-            gatt: BluetoothGatt,
-            characteristic: BluetoothGattCharacteristic,
-            status: Int
-        ) {
-            if (isStale(gatt) || characteristic.uuid != BleProtocolUuids.CHAR_INFO_READ_UUID) return
-            if (status == BluetoothGatt.GATT_SUCCESS) {
-                characteristic.value?.copyOf()?.let(::recordCharInfoHint)
-            }
-            completeInfoReadSetup(gatt, generation)
-        }
-
-        override fun onCharacteristicRead(
-            gatt: BluetoothGatt,
-            characteristic: BluetoothGattCharacteristic,
-            value: ByteArray,
-            status: Int
-        ) {
-            if (isStale(gatt) || characteristic.uuid != BleProtocolUuids.CHAR_INFO_READ_UUID) return
-            if (status == BluetoothGatt.GATT_SUCCESS) recordCharInfoHint(value.copyOf())
-            completeInfoReadSetup(gatt, generation)
-        }
-
-        @SuppressLint("MissingPermission")
-        private fun finishSubscriptionSetup(gatt: BluetoothGatt, generation: Long) {
-            if (gattGeneration.get() != generation || activeGatt !== gatt) return
-            val info = infoChar
-            if (info == null) {
-                connectedReadyDeferred?.complete(true)
-                return
-            }
-            infoReadPendingGeneration = generation
-            val started = try {
-                gatt.readCharacteristic(info)
-            } catch (_: Exception) {
-                false
-            }
-            if (!started) {
-                completeInfoReadSetup(gatt, generation)
-                return
-            }
-            scope.launch {
-                delay(500L)
-                if (gattGeneration.get() == generation && activeGatt === gatt &&
-                    infoReadPendingGeneration == generation
-                ) {
-                    infoReadPendingGeneration = null
-                    connectedReadyDeferred?.complete(true)
-                }
-            }
-        }
-
-        private fun completeInfoReadSetup(gatt: BluetoothGatt, generation: Long) {
-            if (gattGeneration.get() != generation || activeGatt !== gatt ||
-                infoReadPendingGeneration != generation
-            ) return
-            infoReadPendingGeneration = null
-            connectedReadyDeferred?.complete(true)
         }
 
         override fun onCharacteristicChanged(
@@ -874,12 +802,6 @@ class BleMobileGattClient(
             } catch (_: Exception) {
                 // Unknown message types and malformed notifications must not escape the callback.
             }
-        }
-    }
-
-    private fun recordCharInfoHint(bytes: ByteArray) {
-        if (bytes.size <= CharInfoReadCodec.MAX_BYTES) {
-            pendingCharInfoHint = CharInfoReadCodec.decode(bytes)
         }
     }
 

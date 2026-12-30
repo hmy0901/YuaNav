@@ -158,6 +158,7 @@ object DisplayNameRules {
             cp in 0x202A..0x202E || cp in 0x2066..0x2069 ||
             cp in 0x200E..0x200F || cp == 0x061C ||
             cp == 0x200B || cp == 0x200C || cp == 0x2060 ||
+            cp == 0x2063 ||
             cp == 0xFEFF || cp == 0x180E || cp == 0x00AD ||
                 cp == 0xFFFD || cp == 0x034F ||
             (cp in 0xFDD0..0xFDEF) || (cp and 0xFFFF == 0xFFFE) ||
@@ -183,7 +184,7 @@ object DisplayNameRules {
         cp in 0x1F000..0x1FAFF || cp in 0x2600..0x27BF ||
             cp == 0x00A9 || cp == 0x00AE || cp == 0x203C || cp == 0x2049 ||
             cp == 0x2122 || cp == 0x2139 || cp == 0x3030 || cp == 0x303D ||
-            cp == 0x2B1B || cp == 0x3297 || cp == 0x3299
+            cp == 0x2B1B || cp == 0x2B1C || cp == 0x3297 || cp == 0x3299
 
     private fun requireWellFormedUtf16(value: String) {
         var index = 0
