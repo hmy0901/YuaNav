@@ -606,10 +606,6 @@ class BleHeadunitGattServer(
                 onStateChanged("已自動靜默驗證已配對裝置（免 SAS，全新加密會話）")
             }
             is SessionAuthOutcome.Rejected -> {
-                activeChannels.remove(addr)?.let { active ->
-                    active.negotiationJob?.cancel()
-                    active.probeWaiters.values.forEach { it.cancel() }
-                }
                 onStateChanged("雙向驗證失敗：${outcome.detail}")
             }
         }
