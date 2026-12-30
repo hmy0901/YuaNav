@@ -271,7 +271,15 @@
     <string name="a11y_consent_title">开启可选无障碍被动读取前的明确告知</string>
     <string name="a11y_consent_body">用途：在原版 Google Maps 导航时，补充读取界面上的“接着转弯”、当前道路或用户停车手动展开的路线步骤。\n\n范围与承诺：\n• 仅限定 com.google.android.apps.maps 导航窗口\n• 严格被动只读，绝不点击、滚动、抢焦点或更改路线\n• 不上传、不长期存储任何行程或个人数据\n• 本服务声明 isAccessibilityTool=false（非无障碍辅具，供侧载／自用选配）；随时可撤回并自动退回通知来源。\n\n是否同意启用并前往系统无障碍设置？</string>
     <string name="btn_a11y_consent_agree">同意并前往设置</string>
-    <string name="pref_multi_maneuvers">空间与真实来源允许时显示第 2–3 个路口</string>
+    <string name="pref_multi_maneuvers">右侧面板转弯显示上限（自动／1／2／3）</string>
+    <string name="turn_limit_auto">自动（依空间与真实数据动态显示 1–3 个）</string>
+    <string name="turn_limit_1">最多 1 个路口（仅下一个转弯）</string>
+    <string name="turn_limit_2">最多 2 个路口（上限 2 个）</string>
+    <string name="turn_limit_3">最多 3 个路口（上限 3 个）</string>
+    <string name="turn_limit_auto_short">自动（1–3）</string>
+    <string name="turn_limit_1_short">上限 1 个</string>
+    <string name="turn_limit_2_short">上限 2 个</string>
+    <string name="turn_limit_3_short">上限 3 个</string>
     <string name="pref_ocr_experimental">本地离线 OCR 实验研究（默认关闭）</string>
     <string name="pref_ocr_experimental_status">默认停用（Android 14–17 MediaProjection 须每次手动授权，不作主流程）</string>
     <string name="ocr_disclosure_title">本地 OCR 实验研究与平台限制</string>

@@ -171,11 +171,13 @@ sealed class GpsStatus {
     data class Weak(val accuracyMeters: Float) : GpsStatus()
     data object Lost : GpsStatus()
     data object Simulated : GpsStatus()
+    data object Unknown : GpsStatus()
 }
 
 enum class NetworkStatus {
     ONLINE,
-    OFFLINE
+    OFFLINE,
+    UNKNOWN
 }
 
 enum class RoutingState {

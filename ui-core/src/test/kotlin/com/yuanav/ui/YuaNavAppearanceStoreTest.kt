@@ -34,6 +34,7 @@ class YuaNavAppearanceStoreTest {
         assertFalse(store.accessibilitySourceEnabled)
         assertFalse(store.localOcrExperimentalEnabled)
         assertTrue(store.showUpToThreeManeuvers)
+        assertEquals(FollowTurnDisplayLimit.AUTO, store.followTurnDisplayLimit)
 
         assertEquals(AppLanguageOption.FOLLOW_SYSTEM, store.language)
         assertEquals(AppThemeOption.FOLLOW_SYSTEM, store.theme)
@@ -143,5 +144,45 @@ class YuaNavAppearanceStoreTest {
         assertFalse(secondRun.ranMigration)
         assertFalse(secondRun.migratedFromAaDefaultToMaps)
         assertEquals("AA_SELF_MODE", YuaNavAppearanceStore(ctx, prefsName).defaultNavigationModeName)
+    }
+
+    @Test
+    fun followTurnDisplayLimitMigratesLegacyBooleanHandlesCorruptionAndResetsToAuto() {
+        val ctx = ApplicationProvider.getApplicationContext<android.content.Context>()
+
+        // 1. Legacy showUpToThreeManeuvers=false migrates seamlessly to ONE
+        val legacyFalsePrefs = "test_turn_limit_legacy_false"
+        ctx.getSharedPreferences(legacyFalsePrefs, android.content.Context.MODE_PRIVATE).edit()
+            .putBoolean("pref_show_multi_maneuvers", false)
+            .commit()
+        val storeFalse = YuaNavAppearanceStore(ctx, legacyFalsePrefs)
+        assertEquals(FollowTurnDisplayLimit.ONE, storeFalse.followTurnDisplayLimit)
+        assertFalse(storeFalse.showUpToThreeManeuvers)
+
+        // 2. Legacy showUpToThreeManeuvers=true migrates seamlessly to AUTO
+        val legacyTruePrefs = "test_turn_limit_legacy_true"
+        ctx.getSharedPreferences(legacyTruePrefs, android.content.Context.MODE_PRIVATE).edit()
+            .putBoolean("pref_show_multi_maneuvers", true)
+            .commit()
+        val storeTrue = YuaNavAppearanceStore(ctx, legacyTruePrefs)
+        assertEquals(FollowTurnDisplayLimit.AUTO, storeTrue.followTurnDisplayLimit)
+        assertTrue(storeTrue.showUpToThreeManeuvers)
+
+        // 3. Persist TWO and THREE explicitly and reload
+        storeTrue.followTurnDisplayLimit = FollowTurnDisplayLimit.TWO
+        assertEquals(FollowTurnDisplayLimit.TWO, YuaNavAppearanceStore(ctx, legacyTruePrefs).followTurnDisplayLimit)
+        storeTrue.followTurnDisplayLimit = FollowTurnDisplayLimit.THREE
+        assertEquals(FollowTurnDisplayLimit.THREE, YuaNavAppearanceStore(ctx, legacyTruePrefs).followTurnDisplayLimit)
+
+        // 4. Corrupted preference value safely falls back to AUTO
+        ctx.getSharedPreferences(legacyTruePrefs, android.content.Context.MODE_PRIVATE).edit()
+            .putString("pref_follow_turn_display_limit", "CORRUPTED_VALUE_99")
+            .commit()
+        assertEquals(FollowTurnDisplayLimit.AUTO, YuaNavAppearanceStore(ctx, legacyTruePrefs).followTurnDisplayLimit)
+
+        // 5. Reset restores AUTO explicitly
+        storeTrue.followTurnDisplayLimit = FollowTurnDisplayLimit.ONE
+        storeTrue.resetToDefaults()
+        assertEquals(FollowTurnDisplayLimit.AUTO, YuaNavAppearanceStore(ctx, legacyTruePrefs).followTurnDisplayLimit)
     }
 }

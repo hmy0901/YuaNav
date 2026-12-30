@@ -30,6 +30,7 @@ import com.yuanav.transport.ble.LocalDeviceIdentityStore
 import com.yuanav.transport.lan.LanFallbackInfo
 import com.yuanav.ui.AppLanguageOption
 import com.yuanav.ui.AppThemeOption
+import com.yuanav.ui.FollowTurnDisplayLimit
 import com.yuanav.ui.HeadunitLayoutOption
 import com.yuanav.ui.UiFontScaleOption
 import com.yuanav.ui.YuaNavAppearanceStore
@@ -175,8 +176,7 @@ class HeadunitSettingsActivity : AppCompatActivity() {
         }
         findViewById<View>(R.id.rowHuA11ySource).setOnClickListener { handleAccessibilitySourceClick() }
         findViewById<View>(R.id.rowHuMultiManeuvers).setOnClickListener {
-            appearanceStore.showUpToThreeManeuvers = !appearanceStore.showUpToThreeManeuvers
-            refreshSummaries()
+            pickFollowTurnDisplayLimit()
         }
         findViewById<View>(R.id.rowHuOcrExperimental).setOnClickListener {
             AlertDialog.Builder(this)
@@ -366,7 +366,12 @@ class HeadunitSettingsActivity : AppCompatActivity() {
                 "${getString(R.string.toggle_on)} (System Accessibility toggle pending)"
             else -> getString(R.string.env_a11y_off)
         }
-        tvHuMultiManeuversValue.text = if (appearanceStore.showUpToThreeManeuvers) onText else offText
+        tvHuMultiManeuversValue.text = when (appearanceStore.followTurnDisplayLimit) {
+            FollowTurnDisplayLimit.AUTO -> getString(R.string.turn_limit_auto_short)
+            FollowTurnDisplayLimit.ONE -> getString(R.string.turn_limit_1_short)
+            FollowTurnDisplayLimit.TWO -> getString(R.string.turn_limit_2_short)
+            FollowTurnDisplayLimit.THREE -> getString(R.string.turn_limit_3_short)
+        }
 
         val pres = NavigationCoordinator.AaLaunchPresentation.fromName(appearanceStore.aaLaunchPresentationName)
         tvHuAaPresentationValue.text = when (pres) {
@@ -596,6 +601,31 @@ class HeadunitSettingsActivity : AppCompatActivity() {
                     if (ok) "Sent AA Night Mode: ${modes[which].label}" else "Failed to send AA Night Mode",
                     Toast.LENGTH_SHORT
                 ).show()
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+    }
+
+    private fun pickFollowTurnDisplayLimit() {
+        val vals = listOf(
+            FollowTurnDisplayLimit.AUTO,
+            FollowTurnDisplayLimit.ONE,
+            FollowTurnDisplayLimit.TWO,
+            FollowTurnDisplayLimit.THREE
+        )
+        val labels = arrayOf(
+            getString(R.string.turn_limit_auto),
+            getString(R.string.turn_limit_1),
+            getString(R.string.turn_limit_2),
+            getString(R.string.turn_limit_3)
+        )
+        val idx = vals.indexOf(appearanceStore.followTurnDisplayLimit).coerceAtLeast(0)
+        AlertDialog.Builder(this)
+            .setTitle(R.string.pref_multi_maneuvers)
+            .setSingleChoiceItems(labels, idx) { d, w ->
+                appearanceStore.followTurnDisplayLimit = vals[w]
+                refreshSummaries()
+                d.dismiss()
             }
             .setNegativeButton(android.R.string.cancel, null)
             .show()

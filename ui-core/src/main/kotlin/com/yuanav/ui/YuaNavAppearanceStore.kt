@@ -62,6 +62,25 @@ enum class HeadunitLayoutOption(val mapWeightPercent: Float, val label: String) 
     }
 }
 
+/**
+ * Maximum upcoming maneuvers displayed in the right-side adaptive guidance panel (T03).
+ * - [AUTO]: dynamically adapts up to 3 maneuvers based on authentic data and window budget.
+ * - [ONE]: strictly shows 1st maneuver only (2nd & 3rd hidden).
+ * - [TWO]: caps display at up to 2 maneuvers (3rd hidden).
+ * - [THREE]: caps display at up to 3 maneuvers while still honoring data authenticity & height budget.
+ */
+enum class FollowTurnDisplayLimit(val maxManeuvers: Int) {
+    AUTO(3),
+    ONE(1),
+    TWO(2),
+    THREE(3);
+
+    companion object {
+        fun fromName(name: String?): FollowTurnDisplayLimit =
+            entries.firstOrNull { it.name == name } ?: AUTO
+    }
+}
+
 data class Alpha6MigrationResult(
     val ranMigration: Boolean,
     val migratedFromAaDefaultToMaps: Boolean,
@@ -271,10 +290,26 @@ class YuaNavAppearanceStore(
             prefs.edit().putBoolean(KEY_LOCAL_OCR_EXPERIMENTAL, value).commit()
         }
 
-    var showUpToThreeManeuvers: Boolean
-        get() = prefs.getBoolean(KEY_SHOW_MULTI_MANEUVERS, true)
+    var followTurnDisplayLimit: FollowTurnDisplayLimit
+        get() {
+            if (prefs.contains(KEY_FOLLOW_TURN_DISPLAY_LIMIT)) {
+                return FollowTurnDisplayLimit.fromName(prefs.getString(KEY_FOLLOW_TURN_DISPLAY_LIMIT, null))
+            }
+            // Seamless migration from legacy boolean `showUpToThreeManeuvers`: false -> ONE, true/missing -> AUTO
+            val legacyEnabled = prefs.getBoolean(KEY_SHOW_MULTI_MANEUVERS, true)
+            return if (!legacyEnabled) FollowTurnDisplayLimit.ONE else FollowTurnDisplayLimit.AUTO
+        }
         set(value) {
-            prefs.edit().putBoolean(KEY_SHOW_MULTI_MANEUVERS, value).commit()
+            prefs.edit()
+                .putString(KEY_FOLLOW_TURN_DISPLAY_LIMIT, value.name)
+                .putBoolean(KEY_SHOW_MULTI_MANEUVERS, value != FollowTurnDisplayLimit.ONE)
+                .commit()
+        }
+
+    var showUpToThreeManeuvers: Boolean
+        get() = followTurnDisplayLimit != FollowTurnDisplayLimit.ONE
+        set(value) {
+            followTurnDisplayLimit = if (value) FollowTurnDisplayLimit.AUTO else FollowTurnDisplayLimit.ONE
         }
 
     fun applyThemeAndLocale(applyLocaleNow: Boolean = true) {
@@ -332,6 +367,7 @@ class YuaNavAppearanceStore(
             .putBoolean(KEY_A11Y_SOURCE_CONSENTED, false)
             .putBoolean(KEY_A11Y_SOURCE_ENABLED, false)
             .putBoolean(KEY_LOCAL_OCR_EXPERIMENTAL, false)
+            .putString(KEY_FOLLOW_TURN_DISPLAY_LIMIT, FollowTurnDisplayLimit.AUTO.name)
             .putBoolean(KEY_SHOW_MULTI_MANEUVERS, true)
             .commit()
         applyThemeAndLocale(applyLocaleNow = true)
@@ -373,6 +409,7 @@ class YuaNavAppearanceStore(
         private const val KEY_A11Y_SOURCE_CONSENTED = "pref_a11y_source_consented"
         private const val KEY_A11Y_SOURCE_ENABLED = "pref_a11y_source_enabled"
         private const val KEY_LOCAL_OCR_EXPERIMENTAL = "pref_local_ocr_experimental"
+        private const val KEY_FOLLOW_TURN_DISPLAY_LIMIT = "pref_follow_turn_display_limit"
         private const val KEY_SHOW_MULTI_MANEUVERS = "pref_show_multi_maneuvers"
     }
 }

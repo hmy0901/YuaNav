@@ -203,17 +203,9 @@ object OpenHeadunitNavContract {
             remSec == null &&
             etaStr == null
 
-        val combinedText = listOfNotNull(action, road).joinToString(" ")
-        val explicitArrived = maneuver == ManeuverType.ARRIVE && (
-            combinedText.contains("您已抵達") ||
-                combinedText.contains("已抵達目的地") ||
-                combinedText.contains("已到达目的地") ||
-                combinedText.contains("You have arrived", ignoreCase = true) ||
-                combinedText.contains("Arrived at", ignoreCase = true)
-            )
-        val rerouting = combinedText.contains("重新規劃") ||
-            combinedText.contains("重新计算") ||
-            combinedText.contains("Rerouting", ignoreCase = true)
+        val explicitArrived = maneuver == ManeuverType.ARRIVE &&
+            GoogleMapsNotificationParser.isExplicitArrivalText(action, road, null)
+        val rerouting = GoogleMapsNotificationParser.isReroutingText(action, road, null)
 
         return StructuredAaTelemetry(
             maneuver = maneuver,
@@ -239,7 +231,10 @@ object OpenHeadunitNavContract {
         telemetry: StructuredAaTelemetry,
         nowEpochMs: Long = System.currentTimeMillis(),
         staleTimeoutMs: Long = DEFAULT_STALE_TIMEOUT_MS
-    ): Boolean = telemetry.isStopSignal || (nowEpochMs - telemetry.receivedAtEpochMs) > staleTimeoutMs
+    ): Boolean {
+        val elapsed = nowEpochMs - telemetry.receivedAtEpochMs
+        return telemetry.isStopSignal || elapsed < 0L || elapsed > staleTimeoutMs
+    }
 
     fun toSnapshot(
         telemetry: StructuredAaTelemetry,
@@ -260,13 +255,13 @@ object OpenHeadunitNavContract {
             dataMode = DataMode.ANDROID_AUTO_SELF_MODE_BRIDGE,
             providerDisplayName = "AA Self-Mode 橋接（Channel 10 結構化導航事件）",
             isSimulated = false,
-            routingState = if (telemetry.maneuver == ManeuverType.ARRIVE && (telemetry.distanceMeters ?: 99) <= 20) {
-                RoutingState.ARRIVED
-            } else {
-                RoutingState.ACTIVE
+            routingState = when {
+                telemetry.isExplicitArrivedText -> RoutingState.ARRIVED
+                telemetry.isReroutingText -> RoutingState.OFF_ROUTE_REROUTING
+                else -> RoutingState.ACTIVE
             },
-            gpsStatus = GpsStatus.Locked(10f),
-            networkStatus = NetworkStatus.ONLINE,
+            gpsStatus = GpsStatus.Unknown,
+            networkStatus = NetworkStatus.UNKNOWN,
             topologyQuality = TopologyQuality.UNAVAILABLE,
             currentRoadName = telemetry.currentRoad,
             nextTurn = TurnGuidance(

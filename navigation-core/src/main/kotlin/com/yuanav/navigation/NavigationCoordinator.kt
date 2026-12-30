@@ -5,27 +5,22 @@
 package com.yuanav.navigation
 
 /**
- * Centralized, deterministic Navigation Lifecycle State Machine for YuaNav Headunit (v0.1.0-alpha.6).
+ * Centralized, deterministic Navigation Lifecycle State Machine for YuaNav Headunit (v0.1.0-alpha.7).
  *
- * Maps-First Pivot:
- * - Default navigation mode for fresh installs and migrated alpha.5 upgrades is [DefaultNavMode.GOOGLE_MAPS_NATIVE]
- *   with split-screen adjacent presentation (Google Maps left + YuaNav large-text 1-3 turn panel right).
- * - Zero Open Headunit / Android Auto / DHU dependency on the native Google Maps path!
- * - AA Self-Mode is strictly retained as an optional experimental mode (disabled by default).
- *
- * State Machine (Section 7):
- * `IDLE -> RECEIVED -> RESOLVING -> LAUNCHING -> NAVIGATING <-> REROUTING / INTERRUPTED -> ARRIVED -> RETURNING -> IDLE`
- * plus explicit terminal/error states `CANCELLED`, `ENDED_WITHOUT_CONFIRMED_ARRIVAL`, `ERROR`.
- *
- * Safety Guarantees:
- * - Idempotent `messageId` deduplication + monotonic `sessionGeneration` isolation
- * - NEVER maps notification removal, GPS proximity, zero speed, reroute, disconnect, or app kill alone to `ARRIVED`
- * - NEVER loops launching when Maps is missing, network/GPS is unavailable, or OS BAL rejects launch
- * - Cancels return-home countdown immediately if navigation resumes or a newer destination arrives
- * - Separates manual cancel from arrival; NEVER force-stops Google Maps or AA
+ * Maps-First Architecture & Safety Guarantees:
+ * - Default navigation mode is [DefaultNavMode.GOOGLE_MAPS_NATIVE] with split-screen adjacent presentation.
+ * - Idempotent `messageId` deduplication + monotonic `sessionGeneration` and `pendingReplacementShareId`
+ *   isolation so interleaved destination shares can NEVER overwrite a newer selection.
+ * - Wall-clock `nowMs` is used strictly for share expiration; monotonic `nowMonotonicMs` governs countdown
+ *   deadlines and return windows so wall-clock rollbacks can NEVER corrupt arrival or return timing.
+ * - NEVER maps notification removal, GPS proximity, zero distance/speed, reroute, disconnect, or generic AA
+ *   stop alone to `ARRIVED`.
+ * - Tracks one-time `returnEventId` + `returnDeadlineMonotonicMs` so Activity recreation preserves remaining
+ *   countdown without duplicate returns and stale return notifications can NEVER cancel a newer session B.
  */
 class NavigationCoordinator(
-    private val nowMs: () -> Long = { System.currentTimeMillis() }
+    private val nowMs: () -> Long = { System.currentTimeMillis() },
+    private val nowMonotonicMs: () -> Long = nowMs
 ) {
     enum class State {
         IDLE,
@@ -132,13 +127,25 @@ class NavigationCoordinator(
         val pendingReplacement: DestinationContext?,
         val lastMessageId: String?,
         val lastStatusDetail: String?,
-        val returnCountdownActive: Boolean
+        val returnCountdownActive: Boolean,
+        val returnDeadlineMonotonicMs: Long? = null,
+        val pendingReturnEventId: Long? = null,
+        val pendingReplacementShareId: String? = null
     )
 
     sealed class Action {
-        data class StartResolve(val generation: Long, val share: IncomingShare) : Action()
+        data class StartResolve(
+            val generation: Long,
+            val share: IncomingShare,
+            val shareId: String = share.messageId
+        ) : Action()
         data class PromptModeChooser(val generation: Long, val destination: DestinationContext) : Action()
-        data class PromptReplaceConfirmation(val generation: Long, val current: DestinationContext?, val incoming: DestinationContext) : Action()
+        data class PromptReplaceConfirmation(
+            val generation: Long,
+            val current: DestinationContext?,
+            val incoming: DestinationContext,
+            val shareId: String? = null
+        ) : Action()
         data class LaunchNativeMaps(
             val generation: Long,
             val destination: DestinationContext,
@@ -154,38 +161,56 @@ class NavigationCoordinator(
             val destination: DestinationContext,
             val reason: String
         ) : Action()
-        data class ScheduleReturnHome(val generation: Long, val delayMs: Long, val reason: ReturnReason) : Action()
+        data class ScheduleReturnHome(
+            val generation: Long,
+            val delayMs: Long,
+            val reason: ReturnReason,
+            val returnEventId: Long = 0L,
+            val deadlineMonotonicMs: Long = 0L
+        ) : Action()
         data object CancelScheduledReturnHome : Action()
-        data class ReturnHomeDirectly(val generation: Long, val reason: ReturnReason) : Action()
-        data class PostReturnHomeNotification(val generation: Long, val reason: ReturnReason) : Action()
+        data class ReturnHomeDirectly(
+            val generation: Long,
+            val reason: ReturnReason,
+            val returnEventId: Long = 0L
+        ) : Action()
+        data class PostReturnHomeNotification(
+            val generation: Long,
+            val reason: ReturnReason,
+            val returnEventId: Long = 0L
+        ) : Action()
         data class SurfaceError(val generation: Long, val reason: String, val aaNeedsSetup: Boolean = false) : Action()
         data object ClearSessionTelemetry : Action()
     }
 
     companion object {
         private const val MAX_DEDUP_IDS = 64
-        const val AA_FINAL_DESTINATION_PROXIMITY_METERS = 50
-        const val AA_FINAL_REMAINING_PROXIMITY_METERS = 80
-        const val AA_ARRIVAL_STOP_WINDOW_MS = 15_000L
-        const val MAPS_ARRIVAL_REMOVE_WINDOW_MS = 20_000L
     }
 
     private var state: State = State.IDLE
     private var sessionGeneration: Long = 0L
+    private var nextResolveGeneration: Long = 0L
     private var activeProvider: ActiveProvider = ActiveProvider.NONE
     private var activeDestination: DestinationContext? = null
     private var pendingReplacement: DestinationContext? = null
     private var pendingReplacementShareId: String? = null
+    private var pendingReplacementResolveGeneration: Long = 0L
+    private var activeResolveShareId: String? = null
     private var lastMessageId: String? = null
     private var lastStatusDetail: String? = null
+
+    // One-time return countdown & posted-return-action verification state
+    private var returnEventSeq: Long = 0L
     private var returnCountdownActive: Boolean = false
     private var pendingReturnReason: ReturnReason? = null
+    private var pendingReturnEventId: Long? = null
+    private var returnDeadlineMonotonicMs: Long? = null
+    private var pendingPostedReturnGeneration: Long? = null
+    private var pendingPostedReturnEventId: Long? = null
 
-    // Arrival corroboration guards (reset on every new sessionGeneration)
-    private var lastAaDestinationEventMs: Long = 0L
-    private var aaDestinationProximityConfirmed: Boolean = false
+    // Arrival & health guards (reset on every new sessionGeneration)
     private var aaSessionHealthy: Boolean = false
-    private var lastMapsExplicitArrivalMs: Long = 0L
+    private var arrivalHandledForGeneration: Boolean = false
 
     private val seenMessageIds = ArrayDeque<String>()
 
@@ -197,7 +222,10 @@ class NavigationCoordinator(
         pendingReplacement = pendingReplacement,
         lastMessageId = lastMessageId,
         lastStatusDetail = lastStatusDetail,
-        returnCountdownActive = returnCountdownActive
+        returnCountdownActive = returnCountdownActive,
+        returnDeadlineMonotonicMs = returnDeadlineMonotonicMs,
+        pendingReturnEventId = pendingReturnEventId,
+        pendingReplacementShareId = pendingReplacementShareId
     )
 
     private fun isActiveNavigationState(): Boolean = when (state) {
@@ -206,10 +234,22 @@ class NavigationCoordinator(
     }
 
     private fun resetArrivalTrackers() {
-        lastAaDestinationEventMs = 0L
-        aaDestinationProximityConfirmed = false
         aaSessionHealthy = false
-        lastMapsExplicitArrivalMs = 0L
+        arrivalHandledForGeneration = false
+    }
+
+    private fun clearReturnState() {
+        returnCountdownActive = false
+        pendingReturnReason = null
+        pendingReturnEventId = null
+        returnDeadlineMonotonicMs = null
+        pendingPostedReturnGeneration = null
+        pendingPostedReturnEventId = null
+    }
+
+    private fun allocateNextGeneration(): Long {
+        nextResolveGeneration = maxOf(nextResolveGeneration, sessionGeneration) + 1L
+        return nextResolveGeneration
     }
 
     private fun recordMessageId(id: String): Boolean {
@@ -226,63 +266,103 @@ class NavigationCoordinator(
      * Entry point when BLE / LAN delivers a verified destination link (distinct from transport ACK).
      */
     fun onIncomingBleShare(share: IncomingShare): List<Action> {
-        val now = nowMs()
+        val nowWall = nowMs()
         if (share.isCancelled) return emptyList()
-        if (share.expiresAtEpochMs != null && now > share.expiresAtEpochMs) return emptyList()
+        if (share.expiresAtEpochMs != null && nowWall > share.expiresAtEpochMs) return emptyList()
         if (!recordMessageId(share.messageId)) {
             return emptyList()
         }
 
         val actions = mutableListOf<Action>()
         if (returnCountdownActive) {
-            returnCountdownActive = false
-            pendingReturnReason = null
+            clearReturnState()
             actions.add(Action.CancelScheduledReturnHome)
+        } else {
+            // Invalidate any previously posted return notification so an old notification can't kill the new share
+            pendingPostedReturnGeneration = null
+            pendingPostedReturnEventId = null
         }
 
         lastMessageId = share.messageId
         if (!isActiveNavigationState()) {
-            sessionGeneration++
+            sessionGeneration = allocateNextGeneration()
+            activeResolveShareId = share.messageId
+            pendingReplacement = null
+            pendingReplacementShareId = null
+            pendingReplacementResolveGeneration = 0L
             resetArrivalTrackers()
             state = State.RESOLVING
             lastStatusDetail = "Resolving destination"
-            actions.add(Action.StartResolve(sessionGeneration, share))
+            actions.add(Action.StartResolve(sessionGeneration, share, share.messageId))
         } else {
+            // Each replacement share gets a unique monotonic resolveGeneration AND tracked shareId!
+            val resolveGen = allocateNextGeneration()
+            pendingReplacement = null
             pendingReplacementShareId = share.messageId
-            actions.add(Action.StartResolve(sessionGeneration + 1L, share))
+            pendingReplacementResolveGeneration = resolveGen
+            actions.add(Action.StartResolve(resolveGen, share, share.messageId))
         }
         return actions
     }
 
     /**
      * Called when [GoogleMapsLinkResolver] completes resolving a destination.
+     * Validates both `resolveGeneration` and `shareId` so interleaved slower resolutions NEVER overwrite
+     * a newer incoming share.
      */
     fun onDestinationResolved(
         resolveGeneration: Long,
         destination: DestinationContext,
         policy: Policy,
-        caps: EnvironmentCapabilities
+        caps: EnvironmentCapabilities,
+        shareId: String? = null
     ): List<Action> {
         if (resolveGeneration < sessionGeneration) return emptyList()
 
         val actions = mutableListOf<Action>()
-        if (isActiveNavigationState() && resolveGeneration > sessionGeneration) {
+        if (isActiveNavigationState()) {
+            // Must match the latest pending replacement request
+            if (resolveGeneration != pendingReplacementResolveGeneration) {
+                return emptyList()
+            }
+            if (shareId != null && pendingReplacementShareId != null && shareId != pendingReplacementShareId) {
+                return emptyList()
+            }
             if (policy.confirmReplaceWhileNavigating) {
                 pendingReplacement = destination
-                actions.add(Action.PromptReplaceConfirmation(resolveGeneration, activeDestination, destination))
+                actions.add(
+                    Action.PromptReplaceConfirmation(
+                        generation = resolveGeneration,
+                        current = activeDestination,
+                        incoming = destination,
+                        shareId = pendingReplacementShareId
+                    )
+                )
                 return actions
             }
             sessionGeneration = resolveGeneration
+            pendingReplacement = null
+            pendingReplacementShareId = null
+            pendingReplacementResolveGeneration = 0L
+            clearReturnState()
             resetArrivalTrackers()
             actions.add(Action.ClearSessionTelemetry)
-        } else if (resolveGeneration > sessionGeneration) {
-            sessionGeneration = resolveGeneration
+        } else {
+            if (resolveGeneration != sessionGeneration) {
+                return emptyList()
+            }
+            if (shareId != null && activeResolveShareId != null && shareId != activeResolveShareId) {
+                return emptyList()
+            }
+            activeResolveShareId = null
+            clearReturnState()
             resetArrivalTrackers()
         }
 
         activeDestination = destination
         pendingReplacement = null
         pendingReplacementShareId = null
+        pendingReplacementResolveGeneration = 0L
 
         if (!policy.autoStartOnBleReceive || policy.defaultMode == DefaultNavMode.ASK_EACH_TIME) {
             state = State.RECEIVED
@@ -296,26 +376,36 @@ class NavigationCoordinator(
 
     /**
      * User decision on the replacement confirmation dialog while already navigating.
+     * Optional [expectedGeneration] / [expectedShareId] prevent an obsolete dialog from accepting/dismissing
+     * a newer pending replacement.
      */
     fun onReplaceConfirmationDecision(
         accepted: Boolean,
         policy: Policy,
-        caps: EnvironmentCapabilities
+        caps: EnvironmentCapabilities,
+        expectedGeneration: Long? = null,
+        expectedShareId: String? = null
     ): List<Action> {
+        if (expectedGeneration != null && expectedGeneration != pendingReplacementResolveGeneration) {
+            return emptyList()
+        }
+        if (expectedShareId != null && pendingReplacementShareId != null && expectedShareId != pendingReplacementShareId) {
+            return emptyList()
+        }
         val incoming = pendingReplacement ?: return emptyList()
         pendingReplacement = null
         pendingReplacementShareId = null
+        pendingReplacementResolveGeneration = 0L
         if (!accepted) {
             return emptyList()
         }
 
         val actions = mutableListOf<Action>()
         if (returnCountdownActive) {
-            returnCountdownActive = false
-            pendingReturnReason = null
             actions.add(Action.CancelScheduledReturnHome)
         }
-        sessionGeneration++
+        clearReturnState()
+        sessionGeneration = allocateNextGeneration()
         resetArrivalTrackers()
         activeDestination = incoming
         actions.add(Action.ClearSessionTelemetry)
@@ -339,11 +429,14 @@ class NavigationCoordinator(
     ): List<Action> {
         val actions = mutableListOf<Action>()
         if (returnCountdownActive) {
-            returnCountdownActive = false
-            pendingReturnReason = null
             actions.add(Action.CancelScheduledReturnHome)
         }
-        sessionGeneration++
+        clearReturnState()
+        sessionGeneration = allocateNextGeneration()
+        pendingReplacement = null
+        pendingReplacementShareId = null
+        pendingReplacementResolveGeneration = 0L
+        activeResolveShareId = null
         resetArrivalTrackers()
         if (destination != null) {
             activeDestination = destination
@@ -465,33 +558,54 @@ class NavigationCoordinator(
         if (generation != sessionGeneration || activeProvider != ActiveProvider.GOOGLE_MAPS_NATIVE) {
             return emptyList()
         }
-        val actions = mutableListOf<Action>()
-        if (returnCountdownActive && !isExplicitArrivalText) {
-            returnCountdownActive = false
-            pendingReturnReason = null
-            actions.add(Action.CancelScheduledReturnHome)
+        // Strict state transition guard: cancelled / idle / error sessions must NOT silently resume from stray events
+        if (state == State.IDLE || state == State.CANCELLED || state == State.ERROR || state == State.RETURNING) {
+            return emptyList()
         }
+
+        val actions = mutableListOf<Action>()
+
+        // Rerouting ALWAYS takes precedence over any arrival flag and cancels countdown + clears arrival state
         if (isRerouting) {
+            if (returnCountdownActive) {
+                actions.add(Action.CancelScheduledReturnHome)
+            }
+            clearReturnState()
+            arrivalHandledForGeneration = false
             state = State.REROUTING
-            lastMapsExplicitArrivalMs = 0L
             lastStatusDetail = "Google Maps rerouting"
             return actions
         }
 
-        state = State.NAVIGATING
-        lastStatusDetail = "Navigating via Google Maps"
-
-        val hasWaypoints = activeDestination?.hasIntermediateWaypoints == true
-        if (!hasWaypoints && isExplicitArrivalText) {
-            lastMapsExplicitArrivalMs = nowMs()
-            return actions + triggerConfirmedArrival(policy, caps, "Google Maps explicit arrival event")
+        // Confirmed resumed ordinary navigation clears any active arrival / return countdown cleanly
+        if (!isExplicitArrivalText) {
+            if (returnCountdownActive) {
+                actions.add(Action.CancelScheduledReturnHome)
+            }
+            clearReturnState()
+            arrivalHandledForGeneration = false
+            state = State.NAVIGATING
+            lastStatusDetail = "Navigating via Google Maps"
+            return actions
         }
-        return actions
+
+        // Explicit final arrival text: deduplicate repeated arrival cards for the same session
+        val hasWaypoints = activeDestination?.hasIntermediateWaypoints == true
+        if (hasWaypoints) {
+            state = State.NAVIGATING
+            lastStatusDetail = "Navigating via Google Maps (multi-stop waypoint guard active)"
+            return actions
+        }
+        if (state == State.ARRIVED || arrivalHandledForGeneration) {
+            return emptyList()
+        }
+        arrivalHandledForGeneration = true
+        return actions + triggerConfirmedArrival(policy, caps, "Google Maps explicit arrival event")
     }
 
     /**
-     * Called when Google Maps' active navigation notification is removed.
-     * NEVER treats notification removal alone as ARRIVED unless explicit final arrival was just observed!
+     * Called when Google Maps' tracked active navigation notification is removed.
+     * NEVER infers ARRIVED from notification removal (only updates source availability).
      */
     fun onNativeMapsNotificationRemoved(
         generation: Long,
@@ -502,14 +616,10 @@ class NavigationCoordinator(
         if (generation != sessionGeneration || activeProvider != ActiveProvider.GOOGLE_MAPS_NATIVE) {
             return emptyList()
         }
-        val hasWaypoints = activeDestination?.hasIntermediateWaypoints == true
-        val recentArrival = lastMapsExplicitArrivalMs > 0L &&
-            (nowMs() - lastMapsExplicitArrivalMs) <= MAPS_ARRIVAL_REMOVE_WINDOW_MS
-
-        if (!hasWaypoints && recentArrival && state != State.ARRIVED && state != State.RETURNING) {
-            return triggerConfirmedArrival(policy, caps, "Google Maps arrived and closed notification")
-        }
         if (hasOtherLiveSource) {
+            return emptyList()
+        }
+        if (state == State.ARRIVED || state == State.RETURNING) {
             return emptyList()
         }
         if (isActiveNavigationState()) {
@@ -533,6 +643,9 @@ class NavigationCoordinator(
         if (generation != sessionGeneration || activeProvider != ActiveProvider.AA_SELF_MODE_EXTERNAL_OHU) {
             return emptyList()
         }
+        if (state == State.IDLE || state == State.CANCELLED || state == State.ERROR) {
+            return emptyList()
+        }
         return when (sessionState.lowercase()) {
             "projecting", "connected" -> {
                 aaSessionHealthy = true
@@ -543,7 +656,6 @@ class NavigationCoordinator(
                 emptyList()
             }
             "connecting" -> {
-                if (state == State.IDLE) return emptyList()
                 lastStatusDetail = "AA connecting"
                 emptyList()
             }
@@ -573,6 +685,11 @@ class NavigationCoordinator(
 
     /**
      * Real AA Channel 10 structured navigation telemetry event (Experimental AA mode only).
+     *
+     * Strict P0-3 Arrival Policy:
+     * - NEVER infers ARRIVED from `distanceMeters == 0` alone or from proximity followed by a generic stop signal.
+     * - Requires explicit final arrival confirmation ([isExplicitArrivedText] or [isConfirmedFinalCompletion])
+     *   while the session is healthy, non-rerouting, and has no intermediate waypoints.
      */
     fun onAaNavigationTelemetry(
         generation: Long,
@@ -583,64 +700,65 @@ class NavigationCoordinator(
         isExplicitArrivedText: Boolean,
         isRerouting: Boolean,
         policy: Policy,
-        caps: EnvironmentCapabilities
+        caps: EnvironmentCapabilities,
+        isConfirmedFinalCompletion: Boolean = false
     ): List<Action> {
         if (generation != sessionGeneration || activeProvider != ActiveProvider.AA_SELF_MODE_EXTERNAL_OHU) {
             return emptyList()
         }
-        val now = nowMs()
+        if (state == State.IDLE || state == State.CANCELLED || state == State.ERROR || state == State.RETURNING) {
+            return emptyList()
+        }
+
         val actions = mutableListOf<Action>()
 
         if (isStopSignal) {
-            val hasWaypoints = activeDestination?.hasIntermediateWaypoints == true
-            val withinArrivalWindow = aaDestinationProximityConfirmed &&
-                (now - lastAaDestinationEventMs) <= AA_ARRIVAL_STOP_WINDOW_MS
-            if (!hasWaypoints && withinArrivalWindow && aaSessionHealthy &&
-                (state == State.NAVIGATING || state == State.LAUNCHING)
-            ) {
-                return triggerConfirmedArrival(policy, caps, "AA final destination completed")
+            if (state == State.ARRIVED) {
+                return emptyList()
             }
             if (isActiveNavigationState()) {
                 state = State.ENDED_WITHOUT_CONFIRMED_ARRIVAL
                 lastStatusDetail = "AA navigation stopped without confirmed arrival"
+                clearReturnState()
                 resetArrivalTrackers()
                 actions.add(Action.ClearSessionTelemetry)
             }
             return actions
         }
 
-        if (returnCountdownActive) {
-            returnCountdownActive = false
-            pendingReturnReason = null
-            actions.add(Action.CancelScheduledReturnHome)
-        }
-
         if (isRerouting) {
+            if (returnCountdownActive) {
+                actions.add(Action.CancelScheduledReturnHome)
+            }
+            clearReturnState()
+            arrivalHandledForGeneration = false
             state = State.REROUTING
-            aaDestinationProximityConfirmed = false
             lastStatusDetail = "Rerouting"
             return actions
         }
 
+        val hasWaypoints = activeDestination?.hasIntermediateWaypoints == true
+        val confirmedFinalArrival = !hasWaypoints &&
+            aaSessionHealthy &&
+            (isConfirmedFinalCompletion || (maneuver == ManeuverType.ARRIVE && isExplicitArrivedText))
+
+        if (confirmedFinalArrival) {
+            if (state == State.ARRIVED || arrivalHandledForGeneration) {
+                return emptyList()
+            }
+            arrivalHandledForGeneration = true
+            return actions + triggerConfirmedArrival(policy, caps, "AA confirmed final arrival event")
+        }
+
+        // Ordinary ongoing navigation update -> cancel any pending arrival countdown
+        if (returnCountdownActive) {
+            actions.add(Action.CancelScheduledReturnHome)
+            clearReturnState()
+        }
+        arrivalHandledForGeneration = false
         aaSessionHealthy = true
         state = State.NAVIGATING
         lastStatusDetail = "Navigating via experimental AA"
-
-        val hasWaypoints = activeDestination?.hasIntermediateWaypoints == true
-        if (!hasWaypoints && maneuver == ManeuverType.ARRIVE) {
-            val nearTurn = distanceMeters != null && distanceMeters <= AA_FINAL_DESTINATION_PROXIMITY_METERS
-            val nearTotal = remainingDistanceMeters != null && remainingDistanceMeters <= AA_FINAL_REMAINING_PROXIMITY_METERS
-            if (nearTurn || nearTotal || isExplicitArrivedText) {
-                aaDestinationProximityConfirmed = true
-                lastAaDestinationEventMs = now
-            }
-            if ((distanceMeters == 0 && (nearTotal || remainingDistanceMeters == null)) || isExplicitArrivedText) {
-                return actions + triggerConfirmedArrival(policy, caps, "AA explicit arrival event")
-            }
-        } else {
-            aaDestinationProximityConfirmed = false
-        }
-
         return actions
     }
 
@@ -658,6 +776,17 @@ class NavigationCoordinator(
     }
 
     /**
+     * Explicit user tap on "Stay Here" / cancel return countdown banner.
+     * Clears both UI countdown and coordinator countdown state consistently.
+     */
+    fun onCancelReturnCountdown(): List<Action> {
+        if (!returnCountdownActive && pendingReturnEventId == null) return emptyList()
+        clearReturnState()
+        lastStatusDetail = "Arrival auto-return cancelled by user"
+        return listOf(Action.CancelScheduledReturnHome)
+    }
+
+    /**
      * Explicit user tap on "End Navigation" / cancel button inside YuaNav.
      */
     fun onUserCancelNavigation(policy: Policy, caps: EnvironmentCapabilities): List<Action> {
@@ -671,10 +800,9 @@ class NavigationCoordinator(
     ): List<Action> {
         val actions = mutableListOf<Action>()
         if (returnCountdownActive) {
-            returnCountdownActive = false
-            pendingReturnReason = null
             actions.add(Action.CancelScheduledReturnHome)
         }
+        clearReturnState()
         state = State.CANCELLED
         lastStatusDetail = detail
         resetArrivalTrackers()
@@ -704,42 +832,102 @@ class NavigationCoordinator(
         return if (delaySec == 0) {
             executeReturnHome(ReturnReason.ARRIVED, caps)
         } else {
+            val delayMs = delaySec * 1000L
+            val eventId = ++returnEventSeq
+            val deadline = nowMonotonicMs() + delayMs
             returnCountdownActive = true
             pendingReturnReason = ReturnReason.ARRIVED
-            listOf(Action.ScheduleReturnHome(sessionGeneration, delaySec * 1000L, ReturnReason.ARRIVED))
+            pendingReturnEventId = eventId
+            returnDeadlineMonotonicMs = deadline
+            listOf(
+                Action.ScheduleReturnHome(
+                    generation = sessionGeneration,
+                    delayMs = delayMs,
+                    reason = ReturnReason.ARRIVED,
+                    returnEventId = eventId,
+                    deadlineMonotonicMs = deadline
+                )
+            )
         }
     }
 
     /**
-     * Fires when the scheduled arrival delay expires. Ignores stale generations or cancelled countdowns!
+     * Fires when the scheduled arrival delay expires. Ignores stale generations, mismatched event IDs,
+     * or already-cancelled countdowns!
      */
-    fun onReturnHomeTimerFired(generation: Long, caps: EnvironmentCapabilities): List<Action> {
+    fun onReturnHomeTimerFired(
+        generation: Long,
+        caps: EnvironmentCapabilities,
+        returnEventId: Long? = null
+    ): List<Action> {
         if (generation != sessionGeneration || !returnCountdownActive) return emptyList()
+        if (returnEventId != null && pendingReturnEventId != null && returnEventId != pendingReturnEventId) {
+            return emptyList()
+        }
         val reason = pendingReturnReason ?: ReturnReason.ARRIVED
+        val eventId = pendingReturnEventId ?: ++returnEventSeq
         returnCountdownActive = false
         pendingReturnReason = null
-        return executeReturnHome(reason, caps)
+        pendingReturnEventId = null
+        returnDeadlineMonotonicMs = null
+        return executeReturnHome(reason, caps, explicitEventId = eventId)
     }
 
-    private fun executeReturnHome(reason: ReturnReason, caps: EnvironmentCapabilities): List<Action> {
+    /**
+     * Verifies a user tap on a posted return-home notification (or internal return action).
+     * Returns `true` ONLY if the action matches the latest unconsumed posted return event AND no newer
+     * session has started since; otherwise returns `false` so stale session A notifications NEVER wipe session B!
+     */
+    fun onReturnHomeActionTapped(generation: Long, returnEventId: Long): Boolean {
+        if (generation <= 0L || returnEventId <= 0L) return false
+        if (generation != pendingPostedReturnGeneration || returnEventId != pendingPostedReturnEventId) {
+            return false
+        }
+        if (sessionGeneration != generation) {
+            pendingPostedReturnGeneration = null
+            pendingPostedReturnEventId = null
+            return false
+        }
+        // Consume once
+        pendingPostedReturnGeneration = null
+        pendingPostedReturnEventId = null
+        return true
+    }
+
+    private fun executeReturnHome(
+        reason: ReturnReason,
+        caps: EnvironmentCapabilities,
+        explicitEventId: Long = ++returnEventSeq
+    ): List<Action> {
         state = State.RETURNING
+        val currentGen = sessionGeneration
         val actions = mutableListOf<Action>(Action.ClearSessionTelemetry)
-        if (caps.yuaNavInForeground || caps.isInMultiWindowMode) {
+        // Strict visibility check: isInMultiWindowMode alone does NOT prove the Activity is currently visible!
+        if (caps.yuaNavInForeground) {
             state = State.IDLE
             activeProvider = ActiveProvider.NONE
             activeDestination = null
             pendingReplacement = null
+            pendingReplacementShareId = null
+            pendingReplacementResolveGeneration = 0L
+            clearReturnState()
             resetArrivalTrackers()
             lastStatusDetail = "Returned to standby ($reason)"
-            actions.add(Action.ReturnHomeDirectly(sessionGeneration, reason))
+            actions.add(Action.ReturnHomeDirectly(currentGen, reason, explicitEventId))
         } else {
             state = State.IDLE
             activeProvider = ActiveProvider.NONE
             activeDestination = null
             pendingReplacement = null
+            pendingReplacementShareId = null
+            pendingReplacementResolveGeneration = 0L
+            clearReturnState()
             resetArrivalTrackers()
+            // Bind this one-time return notification to currentGen + explicitEventId
+            pendingPostedReturnGeneration = currentGen
+            pendingPostedReturnEventId = explicitEventId
             lastStatusDetail = "Return notification posted ($reason; OS BAL respected)"
-            actions.add(Action.PostReturnHomeNotification(sessionGeneration, reason))
+            actions.add(Action.PostReturnHomeNotification(currentGen, reason, explicitEventId))
         }
         return actions
     }
