@@ -6,6 +6,10 @@ package com.yuanav.protocol
 
 import java.security.KeyPair
 
+private fun safePeerDisplayName(name: String, fallback: String): String =
+    runCatching { DisplayNameRules.normalizeAndValidate(name) }.getOrNull()
+        ?: runCatching { DisplayNameRules.normalizeAndValidate(fallback) }.getOrDefault("YuaNav Device")
+
 /**
  * Pure Kotlin/JVM trust credential representing a permanently paired peer.
  * Identified strictly by stable application-layer [peerIdentityId] (never BLE MAC or device name).
@@ -56,7 +60,9 @@ sealed class SessionAuthOutcome {
  */
 class MobilePairingAndAuthClient(
     private val localIdentityId: String,
-    private val localDisplayName: String
+    private val localDisplayName: String,
+    private val localDisplayNameProvider: () -> String = { localDisplayName },
+    private val localMetadataProvider: (() -> SessionAuthTrailingExtension?)? = null
 ) {
     data class PendingFirstPair(
         val keyPair: KeyPair,
@@ -81,7 +87,7 @@ class MobilePairingAndAuthClient(
     fun startFirstTimePairing(messageId: Long): PendingFirstPair {
         val kp = ProtocolCrypto.generateEcdhKeyPair()
         val nonce = ProtocolCrypto.generateNonce(16)
-        val payload = HandshakePayload(localIdentityId, localDisplayName, kp.public.encoded, nonce)
+        val payload = HandshakePayload(localIdentityId, localDisplayNameProvider(), kp.public.encoded, nonce)
         val env = WireEnvelope(
             version = ProtocolConstants.PROTOCOL_VERSION_V2,
             flags = EnvelopeFlags.CONTROL,
@@ -118,7 +124,7 @@ class MobilePairingAndAuthClient(
         )
         return ComputedFirstPair(
             headunitIdentityId = resp.deviceId,
-            headunitDisplayName = resp.displayName,
+            headunitDisplayName = safePeerDisplayName(resp.displayName, "YuaNav Headunit"),
             material = material,
             commitEnvelope = commitEnv
         )
@@ -144,7 +150,7 @@ class MobilePairingAndAuthClient(
         )
         val payload = SessionAuthPayload(
             identityId = localIdentityId,
-            displayName = localDisplayName,
+            displayName = localDisplayNameProvider(),
             ephemeralPublicKeyDer = kp.public.encoded,
             nonce = nonce,
             proofMac = mac
@@ -155,7 +161,7 @@ class MobilePairingAndAuthClient(
             type = MessageType.SESSION_AUTH_INIT,
             messageId = messageId,
             counter = 0L,
-            payload = payload.encode()
+            payload = localMetadataProvider()?.let(payload::encodeWithExtension) ?: payload.encode()
         )
         return PendingSilentAuth(target, kp, nonce, env)
     }
@@ -241,7 +247,7 @@ class MobilePairingAndAuthClient(
         )
         return SessionAuthOutcome.Authenticated(
             peerIdentityId = resp.identityId,
-            peerDisplayName = resp.displayName.ifBlank { pending.targetPeer.displayName },
+            peerDisplayName = safePeerDisplayName(resp.displayName, pending.targetPeer.displayName),
             freshSessionKeys = freshKeys
         ) to confirmEnv
     }
@@ -250,7 +256,9 @@ class MobilePairingAndAuthClient(
 class HeadunitPairingAndAuthServer(
     private val localIdentityId: String,
     private val localDisplayName: String,
-    private val lookupTrustedPeer: (mobileIdentityId: String) -> TrustedPeerCredential?
+    private val lookupTrustedPeer: (mobileIdentityId: String) -> TrustedPeerCredential?,
+    private val localDisplayNameProvider: () -> String = { localDisplayName },
+    private val localMetadataProvider: (() -> SessionAuthTrailingExtension?)? = null
 ) {
     data class PendingHeadunitPair(
         val mobileIdentityId: String,
@@ -287,9 +295,14 @@ class HeadunitPairingAndAuthServer(
             type = MessageType.HANDSHAKE_RESP,
             messageId = initEnvelope.messageId,
             counter = 0L,
-            payload = HandshakePayload(localIdentityId, localDisplayName, kp.public.encoded, nonce).encode()
+            payload = HandshakePayload(localIdentityId, localDisplayNameProvider(), kp.public.encoded, nonce).encode()
         )
-        return PendingHeadunitPair(init.deviceId, init.displayName, material, respEnv)
+        return PendingHeadunitPair(
+            init.deviceId,
+            safePeerDisplayName(init.displayName, "YuaNav Phone"),
+            material,
+            respEnv
+        )
     }
 
     fun verifyAndAckPairCommit(
@@ -392,15 +405,17 @@ class HeadunitPairingAndAuthServer(
             counter = 0L,
             payload = SessionAuthPayload(
                 identityId = localIdentityId,
-                displayName = localDisplayName,
+                displayName = localDisplayNameProvider(),
                 ephemeralPublicKeyDer = kp.public.encoded,
                 nonce = huNonce,
                 proofMac = respMac
-            ).encode()
+            ).let { payload ->
+                localMetadataProvider()?.let(payload::encodeWithExtension) ?: payload.encode()
+            }
         )
         return PendingHeadunitSilentAuth(
             mobileIdentityId = init.identityId,
-            mobileDisplayName = init.displayName.ifBlank { trusted.displayName },
+            mobileDisplayName = safePeerDisplayName(init.displayName, trusted.displayName),
             expectedConfirmMac = expectedConfirmMac,
             freshSessionKeys = freshKeys,
             respEnvelope = respEnv

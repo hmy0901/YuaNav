@@ -24,14 +24,19 @@ import com.yuanav.protocol.ChunkReassembler
 import com.yuanav.protocol.FrameFragmenter
 import com.yuanav.protocol.MessageType
 import com.yuanav.protocol.MobilePairingAndAuthClient
+import com.yuanav.protocol.PeerCapabilities
+import com.yuanav.protocol.PeerMetadataPayload
 import com.yuanav.protocol.ProtocolConstants
 import com.yuanav.protocol.ProtocolCrypto
 import com.yuanav.protocol.ReliableEncryptedChannel
 import com.yuanav.protocol.SendResult
 import com.yuanav.protocol.SessionAuthOutcome
+import com.yuanav.protocol.SessionAuthTrailingExtension
 import com.yuanav.protocol.SessionKeys
 import com.yuanav.protocol.SessionRole
 import com.yuanav.protocol.ShareLinkPayload
+import com.yuanav.protocol.StatusPingCapabilityCodec
+import com.yuanav.protocol.StatusPingCapabilityMessage
 import com.yuanav.protocol.WireEnvelope
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -44,6 +49,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.ConcurrentHashMap
 
 data class DiscoveredBleHeadunit(
     val address: String,
@@ -84,10 +90,23 @@ class BleMobileGattClient(
     private val context: Context,
     private val mobileIdentityId: String,
     private val mobileDisplayName: String,
-    private val peerStore: AndroidKeystorePeerStore
+    private val peerStore: AndroidKeystorePeerStore,
+    localDisplayProfileProvider: (() -> LocalDisplayProfile)? = null
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val authClient = MobilePairingAndAuthClient(mobileIdentityId, mobileDisplayName)
+    private val profileProvider = localDisplayProfileProvider ?: {
+        LocalDisplayProfile(mobileDisplayName, 0L, 0L)
+    }
+    private val authClient = MobilePairingAndAuthClient(
+        mobileIdentityId,
+        mobileDisplayName,
+        localDisplayNameProvider = { profileProvider().displayName },
+        localMetadataProvider = {
+            profileProvider().let {
+                SessionAuthTrailingExtension(PeerCapabilities.LOCAL_MASK, it.nameRevision, it.updatedAtEpochMs, it.displayName)
+            }
+        }
+    )
     private val writeMutex = Mutex()
     private val opMutex = Mutex()
 
@@ -112,6 +131,12 @@ class BleMobileGattClient(
     private var controlRespDeferred: CompletableDeferred<WireEnvelope>? = null
     @Volatile
     private var activeChannel: ReliableEncryptedChannel? = null
+    @Volatile
+    var pendingCharInfoHint: CharInfoReadHint? = null
+        private set
+    private val metadataProbeWaiters = ConcurrentHashMap<Int, CompletableDeferred<Int>>()
+    @Volatile
+    private var metadataSupportedPeerId: String? = null
     @Volatile
     private var controlReassembler: ChunkReassembler = ChunkReassembler()
     private val transferSeq = AtomicInteger(1)
@@ -161,10 +186,14 @@ class BleMobileGattClient(
                 val dev = result.device ?: return
                 val mfg = result.scanRecord?.getManufacturerSpecificData(BleHeadunitGattServer.MANUFACTURER_ID_YUANAV)
                 val hintHex = mfg?.takeIf { it.size == 6 }?.let { ProtocolCrypto.bytesToHex(it) }
+                val candidateName = dev.name ?: "YuaNav (${hintHex?.take(6) ?: dev.address.takeLast(5)})"
+                val safeName = runCatching {
+                    com.yuanav.protocol.DisplayNameRules.normalizeAndValidate(candidateName)
+                }.getOrDefault("YuaNav Device")
                 onFound(
                     DiscoveredBleHeadunit(
                         address = dev.address,
-                        name = dev.name ?: "YuaNav (${hintHex?.take(6) ?: dev.address.takeLast(5)})",
+                        name = safeName,
                         rssi = result.rssi,
                         identityHintHex = hintHex,
                         device = dev
@@ -326,6 +355,7 @@ class BleMobileGattClient(
                     )
                     activePeerIdentityId = computed.headunitIdentityId
                     activeChannel = createChannel(computed.material.initialSessionKeys)
+                    startCapabilityNegotiation(computed.headunitIdentityId, activeChannel!!)
                 } else {
                     disconnect()
                 }
@@ -425,6 +455,7 @@ class BleMobileGattClient(
                     activePeerIdentityId = peer.peerIdentityId
                     val freshChannel = createChannel(outcome.freshSessionKeys)
                     activeChannel = freshChannel
+                    startCapabilityNegotiation(peer.peerIdentityId, freshChannel)
 
                     onProgress("已驗證！正在加密傳送原始連結...")
                     val sendRes = try {
@@ -462,6 +493,9 @@ class BleMobileGattClient(
         rxChar = null
         infoChar = null
         activeChannel = null
+        metadataSupportedPeerId = null
+        metadataProbeWaiters.clear()
+        pendingCharInfoHint = null
         controlReassembler = ChunkReassembler()
 
         connectedReadyDeferred?.complete(false)
@@ -480,13 +514,37 @@ class BleMobileGattClient(
         }
     }
 
-    private fun createChannel(keys: SessionKeys): ReliableEncryptedChannel =
-        ReliableEncryptedChannel(
+    private fun createChannel(keys: SessionKeys): ReliableEncryptedChannel {
+        val peerId = activePeerIdentityId
+        return ReliableEncryptedChannel(
             role = SessionRole.MOBILE,
             sessionKeys = keys,
             maxTransportFrameBytes = { usableMtu },
-            sendRawChunk = { chunk -> writeRxChunkSerialized(chunk) }
+            sendRawChunk = { chunk -> writeRxChunkSerialized(chunk) },
+            onControlOrMetadataReceived = { _, plaintext ->
+                val metadata = PeerMetadataPayload.decode(plaintext)
+                val boundPeer = peerId ?: return@ReliableEncryptedChannel AckPayload.STATUS_METADATA_UNAUTHORIZED
+                peerStore.updatePeerMetadata(
+                    boundPeer, metadata.displayName, metadata.nameRevision,
+                    metadata.updatedAtEpochMs, metadata.capabilityMask
+                )
+            }
         )
+    }
+
+    suspend fun pushLocalDisplayNameIfConnected(): Boolean {
+        val channel = activeChannel ?: return false
+        if (metadataSupportedPeerId != activePeerIdentityId) return false
+        val profile = profileProvider()
+        channel.sendPeerMetadataUpdate(
+            PeerMetadataPayload(profile.displayName, profile.nameRevision, profile.updatedAtEpochMs, PeerCapabilities.LOCAL_MASK)
+        )
+        return true
+    }
+
+    fun notifyLocalDisplayNameChanged() {
+        scope.launch { pushLocalDisplayNameIfConnected() }
+    }
 
     private suspend fun sendControlOnly(envelope: WireEnvelope) {
         val chunks = FrameFragmenter.fragment(envelope.encode(), transferSeq.getAndIncrement(), usableMtu)
@@ -605,6 +663,7 @@ class BleMobileGattClient(
                 connectedReadyDeferred?.complete(false)
                 return
             }
+            infoChar?.let { gatt.readCharacteristic(it) }
             gatt.setCharacteristicNotification(tx, true)
             val cccd = tx.getDescriptor(BleProtocolUuids.CCCD_UUID)
             if (cccd != null) {
@@ -635,6 +694,31 @@ class BleMobileGattClient(
             writeDoneDeferred?.complete(status)
         }
 
+        @Deprecated("Deprecated in API 33")
+        @Suppress("DEPRECATION")
+        override fun onCharacteristicRead(
+            gatt: BluetoothGatt,
+            characteristic: BluetoothGattCharacteristic,
+            status: Int
+        ) {
+            if (isStale(gatt) || status != BluetoothGatt.GATT_SUCCESS ||
+                characteristic.uuid != BleProtocolUuids.CHAR_INFO_READ_UUID
+            ) return
+            characteristic.value?.copyOf()?.let(::recordCharInfoHint)
+        }
+
+        override fun onCharacteristicRead(
+            gatt: BluetoothGatt,
+            characteristic: BluetoothGattCharacteristic,
+            value: ByteArray,
+            status: Int
+        ) {
+            if (isStale(gatt) || status != BluetoothGatt.GATT_SUCCESS ||
+                characteristic.uuid != BleProtocolUuids.CHAR_INFO_READ_UUID
+            ) return
+            recordCharInfoHint(value.copyOf())
+        }
+
         override fun onCharacteristicChanged(
             gatt: BluetoothGatt,
             characteristic: BluetoothGattCharacteristic,
@@ -656,32 +740,84 @@ class BleMobileGattClient(
     private fun onNotifyBytes(generation: Long, bytes: ByteArray) {
         scope.launch {
             if (gattGeneration.get() != generation) return@launch
-            val pendingCtrl = controlRespDeferred
-            if (pendingCtrl != null && !pendingCtrl.isCompleted) {
-                val assembled = try {
-                    controlReassembler.onChunk(bytes)
-                } catch (_: Exception) {
-                    null
-                }
-                if (assembled != null) {
-                    val env = try {
-                        WireEnvelope.decode(assembled)
+            try {
+                val pendingCtrl = controlRespDeferred
+                if (pendingCtrl != null && !pendingCtrl.isCompleted) {
+                    val assembled = try {
+                        controlReassembler.onChunk(bytes)
                     } catch (_: Exception) {
                         null
                     }
-                    if (env != null && (
-                        env.type == MessageType.HANDSHAKE_RESP ||
-                            env.type == MessageType.PAIR_COMMIT_ACK ||
-                            env.type == MessageType.SESSION_AUTH_RESP ||
-                            env.type == MessageType.AUTH_REJECTED
-                        )
-                    ) {
-                        pendingCtrl.complete(env)
-                        return@launch
+                    if (assembled != null) {
+                        val env = try {
+                            WireEnvelope.decode(assembled)
+                        } catch (_: Exception) {
+                            null
+                        }
+                        if (env != null && (
+                            env.type == MessageType.HANDSHAKE_RESP ||
+                                env.type == MessageType.PAIR_COMMIT_ACK ||
+                                env.type == MessageType.SESSION_AUTH_RESP ||
+                                env.type == MessageType.AUTH_REJECTED
+                            )
+                        ) {
+                            pendingCtrl.complete(env)
+                            return@launch
+                        }
                     }
                 }
+                val channel = activeChannel ?: return@launch
+                val msg = channel.onRawChunkReceived(bytes) ?: return@launch
+                if (msg.type == MessageType.STATUS_PING) {
+                    when (val probe = StatusPingCapabilityCodec.decode(msg.plaintext)) {
+                        is StatusPingCapabilityMessage.Request -> channel.sendEncryptedReliable(
+                            MessageType.STATUS_PING,
+                            StatusPingCapabilityCodec.encodeResponse(probe.nonce)
+                        )
+                        is StatusPingCapabilityMessage.Response ->
+                            metadataProbeWaiters[probe.nonce]?.complete(probe.capabilitiesMask)
+                        null -> Unit
+                    }
+                }
+            } catch (_: Exception) {
+                // Unknown message types and malformed notifications must not escape the callback.
             }
-            activeChannel?.onRawChunkReceived(bytes)
+        }
+    }
+
+    private fun recordCharInfoHint(bytes: ByteArray) {
+        if (bytes.size <= CharInfoReadCodec.MAX_BYTES) {
+            pendingCharInfoHint = CharInfoReadCodec.decode(bytes)
+        }
+    }
+
+    private fun startCapabilityNegotiation(peerId: String, channel: ReliableEncryptedChannel) {
+        metadataSupportedPeerId = null
+        scope.launch {
+            delay(120L)
+            repeat(2) {
+                if (activePeerIdentityId != peerId || metadataSupportedPeerId == peerId) return@launch
+                val nonce = StatusPingCapabilityCodec.newNonce()
+                val waiter = CompletableDeferred<Int>()
+                metadataProbeWaiters[nonce] = waiter
+                val sendJob = launch {
+                    channel.sendEncryptedReliable(
+                        MessageType.STATUS_PING,
+                        StatusPingCapabilityCodec.encodeRequest(nonce)
+                    )
+                }
+                val caps = withTimeoutOrNull(2_000L) { waiter.await() }
+                metadataProbeWaiters.remove(nonce)
+                if (caps != null && (caps and PeerCapabilities.CAP_PEER_METADATA_V1) != 0) {
+                    metadataSupportedPeerId = peerId
+                    val profile = profileProvider()
+                    channel.sendPeerMetadataSync(
+                        PeerMetadataPayload(profile.displayName, profile.nameRevision, profile.updatedAtEpochMs, PeerCapabilities.LOCAL_MASK)
+                    )
+                    return@launch
+                }
+                sendJob.cancel()
+            }
         }
     }
 }

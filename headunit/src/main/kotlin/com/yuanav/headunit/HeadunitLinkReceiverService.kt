@@ -21,6 +21,7 @@ import com.yuanav.transport.ble.AndroidKeystorePeerStore
 import com.yuanav.transport.ble.BleHeadunitGattServer
 import com.yuanav.transport.ble.BleLinkUiState
 import com.yuanav.transport.ble.LocalDeviceIdentityStore
+import com.yuanav.transport.ble.LocalDisplayNameStore
 import com.yuanav.transport.ble.TrustedPeerRecord
 import com.yuanav.transport.lan.LanFallbackInfo
 import com.yuanav.transport.lan.LanHeadunitFallbackServer
@@ -37,6 +38,7 @@ class HeadunitLinkReceiverService : Service() {
         const val ACTION_START_LAN_FALLBACK = "com.yuanav.headunit.START_LAN_FALLBACK"
         const val ACTION_STOP_LAN_FALLBACK = "com.yuanav.headunit.STOP_LAN_FALLBACK"
         const val ACTION_REFRESH_LOCALE = "com.yuanav.headunit.REFRESH_LOCALE"
+        const val ACTION_LOCAL_DISPLAY_NAME_CHANGED = "com.yuanav.headunit.LOCAL_DISPLAY_NAME_CHANGED"
         const val ACTION_INCOMING_SHARE_LINK = "com.yuanav.headunit.INCOMING_SHARE_LINK"
         const val ACTION_RETURN_HOME = "com.yuanav.headunit.RETURN_HOME"
         const val EXTRA_RAW_TEXT = "raw_text"
@@ -68,6 +70,13 @@ class HeadunitLinkReceiverService : Service() {
 
         @Volatile
         var onTransportStatusListener: ((BleLinkUiState, String) -> Unit)? = null
+
+        fun notifyLocalDisplayNameChanged(context: Context) {
+            val intent = Intent(context, HeadunitLinkReceiverService::class.java).apply {
+                action = ACTION_LOCAL_DISPLAY_NAME_CHANGED
+            }
+            androidx.core.content.ContextCompat.startForegroundService(context, intent)
+        }
 
         /**
          * Posts a BAL-compliant notification allowing safe 1-tap return to YuaNav standby when
@@ -159,6 +168,7 @@ class HeadunitLinkReceiverService : Service() {
     }
 
     private lateinit var identityStore: LocalDeviceIdentityStore
+    private lateinit var displayNameStore: LocalDisplayNameStore
     private lateinit var peerStore: AndroidKeystorePeerStore
     private lateinit var appearanceStore: YuaNavAppearanceStore
     private var bleServer: BleHeadunitGattServer? = null
@@ -167,6 +177,11 @@ class HeadunitLinkReceiverService : Service() {
     override fun onCreate() {
         super.onCreate()
         identityStore = LocalDeviceIdentityStore(this, "YN-HU")
+        displayNameStore = LocalDisplayNameStore(
+            this,
+            defaultNameProvider = { "YuaNav (${Build.MODEL})" },
+            fallbackName = "YuaNav Headunit"
+        )
         peerStore = AndroidKeystorePeerStore(this)
         appearanceStore = YuaNavAppearanceStore(this)
         ensureChannels()
@@ -184,6 +199,10 @@ class HeadunitLinkReceiverService : Service() {
             ACTION_REFRESH_LOCALE -> {
                 ensureChannels()
                 ensureForegroundNotification()
+            }
+            ACTION_LOCAL_DISPLAY_NAME_CHANGED -> {
+                bleServer?.pushLocalDisplayNameIfConnected()
+                lanServer?.pushLocalDisplayNameIfConnected()
             }
             else -> startBleServer()
         }
@@ -218,7 +237,7 @@ class HeadunitLinkReceiverService : Service() {
         val server = BleHeadunitGattServer(
             context = this,
             headunitIdentityId = identityId,
-            headunitDisplayName = "YuaNav (${Build.MODEL})",
+            headunitDisplayName = displayNameStore.profile().displayName,
             peerStore = peerStore,
             onStateChanged = { status ->
                 currentTransportStatus = status
@@ -235,7 +254,8 @@ class HeadunitLinkReceiverService : Service() {
                 if (!isDuplicate) {
                     deliverIncomingShareLink(peerId, payload)
                 }
-            }
+            },
+            localDisplayProfileProvider = { displayNameStore.profile() }
         )
         server.start()
         bleServer = server
@@ -246,7 +266,7 @@ class HeadunitLinkReceiverService : Service() {
         val identityId = identityStore.getOrCreateIdentityId()
         val server = LanHeadunitFallbackServer(
             headunitIdentityId = identityId,
-            headunitDisplayName = "YuaNav (${Build.MODEL})",
+            headunitDisplayName = displayNameStore.profile().displayName,
             port = LanFallbackInfo.DEFAULT_PORT,
             lookupTrustedPeer = { mobileId -> peerStore.findByIdentityId(mobileId)?.toCredential() },
             onPairingPending = { peerId, peerName, sas, masterPairKey, decide ->
@@ -278,6 +298,23 @@ class HeadunitLinkReceiverService : Service() {
             onStatus = { status ->
                 currentTransportStatus = status
                 onTransportStatusListener?.invoke(currentLifecycleState, status)
+            },
+            localDisplayNameProvider = { displayNameStore.profile().displayName },
+            localMetadataProvider = {
+                displayNameStore.profile().let { profile ->
+                    com.yuanav.protocol.SessionAuthTrailingExtension(
+                        com.yuanav.protocol.PeerCapabilities.LOCAL_MASK,
+                        profile.nameRevision,
+                        profile.updatedAtEpochMs,
+                        profile.displayName
+                    )
+                }
+            },
+            onPeerMetadata = { peerId, metadata ->
+                peerStore.updatePeerMetadata(
+                    peerId, metadata.displayName, metadata.nameRevision,
+                    metadata.updatedAtEpochMs, metadata.capabilityMask
+                )
             }
         )
         try {

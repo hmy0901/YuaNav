@@ -74,7 +74,7 @@
     <string name="ble_scan_empty">No YuaNav BLE headunit found. Ensure headunit Bluetooth is on, or use LAN fallback.</string>
     <string name="ble_pick_device_title">Select Headunit to Pair Permanently</string>
     <string name="sas_title">First-Time Pairing: Verify 6-Digit Code</string>
-    <string name="sas_body_fmt">Headunit: %1$s\n\nConfirm the same 6-digit code appears on the headunit:\n\n        %2$s\n\nLong-term trust is stored encrypted in Android Keystore; future Bluetooth toggles and reboots require no code.</string>
+    <string name="sas_body_fmt">Headunit name: %1$s (unverified hint)\n\nThe name is supplied by the peer and does not prove its identity. Verify that the headunit shows the same security code:\n\n        %2$s\n\nAfter approval, the long-term key is encrypted in Android Keystore; future Bluetooth toggles and reboots require no code.</string>
     <string name="btn_sas_confirm">Match &amp; Authorize</string>
     <string name="msg_pair_committed_fmt">Permanently paired: %1$s (silent auto-reconnect enabled)</string>
     <string name="msg_pair_aborted">Pairing cancelled or verification failed (no trust saved)</string>
@@ -88,6 +88,14 @@
     <string name="settings_title">Settings</string>
     <string name="settings_group_general">General &amp; Appearance</string>
     <string name="settings_group_connection">Connection &amp; Transfer</string>
+    <string name="pref_local_display_name">YuaNav Bluetooth display name</string>
+    <string name="pref_local_display_name_desc">Shown only in YuaNav pairing and paired-device lists; this is not your Android system Bluetooth name.</string>
+    <string name="action_edit_local_display_name">Edit display name</string>
+    <string name="action_reset_local_display_name">Reset to default</string>
+    <string name="hint_local_display_name">Up to 24 grapheme clusters (96 UTF-8 bytes)</string>
+    <string name="error_invalid_local_display_name">Invalid name. Remove control characters and stay within 24 grapheme clusters and 96 UTF-8 bytes.</string>
+    <string name="peer_same_name_fmt">%1$s [ID:%2$s]</string>
+    <string name="unverified_hint_fmt">%1$s (unverified hint)</string>
     <string name="settings_group_updates">Updates &amp; About</string>
     <string name="pref_language">App Language</string>
     <string name="pref_theme">Theme</string>

@@ -19,6 +19,8 @@ import com.google.android.material.materialswitch.MaterialSwitch
 import com.yuanav.transport.ble.AndroidKeystorePeerStore
 import com.yuanav.transport.ble.BleCapabilityInspector
 import com.yuanav.transport.ble.LocalDeviceIdentityStore
+import com.yuanav.transport.ble.LocalDisplayNameStore
+import com.yuanav.protocol.DisplayNameRules
 import com.yuanav.ui.AppLanguageOption
 import com.yuanav.ui.AppThemeOption
 import com.yuanav.ui.UiFontScaleOption
@@ -44,6 +46,7 @@ class MobileSettingsActivity : AppCompatActivity() {
     private lateinit var appearanceStore: YuaNavAppearanceStore
     private lateinit var peerStore: AndroidKeystorePeerStore
     private lateinit var identityStore: LocalDeviceIdentityStore
+    private lateinit var displayNameStore: LocalDisplayNameStore
     private lateinit var patStore: KeystorePatStore
     private val updater = GitHubPrivateUpdater()
 
@@ -60,6 +63,7 @@ class MobileSettingsActivity : AppCompatActivity() {
 
         peerStore = AndroidKeystorePeerStore(this)
         identityStore = LocalDeviceIdentityStore(this, "YN-MOB")
+        displayNameStore = MobileTransferStateHolder.localDisplayNameStore(this)
         patStore = KeystorePatStore(this)
 
         tvPrefLanguageValue = findViewById(R.id.tvPrefLanguageValue)
@@ -83,6 +87,7 @@ class MobileSettingsActivity : AppCompatActivity() {
         }
         findViewById<MaterialButton>(R.id.btnDiagnostics).setOnClickListener { showDiagnosticsDialog() }
         findViewById<View>(R.id.rowCheckUpdate).setOnClickListener { showUpdaterDialog() }
+        findViewById<View>(R.id.btnEditLocalDisplayName).setOnClickListener { showLocalDisplayNameDialog() }
 
         refreshPreferenceSummaries()
     }
@@ -104,6 +109,44 @@ class MobileSettingsActivity : AppCompatActivity() {
             UiFontScaleOption.LARGE -> getString(R.string.font_large)
             UiFontScaleOption.EXTRA_LARGE, UiFontScaleOption.SUPER_LARGE -> getString(R.string.font_xlarge)
         }
+        findViewById<TextView>(R.id.tvLocalDisplayNameValue).text = displayNameStore.profile().displayName
+    }
+
+    private fun showLocalDisplayNameDialog() {
+        val input = EditText(this).apply {
+            hint = getString(R.string.hint_local_display_name)
+            setText(displayNameStore.profile().displayName)
+            setSelection(text.length)
+        }
+        val dialog = AlertDialog.Builder(this)
+            .setTitle(R.string.pref_local_display_name)
+            .setView(input)
+            .setPositiveButton(android.R.string.ok, null)
+            .setNeutralButton(R.string.action_reset_local_display_name) { _, _ ->
+                try {
+                    displayNameStore.rename("")
+                    MobileTransferStateHolder.notifyLocalDisplayNameChanged(this)
+                    refreshPreferenceSummaries()
+                } catch (_: Exception) {
+                    Toast.makeText(this, R.string.error_invalid_local_display_name, Toast.LENGTH_LONG).show()
+                }
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                try {
+                    DisplayNameRules.normalizeAndValidate(input.text.toString())
+                    displayNameStore.rename(input.text.toString())
+                    MobileTransferStateHolder.notifyLocalDisplayNameChanged(this)
+                    refreshPreferenceSummaries()
+                    dialog.dismiss()
+                } catch (_: Exception) {
+                    input.error = getString(R.string.error_invalid_local_display_name)
+                }
+            }
+        }
+        dialog.show()
     }
 
     private fun showLanguagePicker() {

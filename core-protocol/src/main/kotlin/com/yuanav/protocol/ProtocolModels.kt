@@ -45,7 +45,9 @@ enum class MessageType(val code: Byte) {
     SESSION_AUTH_INIT(12),
     SESSION_AUTH_RESP(13),
     SESSION_AUTH_CONFIRM(14),
-    AUTH_REJECTED(15);
+    AUTH_REJECTED(15),
+    PEER_METADATA_UPDATE(16),
+    PEER_METADATA_SYNC(17);
 
     companion object {
         fun fromCode(code: Byte): MessageType =
@@ -276,6 +278,9 @@ data class AckPayload(
         const val STATUS_REJECTED_REPLAY = 2
         const val STATUS_REJECTED_UNAUTHORIZED = 3
         const val STATUS_BAD_FORMAT = 4
+        const val STATUS_METADATA_STALE = 5
+        const val STATUS_METADATA_CONFLICT = 6
+        const val STATUS_METADATA_UNAUTHORIZED = 7
 
         fun decode(bytes: ByteArray): AckPayload {
             val buf = ByteBuffer.wrap(bytes).order(ByteOrder.BIG_ENDIAN)
@@ -411,6 +416,9 @@ data class SessionAuthPayload(
             .putInt(proofMac.size).put(proofMac)
             .array()
     }
+
+    fun encodeWithExtension(extension: SessionAuthTrailingExtension): ByteArray =
+        encode() + extension.encode()
 
     override fun equals(other: Any?): Boolean {
         if (this === other) return true

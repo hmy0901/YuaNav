@@ -7,6 +7,8 @@ package com.yuanav.protocol
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
@@ -124,7 +126,9 @@ class ReliableEncryptedChannel(
     private val maxRetries: Int = 3,
     private val retryBackoffMs: Long = 250L,
     private val maxClockSkewMs: Long = 5 * 60_000L,
-    private val clockMs: () -> Long = { System.currentTimeMillis() }
+    private val clockMs: () -> Long = { System.currentTimeMillis() },
+    private val onControlOrMetadataReceived: suspend (MessageType, ByteArray) -> Int =
+        { _, _ -> AckPayload.STATUS_OK }
 ) {
     private val txCounter = AtomicLong(1L)
     private val msgIdGenerator = AtomicLong((clockMs() and 0xFFFFFFL) shl 20)
@@ -132,6 +136,7 @@ class ReliableEncryptedChannel(
     private val reassembler = ChunkReassembler(clockMs = clockMs)
     private val replayGuard = ReplayAndDedupGuard()
     private val pendingAcks = ConcurrentHashMap<Long, CompletableDeferred<AckPayload>>()
+    private val sendMutex = Mutex()
 
     private val txKey: ByteArray
         get() = if (role == SessionRole.MOBILE) sessionKeys.mobileToHeadunitKey else sessionKeys.headunitToMobileKey
@@ -143,37 +148,49 @@ class ReliableEncryptedChannel(
         get() = if (role == SessionRole.MOBILE) sessionKeys.ivSaltHeadunitToMobile else sessionKeys.ivSaltMobileToHeadunit
 
     suspend fun sendEncryptedReliable(type: MessageType, plaintext: ByteArray): SendResult {
-        val messageId = msgIdGenerator.incrementAndGet()
-        val counter = txCounter.getAndIncrement()
-        val flags = (EnvelopeFlags.ENCRYPTED.toInt() or EnvelopeFlags.ACK_REQUIRED.toInt()).toByte()
-        val aad = ProtocolCrypto.buildEnvelopeAad(
-            ProtocolConstants.PROTOCOL_VERSION,
-            flags,
-            type,
-            messageId,
-            counter
-        )
-        val ciphertext = ProtocolCrypto.encryptAesGcm(txKey, txSalt, counter, plaintext, aad)
-        val envelope = WireEnvelope(
-            flags = flags,
-            type = type,
-            messageId = messageId,
-            counter = counter,
-            payload = ciphertext
-        )
-        val encoded = envelope.encode()
-        val deferred = CompletableDeferred<AckPayload>()
-        pendingAcks[messageId] = deferred
-
+        val metadataMessage = type == MessageType.PEER_METADATA_UPDATE || type == MessageType.PEER_METADATA_SYNC
+        val pendingMessageIds = mutableListOf<Long>()
+        var messageId = 0L
+        var envelope: WireEnvelope? = null
+        var deferred: CompletableDeferred<AckPayload>? = null
+        var createFreshEnvelope = true
         try {
             for (attempt in 1..maxRetries) {
-                val transferId = transferIdGen.getAndIncrement() and 0xFF
-                val chunks = FrameFragmenter.fragment(encoded, transferId, maxTransportFrameBytes())
-                for (chunk in chunks) {
-                    sendRawChunk(chunk.encode())
+                if (createFreshEnvelope) {
+                    messageId = msgIdGenerator.incrementAndGet()
+                    val counter = txCounter.getAndIncrement()
+                    val flags = (EnvelopeFlags.ENCRYPTED.toInt() or EnvelopeFlags.ACK_REQUIRED.toInt()).toByte()
+                    val aad = ProtocolCrypto.buildEnvelopeAad(
+                        ProtocolConstants.PROTOCOL_VERSION,
+                        flags,
+                        type,
+                        messageId,
+                        counter
+                    )
+                    val ciphertext = ProtocolCrypto.encryptAesGcm(txKey, txSalt, counter, plaintext, aad)
+                    envelope = WireEnvelope(
+                        flags = flags,
+                        type = type,
+                        messageId = messageId,
+                        counter = counter,
+                        payload = ciphertext
+                    )
+                    deferred = CompletableDeferred<AckPayload>()
+                    pendingAcks[messageId] = deferred!!
+                    pendingMessageIds += messageId
+                    createFreshEnvelope = false
                 }
-                val ack = withTimeoutOrNull(ackTimeoutMs) { deferred.await() }
+                val transferId = transferIdGen.getAndIncrement() and 0xFF
+                val chunks = FrameFragmenter.fragment(envelope!!.encode(), transferId, maxTransportFrameBytes())
+                sendMutex.withLock {
+                    for (chunk in chunks) sendRawChunk(chunk.encode())
+                }
+                val ack = withTimeoutOrNull(ackTimeoutMs) { deferred!!.await() }
                 if (ack != null) {
+                    if (metadataMessage && ack.statusCode == AckPayload.STATUS_BAD_FORMAT && attempt < maxRetries) {
+                        createFreshEnvelope = true
+                        continue
+                    }
                     return SendResult.Acked(ack, attempt)
                 }
                 if (attempt < maxRetries) {
@@ -184,12 +201,24 @@ class ReliableEncryptedChannel(
         } catch (e: Exception) {
             return SendResult.Failed(e.message ?: "Transport send failure", e)
         } finally {
-            pendingAcks.remove(messageId)
+            pendingMessageIds.forEach { pendingAcks.remove(it) }
         }
     }
 
     suspend fun sendShareLink(payload: ShareLinkPayload): SendResult =
         sendEncryptedReliable(MessageType.SHARE_LINK, payload.encode())
+
+    suspend fun sendPeerMetadataUpdate(payload: PeerMetadataPayload): SendResult =
+        sendEncryptedReliable(MessageType.PEER_METADATA_UPDATE, payload.encode())
+
+    suspend fun sendPeerMetadataSync(payload: PeerMetadataPayload): SendResult =
+        sendEncryptedReliable(MessageType.PEER_METADATA_SYNC, payload.encode())
+
+    suspend fun sendCapabilityProbe(nonce: Int = StatusPingCapabilityCodec.newNonce()): SendResult =
+        sendEncryptedReliable(
+            MessageType.STATUS_PING,
+            StatusPingCapabilityCodec.encodeRequest(nonce)
+        )
 
     /**
      * Feeds an incoming raw transport chunk. When a complete encrypted envelope is reassembled:
@@ -246,10 +275,21 @@ class ReliableEncryptedChannel(
                         throw SecurityException("Stale SHARE_LINK timestamp skew=${skew}ms")
                     }
                 }
-                val okAck = AckPayload(envelope.messageId, AckPayload.STATUS_OK, "ok")
-                replayGuard.recordAck(envelope.messageId, okAck)
+                val status = if (envelope.type == MessageType.PEER_METADATA_UPDATE ||
+                    envelope.type == MessageType.PEER_METADATA_SYNC
+                ) {
+                    try {
+                        onControlOrMetadataReceived(envelope.type, plaintext)
+                    } catch (_: Exception) {
+                        AckPayload.STATUS_BAD_FORMAT
+                    }
+                } else {
+                    AckPayload.STATUS_OK
+                }
+                val ack = AckPayload(envelope.messageId, status, if (status == AckPayload.STATUS_OK) "ok" else "metadata_rejected")
+                replayGuard.recordAck(envelope.messageId, ack)
                 if ((envelope.flags.toInt() and EnvelopeFlags.ACK_REQUIRED.toInt()) != 0) {
-                    sendEncryptedAck(okAck)
+                    sendEncryptedAck(ack)
                 }
                 return DecryptedMessage(envelope.type, envelope.messageId, envelope.counter, plaintext, isDuplicate = false)
             }
@@ -280,8 +320,10 @@ class ReliableEncryptedChannel(
             transferIdGen.getAndIncrement() and 0xFF,
             maxTransportFrameBytes()
         )
-        for (chunk in chunks) {
-            sendRawChunk(chunk.encode())
+        sendMutex.withLock {
+            for (chunk in chunks) {
+                sendRawChunk(chunk.encode())
+            }
         }
     }
 }

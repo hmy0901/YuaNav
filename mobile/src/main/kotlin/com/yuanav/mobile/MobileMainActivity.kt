@@ -328,6 +328,7 @@ class MobileMainActivity : AppCompatActivity() {
 
         val inflater = LayoutInflater.from(this)
         val scale = appearanceStore.uiFontScale.multiplier
+        val nameCounts = trustedPeers.groupingBy { it.displayName }.eachCount()
         trustedPeers.forEach { peer ->
             val row = inflater.inflate(R.layout.item_paired_headunit, containerPairedList, false)
             val tvName = row.findViewById<TextView>(R.id.tvPeerName)
@@ -336,7 +337,11 @@ class MobileMainActivity : AppCompatActivity() {
             val btnAction = row.findViewById<MaterialButton>(R.id.btnPeerAction)
 
             val isDefault = peer.peerIdentityId == currentDefault
-            tvName.text = peer.displayName
+            tvName.text = if ((nameCounts[peer.displayName] ?: 0) > 1) {
+                getString(R.string.peer_same_name_fmt, peer.displayName, peer.identityHintHex.take(6))
+            } else {
+                peer.displayName
+            }
             tvName.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f * scale)
             tvDef.visibility = if (isDefault) View.VISIBLE else View.GONE
             tvMeta.text = if (peer.transportType == "LAN") getString(R.string.badge_lan) else getString(R.string.badge_ble)
@@ -654,7 +659,7 @@ class MobileMainActivity : AppCompatActivity() {
                 if (!found.containsKey(hu.address)) {
                     found[hu.address] = hu
                     val hintLabel = hu.identityHintHex?.take(6) ?: hu.address.takeLast(5)
-                    names.add("${hu.name} [ID:$hintLabel, ${hu.rssi} dBm]")
+                    names.add("${getString(R.string.unverified_hint_fmt, hu.name)} [ID:$hintLabel, ${hu.rssi} dBm]")
                 }
             },
             onError = { err -> runOnUiThread { showTransferStatus(err) } }

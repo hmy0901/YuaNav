@@ -26,10 +26,15 @@ import com.yuanav.protocol.ChunkReassembler
 import com.yuanav.protocol.FrameFragmenter
 import com.yuanav.protocol.HeadunitPairingAndAuthServer
 import com.yuanav.protocol.MessageType
+import com.yuanav.protocol.AckPayload
+import com.yuanav.protocol.PeerCapabilities
+import com.yuanav.protocol.PeerMetadataPayload
 import com.yuanav.protocol.ProtocolConstants
 import com.yuanav.protocol.ProtocolCrypto
 import com.yuanav.protocol.ReliableEncryptedChannel
 import com.yuanav.protocol.SessionAuthOutcome
+import com.yuanav.protocol.StatusPingCapabilityCodec
+import com.yuanav.protocol.StatusPingCapabilityMessage
 import com.yuanav.protocol.SessionKeys
 import com.yuanav.protocol.SessionRole
 import com.yuanav.protocol.ShareLinkPayload
@@ -42,7 +47,6 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
-import java.nio.charset.StandardCharsets
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
@@ -66,18 +70,30 @@ class BleHeadunitGattServer(
     private val onStateChanged: (String) -> Unit,
     private val onLifecycleStateChanged: (BleLinkUiState, String) -> Unit = { _, _ -> },
     private val onPairingPending: (peerIdentityId: String, peerName: String, sasCode: String, decide: (Boolean) -> Unit) -> Unit,
-    private val onShareLinkReceived: (peerIdentityId: String, payload: ShareLinkPayload, isDuplicate: Boolean) -> Unit
+    private val onShareLinkReceived: (peerIdentityId: String, payload: ShareLinkPayload, isDuplicate: Boolean) -> Unit,
+    localDisplayProfileProvider: (() -> LocalDisplayProfile)? = null
 ) {
     companion object {
         const val MANUFACTURER_ID_YUANAV = 0x594E // "YN"
     }
 
     private val lifecycleScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val profileProvider = localDisplayProfileProvider ?: {
+        LocalDisplayProfile(headunitDisplayName, 0L, 0L)
+    }
     private var sessionScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val authServer = HeadunitPairingAndAuthServer(
         localIdentityId = headunitIdentityId,
         localDisplayName = headunitDisplayName,
-        lookupTrustedPeer = { mobileId -> peerStore.findByIdentityId(mobileId)?.toCredential() }
+        lookupTrustedPeer = { mobileId -> peerStore.findByIdentityId(mobileId)?.toCredential() },
+        localDisplayNameProvider = { profileProvider().displayName },
+        localMetadataProvider = {
+            profileProvider().let {
+                com.yuanav.protocol.SessionAuthTrailingExtension(
+                    PeerCapabilities.LOCAL_MASK, it.nameRevision, it.updatedAtEpochMs, it.displayName
+                )
+            }
+        }
     )
 
     private val activeGeneration = AtomicLong(0L)
@@ -95,6 +111,8 @@ class BleHeadunitGattServer(
     private val deviceMtus = ConcurrentHashMap<String, Int>()
     private val controlReassemblers = ConcurrentHashMap<String, ChunkReassembler>()
     private val activeChannels = ConcurrentHashMap<String, Pair<String, ReliableEncryptedChannel>>()
+    private val metadataProbeWaiters = ConcurrentHashMap<String, ConcurrentHashMap<Int, CompletableDeferred<Int>>>()
+    private val metadataCapablePeers = ConcurrentHashMap.newKeySet<String>()
     private val pendingPairs = ConcurrentHashMap<String, Pair<HeadunitPairingAndAuthServer.PendingHeadunitPair, CompletableDeferred<Boolean>>>()
     private val pendingSilentAuths = ConcurrentHashMap<String, HeadunitPairingAndAuthServer.PendingHeadunitSilentAuth>()
     private val transferSeq = AtomicInteger(1)
@@ -171,6 +189,8 @@ class BleHeadunitGattServer(
         pendingPairs.clear()
         pendingSilentAuths.clear()
         activeChannels.clear()
+        metadataProbeWaiters.clear()
+        metadataCapablePeers.clear()
         controlReassemblers.clear()
         deviceMtus.clear()
 
@@ -319,6 +339,8 @@ class BleHeadunitGattServer(
                 onStateChanged("BLE 連線建立，正在驗證信任憑證...")
             } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
                 activeChannels.remove(addr)
+                metadataCapablePeers.remove(addr)
+                metadataProbeWaiters.remove(addr)
                 controlReassemblers.remove(addr)
                 pendingPairs.remove(addr)?.second?.complete(false)
                 pendingSilentAuths.remove(addr)
@@ -343,8 +365,8 @@ class BleHeadunitGattServer(
         ) {
             if (activeGeneration.get() != generation) return
             if (characteristic.uuid == BleProtocolUuids.CHAR_INFO_READ_UUID) {
-                val info = "YuaNav|v2|$headunitIdentityId|$headunitDisplayName".toByteArray(StandardCharsets.UTF_8)
-                val slice = if (offset < info.size) info.copyOfRange(offset, info.size) else ByteArray(0)
+                val info = CharInfoReadCodec.encode(headunitIdentityId, profileProvider(), PeerCapabilities.LOCAL_MASK)
+                val slice = if (offset in 0 until info.size) info.copyOfRange(offset, info.size) else ByteArray(0)
                 gattServer?.sendResponse(device, requestId, BluetoothGatt.GATT_SUCCESS, offset, slice)
             } else {
                 gattServer?.sendResponse(device, requestId, BluetoothGatt.GATT_READ_NOT_PERMITTED, offset, null)
@@ -396,7 +418,12 @@ class BleHeadunitGattServer(
         }
     }
 
-    private fun createChannel(generation: Long, device: BluetoothDevice, keys: SessionKeys): ReliableEncryptedChannel =
+    private fun createChannel(
+        generation: Long,
+        device: BluetoothDevice,
+        keys: SessionKeys,
+        peerIdentityId: String
+    ): ReliableEncryptedChannel =
         ReliableEncryptedChannel(
             role = SessionRole.HEADUNIT,
             sessionKeys = keys,
@@ -406,6 +433,13 @@ class BleHeadunitGattServer(
                     notifyDevice(device, chunk)
                     delay(10L)
                 }
+            },
+            onControlOrMetadataReceived = { _, plaintext ->
+                val payload = PeerMetadataPayload.decode(plaintext)
+                peerStore.updatePeerMetadata(
+                    peerIdentityId, payload.displayName, payload.nameRevision,
+                    payload.updatedAtEpochMs, payload.capabilityMask
+                )
             }
         )
 
@@ -419,6 +453,8 @@ class BleHeadunitGattServer(
                 if (msg.type == MessageType.SHARE_LINK) {
                     val share = ShareLinkPayload.decode(msg.plaintext)
                     onShareLinkReceived(activeEntry.first, share, msg.isDuplicate)
+                } else if (msg.type == MessageType.STATUS_PING) {
+                    handleCapabilityMessage(addr, activeEntry.second, msg.plaintext)
                 }
                 return
             } catch (_: SecurityException) {
@@ -460,7 +496,7 @@ class BleHeadunitGattServer(
         pendingPairs[addr] = pending to decisionDeferred
 
         sendControlEnvelope(generation, device, pending.respEnvelope)
-        onStateChanged("首次配對請求：${pending.mobileDisplayName}（等待 SAS 驗證）")
+        onStateChanged("首次配對請求：${pending.mobileDisplayName}（待驗證提示，等待 SAS 驗證）")
 
         onPairingPending(
             pending.mobileIdentityId,
@@ -496,7 +532,9 @@ class BleHeadunitGattServer(
                     masterPairKey = pending.material.masterPairKey
                 )
             )
-            activeChannels[addr] = pending.mobileIdentityId to createChannel(generation, device, pending.material.initialSessionKeys)
+            val channel = createChannel(generation, device, pending.material.initialSessionKeys, pending.mobileIdentityId)
+            activeChannels[addr] = pending.mobileIdentityId to channel
+            startCapabilityNegotiation(addr, channel)
             onLifecycleStateChanged(BleLinkUiState.CONNECTED, "paired_ok")
             onStateChanged("永久配對完成：${pending.mobileDisplayName}（之後將自動靜默重連）")
         } else {
@@ -513,6 +551,8 @@ class BleHeadunitGattServer(
             pendingSilentAuths[addr] = pending
         } else {
             activeChannels.remove(addr)
+            metadataCapablePeers.remove(addr)
+            metadataProbeWaiters.remove(addr)
             onStateChanged("已拒絕未授權或金鑰不符之裝置連線")
         }
         sendControlEnvelope(generation, device, respOrReject)
@@ -525,15 +565,71 @@ class BleHeadunitGattServer(
         when (val outcome = authServer.verifySilentAuthConfirm(pending, envelope)) {
             is SessionAuthOutcome.Authenticated -> {
                 peerStore.updateLastKnownAddress(outcome.peerIdentityId, addr)
-                activeChannels[addr] = outcome.peerIdentityId to createChannel(generation, device, outcome.freshSessionKeys)
+                val channel = createChannel(generation, device, outcome.freshSessionKeys, outcome.peerIdentityId)
+                activeChannels[addr] = outcome.peerIdentityId to channel
+                startCapabilityNegotiation(addr, channel)
                 onLifecycleStateChanged(BleLinkUiState.CONNECTED, "silent_auth_ok")
-                onStateChanged("已自動靜默驗證：${outcome.peerDisplayName}（免 SAS，全新加密會話）")
+                onStateChanged("已自動靜默驗證已配對裝置（免 SAS，全新加密會話）")
             }
             is SessionAuthOutcome.Rejected -> {
                 activeChannels.remove(addr)
                 onStateChanged("雙向驗證失敗：${outcome.detail}")
             }
         }
+    }
+
+    private fun handleCapabilityMessage(address: String, channel: ReliableEncryptedChannel, bytes: ByteArray) {
+        when (val message = StatusPingCapabilityCodec.decode(bytes)) {
+            is StatusPingCapabilityMessage.Request -> sessionScope.launch {
+                channel.sendEncryptedReliable(
+                    MessageType.STATUS_PING,
+                    StatusPingCapabilityCodec.encodeResponse(message.nonce)
+                )
+            }
+            is StatusPingCapabilityMessage.Response ->
+                metadataProbeWaiters[address]?.get(message.nonce)?.complete(message.capabilitiesMask)
+            null -> Unit
+        }
+    }
+
+    private fun startCapabilityNegotiation(
+        address: String,
+        channel: ReliableEncryptedChannel
+    ) {
+        metadataProbeWaiters[address] = ConcurrentHashMap()
+        sessionScope.launch {
+            delay(120L)
+            repeat(2) {
+                if (metadataCapablePeers.contains(address)) return@launch
+                val nonce = StatusPingCapabilityCodec.newNonce()
+                val waiter = CompletableDeferred<Int>()
+                metadataProbeWaiters[address]?.put(nonce, waiter)
+                val sendJob = launch {
+                    channel.sendEncryptedReliable(MessageType.STATUS_PING, StatusPingCapabilityCodec.encodeRequest(nonce))
+                }
+                val caps = withTimeoutOrNull(2_000L) { waiter.await() }
+                metadataProbeWaiters[address]?.remove(nonce)
+                if (caps != null && (caps and PeerCapabilities.CAP_PEER_METADATA_V1) != 0) {
+                    metadataCapablePeers.add(address)
+                    channel.sendPeerMetadataSync(localMetadataPayload())
+                    return@launch
+                }
+                sendJob.cancel()
+            }
+        }
+    }
+
+    fun pushLocalDisplayNameIfConnected() {
+        val payload = localMetadataPayload()
+        activeChannels.forEach { (address, entry) ->
+            if (metadataCapablePeers.contains(address)) {
+                sessionScope.launch { entry.second.sendPeerMetadataUpdate(payload) }
+            }
+        }
+    }
+
+    private fun localMetadataPayload(): PeerMetadataPayload = profileProvider().let {
+        PeerMetadataPayload(it.displayName, it.nameRevision, it.updatedAtEpochMs, PeerCapabilities.LOCAL_MASK)
     }
 
     private suspend fun sendControlEnvelope(generation: Long, device: BluetoothDevice, envelope: WireEnvelope) {

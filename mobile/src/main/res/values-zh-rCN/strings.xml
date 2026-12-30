@@ -74,7 +74,7 @@
     <string name="ble_scan_empty">未扫描到 YuaNav BLE 车机。请确认车机蓝牙已开启，或改用 LAN 备用。</string>
     <string name="ble_pick_device_title">选择要永久配对的车机</string>
     <string name="sas_title">首次配对：核对 6 位安全码</string>
-    <string name="sas_body_fmt">车机：%1$s\n\n请确认车机屏幕显示相同安全码：\n\n        %2$s\n\n授权后将以 Android Keystore 加密保存长期密钥，之后开关蓝牙或重启均免再输入。</string>
+    <string name="sas_body_fmt">车机名称：%1$s（待验证提示）\n\n名称由对端提供，请勿用名称判断身份；请确认车机屏幕显示相同安全码：\n\n        %2$s\n\n授权后将以 Android Keystore 加密保存长期密钥，之后开关蓝牙或重启均免再输入。</string>
     <string name="btn_sas_confirm">一致，永久授权</string>
     <string name="msg_pair_committed_fmt">永久配对完成：「%1$s」（之后自动静默重连）</string>
     <string name="msg_pair_aborted">配对未完成（已取消或验证失败，未保存信任）</string>
@@ -88,6 +88,14 @@
     <string name="settings_title">设置</string>
     <string name="settings_group_general">通用与外观</string>
     <string name="settings_group_connection">连接与发送</string>
+    <string name="pref_local_display_name">YuaNav 蓝牙显示名称</string>
+    <string name="pref_local_display_name_desc">仅供 YuaNav 配对和已配对设备显示，并非 Android 系统蓝牙名称。</string>
+    <string name="action_edit_local_display_name">编辑显示名称</string>
+    <string name="action_reset_local_display_name">重设为默认名称</string>
+    <string name="hint_local_display_name">最多 24 个字符簇（UTF-8 最多 96 字节）</string>
+    <string name="error_invalid_local_display_name">名称无效：请移除控制字符，并限制在 24 个字符簇、96 UTF-8 字节以内。</string>
+    <string name="peer_same_name_fmt">%1$s [ID:%2$s]</string>
+    <string name="unverified_hint_fmt">%1$s（待验证提示）</string>
     <string name="settings_group_updates">版本更新与关于</string>
     <string name="pref_language">应用语言</string>
     <string name="pref_theme">主题外观</string>

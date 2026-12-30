@@ -3,4 +3,13 @@
     <string name="app_name">YuaNav 手機端</string>
     <string name="brand_title">YuaNav</string>
     <string name="brand_subtitle">手機導航傳送端</string>
+    <string name="pref_local_display_name">YuaNav 藍牙顯示名稱</string>
+    <string name="pref_local_display_name_desc">僅供 YuaNav 配對與已配對裝置顯示，並非 Android 系統藍牙名稱。</string>
+    <string name="action_edit_local_display_name">編輯顯示名稱</string>
+    <string name="action_reset_local_display_name">重設為預設名稱</string>
+    <string name="hint_local_display_name">最多 24 個字元群組（UTF-8 最多 96 bytes）</string>
+    <string name="error_invalid_local_display_name">名稱無效：請移除控制字元並限制在 24 個字元群組、96 UTF-8 bytes 內。</string>
+    <string name="peer_same_name_fmt">%1$s [ID:%2$s]</string>
+    <string name="sas_body_fmt">車機名稱：%1$s（待驗證提示）\n\n名稱由對端提供，請勿用名稱判定身分；請確認車機畫面顯示相同安全碼：\n\n        %2$s\n\n授權後將以 Android Keystore 加密保存長期金鑰，之後開關藍牙或重開機皆免再輸入。</string>
+    <string name="unverified_hint_fmt">%1$s（待驗證提示）</string>
 </resources>

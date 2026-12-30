@@ -11,6 +11,10 @@ import com.yuanav.transport.ble.AndroidKeystorePeerStore
 import com.yuanav.transport.ble.BleMobileGattClient
 import com.yuanav.transport.ble.BleRadioState
 import com.yuanav.transport.ble.LocalDeviceIdentityStore
+import com.yuanav.transport.ble.LocalDisplayNameStore
+import com.yuanav.transport.ble.LocalDisplayProfile
+import com.yuanav.protocol.PeerCapabilities
+import com.yuanav.protocol.SessionAuthTrailingExtension
 import com.yuanav.transport.lan.LanMobileFallbackClient
 
 /**
@@ -32,13 +36,35 @@ object MobileTransferStateHolder {
     @Volatile
     private var lanClientInstance: LanMobileFallbackClient? = null
 
+    @Volatile
+    private var displayNameStoreInstance: LocalDisplayNameStore? = null
+
+    @Synchronized
+    fun localDisplayNameStore(context: Context): LocalDisplayNameStore {
+        displayNameStoreInstance?.let { return it }
+        val appCtx = context.applicationContext
+        return LocalDisplayNameStore(
+            appCtx,
+            defaultNameProvider = { Build.MODEL },
+            fallbackName = "YuaNav Phone"
+        ).also { displayNameStoreInstance = it }
+    }
+
+    fun notifyLocalDisplayNameChanged(context: Context) {
+        bleClient(context).notifyLocalDisplayNameChanged()
+    }
+
     @Synchronized
     fun bleClient(context: Context): BleMobileGattClient {
         bleClientInstance?.let { return it }
         val appCtx = context.applicationContext
         val localId = LocalDeviceIdentityStore(appCtx, "YN-MOB").getOrCreateIdentityId()
         val peerStore = AndroidKeystorePeerStore(appCtx)
-        return BleMobileGattClient(appCtx, localId, Build.MODEL, peerStore).also {
+        val store = localDisplayNameStore(appCtx)
+        return BleMobileGattClient(
+            appCtx, localId, store.profile().displayName, peerStore,
+            localDisplayProfileProvider = { store.profile() }
+        ).also {
             bleClientInstance = it
         }
     }
@@ -48,7 +74,29 @@ object MobileTransferStateHolder {
         lanClientInstance?.let { return it }
         val appCtx = context.applicationContext
         val localId = LocalDeviceIdentityStore(appCtx, "YN-MOB").getOrCreateIdentityId()
-        return LanMobileFallbackClient(localId, Build.MODEL).also {
+        val store = localDisplayNameStore(appCtx)
+        val peerStore = AndroidKeystorePeerStore(appCtx)
+        return LanMobileFallbackClient(
+            localId,
+            store.profile().displayName,
+            localDisplayNameProvider = { store.profile().displayName },
+            localMetadataProvider = {
+                store.profile().let { profile ->
+                    SessionAuthTrailingExtension(
+                        PeerCapabilities.LOCAL_MASK,
+                        profile.nameRevision,
+                        profile.updatedAtEpochMs,
+                        profile.displayName
+                    )
+                }
+            },
+            onPeerMetadata = { peerId, metadata ->
+                peerStore.updatePeerMetadata(
+                    peerId, metadata.displayName, metadata.nameRevision,
+                    metadata.updatedAtEpochMs, metadata.capabilityMask
+                )
+            }
+        ).also {
             lanClientInstance = it
         }
     }

@@ -79,7 +79,8 @@
     <string name="ble_scan_empty">未掃描到 YuaNav BLE 車機。請確認車機藍牙已開啟，或改用 LAN 備援。</string>
     <string name="ble_pick_device_title">選擇要永久配對的車機</string>
     <string name="sas_title">首次配對：核對 6 位數安全碼</string>
-    <string name="sas_body_fmt">車機：%1$s\n\n請確認車機畫面顯示相同安全碼：\n\n        %2$s\n\n授權後將以 Android Keystore 加密保存長期金鑰，之後開關藍牙或重開機皆免再輸入。</string>
+    <string name="sas_body_fmt">車機名稱：%1$s（待驗證提示）\n\n名稱由對端提供，請勿用名稱判定身分；請確認車機畫面顯示相同安全碼：\n\n        %2$s\n\n授權後將以 Android Keystore 加密保存長期金鑰，之後開關藍牙或重開機皆免再輸入。</string>
+    <string name="unverified_hint_fmt">%1$s（待驗證提示）</string>
     <string name="btn_sas_confirm">一致，永久授權</string>
     <string name="msg_pair_committed_fmt">永久配對完成：「%1$s」（之後自動靜默重連）</string>
     <string name="msg_pair_aborted">配對未完成（已取消或驗證失敗，未保存信任）</string>
@@ -98,6 +99,13 @@
     <string name="pref_language">應用程式語言</string>
     <string name="pref_theme">佈景主題</string>
     <string name="pref_font_size">介面字體大小</string>
+    <string name="pref_local_display_name">YuaNav 藍牙顯示名稱</string>
+    <string name="pref_local_display_name_desc">僅供 YuaNav 配對與已配對裝置顯示，並非 Android 系統藍牙名稱。</string>
+    <string name="action_edit_local_display_name">編輯顯示名稱</string>
+    <string name="action_reset_local_display_name">重設為預設名稱</string>
+    <string name="hint_local_display_name">最多 24 個字元群組（UTF-8 最多 96 bytes）</string>
+    <string name="error_invalid_local_display_name">名稱無效：請移除控制字元並限制在 24 個字元群組、96 UTF-8 bytes 內。</string>
+    <string name="peer_same_name_fmt">%1$s [ID:%2$s]</string>
     <string name="pref_reset_defaults">恢復預設外觀設定</string>
     <string name="pref_auto_send">分享後自動傳送至預設車機</string>
     <string name="pref_auto_send_desc">從 Google Maps 分享時立即靜默連線並傳送，無須手動再按一次</string>
