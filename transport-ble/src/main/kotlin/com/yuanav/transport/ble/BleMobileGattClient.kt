@@ -41,6 +41,7 @@ import com.yuanav.protocol.WireEnvelope
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -124,6 +125,8 @@ class BleMobileGattClient(
     @Volatile
     private var connectedReadyDeferred: CompletableDeferred<Boolean>? = null
     @Volatile
+    private var infoReadPendingGeneration: Long? = null
+    @Volatile
     private var mtuSettledDeferred: CompletableDeferred<Int>? = null
     @Volatile
     private var writeDoneDeferred: CompletableDeferred<Int>? = null
@@ -131,12 +134,22 @@ class BleMobileGattClient(
     private var controlRespDeferred: CompletableDeferred<WireEnvelope>? = null
     @Volatile
     private var activeChannel: ReliableEncryptedChannel? = null
+    private class MetadataSession(
+        val peerId: String,
+        val generation: Long,
+        val gatt: BluetoothGatt,
+        val channel: ReliableEncryptedChannel
+    ) {
+        val probeWaiters = ConcurrentHashMap<Int, CompletableDeferred<Int>>()
+        @Volatile var capable = false
+        @Volatile var negotiationJob: Job? = null
+    }
+
+    @Volatile
+    private var metadataSession: MetadataSession? = null
     @Volatile
     var pendingCharInfoHint: CharInfoReadHint? = null
         private set
-    private val metadataProbeWaiters = ConcurrentHashMap<Int, CompletableDeferred<Int>>()
-    @Volatile
-    private var metadataSupportedPeerId: String? = null
     @Volatile
     private var controlReassembler: ChunkReassembler = ChunkReassembler()
     private val transferSeq = AtomicInteger(1)
@@ -493,8 +506,11 @@ class BleMobileGattClient(
         rxChar = null
         infoChar = null
         activeChannel = null
-        metadataSupportedPeerId = null
-        metadataProbeWaiters.clear()
+        metadataSession?.let { session ->
+            session.negotiationJob?.cancel()
+            session.probeWaiters.values.forEach { it.cancel() }
+        }
+        metadataSession = null
         pendingCharInfoHint = null
         controlReassembler = ChunkReassembler()
 
@@ -516,11 +532,13 @@ class BleMobileGattClient(
 
     private fun createChannel(keys: SessionKeys): ReliableEncryptedChannel {
         val peerId = activePeerIdentityId
+        val expectedGatt = activeGatt ?: throw IllegalStateException("BLE GATT not connected")
+        val expectedGeneration = gattGeneration.get()
         return ReliableEncryptedChannel(
             role = SessionRole.MOBILE,
             sessionKeys = keys,
             maxTransportFrameBytes = { usableMtu },
-            sendRawChunk = { chunk -> writeRxChunkSerialized(chunk) },
+            sendRawChunk = { chunk -> writeRxChunkSerialized(chunk, expectedGatt, expectedGeneration) },
             onControlOrMetadataReceived = { _, plaintext ->
                 val metadata = PeerMetadataPayload.decode(plaintext)
                 val boundPeer = peerId ?: return@ReliableEncryptedChannel AckPayload.STATUS_METADATA_UNAUTHORIZED
@@ -534,12 +552,16 @@ class BleMobileGattClient(
 
     suspend fun pushLocalDisplayNameIfConnected(): Boolean {
         val channel = activeChannel ?: return false
-        if (metadataSupportedPeerId != activePeerIdentityId) return false
+        val session = metadataSession ?: return false
+        if (session.channel !== channel || !session.capable ||
+            session.peerId != activePeerIdentityId || session.generation != gattGeneration.get()
+        ) return false
         val profile = profileProvider()
-        channel.sendPeerMetadataUpdate(
+        val result = channel.sendPeerMetadataUpdate(
             PeerMetadataPayload(profile.displayName, profile.nameRevision, profile.updatedAtEpochMs, PeerCapabilities.LOCAL_MASK)
         )
-        return true
+        return result is SendResult.Acked &&
+            result.ack.statusCode == AckPayload.STATUS_OK
     }
 
     fun notifyLocalDisplayNameChanged() {
@@ -547,9 +569,11 @@ class BleMobileGattClient(
     }
 
     private suspend fun sendControlOnly(envelope: WireEnvelope) {
+        val expectedGatt = activeGatt ?: throw IllegalStateException("BLE GATT not connected")
+        val expectedGeneration = gattGeneration.get()
         val chunks = FrameFragmenter.fragment(envelope.encode(), transferSeq.getAndIncrement(), usableMtu)
         for (chunk in chunks) {
-            writeRxChunkSerialized(chunk.encode())
+            writeRxChunkSerialized(chunk.encode(), expectedGatt, expectedGeneration)
         }
     }
 
@@ -566,9 +590,16 @@ class BleMobileGattClient(
     }
 
     @SuppressLint("MissingPermission")
-    private suspend fun writeRxChunkSerialized(bytes: ByteArray) {
+    private suspend fun writeRxChunkSerialized(
+        bytes: ByteArray,
+        expectedGatt: BluetoothGatt? = activeGatt,
+        expectedGeneration: Long = gattGeneration.get()
+    ) {
         writeMutex.withLock {
-            val gatt = activeGatt ?: throw IllegalStateException("BLE GATT not connected")
+            val gatt = expectedGatt ?: throw IllegalStateException("BLE GATT not connected")
+            if (gattGeneration.get() != expectedGeneration || activeGatt !== gatt) {
+                throw IllegalStateException("BLE GATT session changed")
+            }
             val rx = rxChar ?: throw IllegalStateException("RX characteristic unavailable")
             val done = CompletableDeferred<Int>()
             writeDoneDeferred = done
@@ -585,11 +616,18 @@ class BleMobileGattClient(
             }
             if (!started) {
                 delay(25L)
+                if (gattGeneration.get() != expectedGeneration || activeGatt !== gatt) {
+                    throw IllegalStateException("BLE GATT session changed")
+                }
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                    gatt.writeCharacteristic(rx, bytes, BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT)
+                    if (gatt.writeCharacteristic(rx, bytes, BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT) !=
+                        android.bluetooth.BluetoothStatusCodes.SUCCESS
+                    ) throw IllegalStateException("BLE characteristic write was rejected")
                 } else {
                     @Suppress("DEPRECATION")
-                    gatt.writeCharacteristic(rx)
+                    if (!gatt.writeCharacteristic(rx)) {
+                        throw IllegalStateException("BLE characteristic write was rejected")
+                    }
                 }
             }
             withTimeoutOrNull(2_000L) { done.await() }
@@ -631,6 +669,11 @@ class BleMobileGattClient(
             } else {
                 activeChannel = null
                 activePeerIdentityId = null
+                metadataSession?.let { session ->
+                    session.negotiationJob?.cancel()
+                    session.probeWaiters.values.forEach { it.cancel() }
+                }
+                metadataSession = null
                 connectedReadyDeferred?.complete(false)
                 writeDoneDeferred?.complete(BluetoothGatt.GATT_FAILURE)
             }
@@ -663,26 +706,33 @@ class BleMobileGattClient(
                 connectedReadyDeferred?.complete(false)
                 return
             }
-            infoChar?.let { gatt.readCharacteristic(it) }
             gatt.setCharacteristicNotification(tx, true)
             val cccd = tx.getDescriptor(BleProtocolUuids.CCCD_UUID)
             if (cccd != null) {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                    gatt.writeDescriptor(cccd, BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE)
+                val started = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    gatt.writeDescriptor(cccd, BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE) ==
+                        android.bluetooth.BluetoothStatusCodes.SUCCESS
                 } else {
                     @Suppress("DEPRECATION")
                     cccd.value = BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
                     @Suppress("DEPRECATION")
                     gatt.writeDescriptor(cccd)
                 }
+                if (!started) {
+                    connectedReadyDeferred?.complete(false)
+                }
             } else {
-                connectedReadyDeferred?.complete(true)
+                finishSubscriptionSetup(gatt, generation)
             }
         }
 
         override fun onDescriptorWrite(gatt: BluetoothGatt, descriptor: BluetoothGattDescriptor, status: Int) {
             if (isStale(gatt)) return
-            connectedReadyDeferred?.complete(status == BluetoothGatt.GATT_SUCCESS)
+            if (status == BluetoothGatt.GATT_SUCCESS) {
+                finishSubscriptionSetup(gatt, generation)
+            } else {
+                connectedReadyDeferred?.complete(false)
+            }
         }
 
         override fun onCharacteristicWrite(
@@ -701,10 +751,11 @@ class BleMobileGattClient(
             characteristic: BluetoothGattCharacteristic,
             status: Int
         ) {
-            if (isStale(gatt) || status != BluetoothGatt.GATT_SUCCESS ||
-                characteristic.uuid != BleProtocolUuids.CHAR_INFO_READ_UUID
-            ) return
-            characteristic.value?.copyOf()?.let(::recordCharInfoHint)
+            if (isStale(gatt) || characteristic.uuid != BleProtocolUuids.CHAR_INFO_READ_UUID) return
+            if (status == BluetoothGatt.GATT_SUCCESS) {
+                characteristic.value?.copyOf()?.let(::recordCharInfoHint)
+            }
+            completeInfoReadSetup(gatt, generation)
         }
 
         override fun onCharacteristicRead(
@@ -713,10 +764,46 @@ class BleMobileGattClient(
             value: ByteArray,
             status: Int
         ) {
-            if (isStale(gatt) || status != BluetoothGatt.GATT_SUCCESS ||
-                characteristic.uuid != BleProtocolUuids.CHAR_INFO_READ_UUID
+            if (isStale(gatt) || characteristic.uuid != BleProtocolUuids.CHAR_INFO_READ_UUID) return
+            if (status == BluetoothGatt.GATT_SUCCESS) recordCharInfoHint(value.copyOf())
+            completeInfoReadSetup(gatt, generation)
+        }
+
+        @SuppressLint("MissingPermission")
+        private fun finishSubscriptionSetup(gatt: BluetoothGatt, generation: Long) {
+            if (gattGeneration.get() != generation || activeGatt !== gatt) return
+            val info = infoChar
+            if (info == null) {
+                connectedReadyDeferred?.complete(true)
+                return
+            }
+            infoReadPendingGeneration = generation
+            val started = try {
+                gatt.readCharacteristic(info)
+            } catch (_: Exception) {
+                false
+            }
+            if (!started) {
+                completeInfoReadSetup(gatt, generation)
+                return
+            }
+            scope.launch {
+                delay(500L)
+                if (gattGeneration.get() == generation && activeGatt === gatt &&
+                    infoReadPendingGeneration == generation
+                ) {
+                    infoReadPendingGeneration = null
+                    connectedReadyDeferred?.complete(true)
+                }
+            }
+        }
+
+        private fun completeInfoReadSetup(gatt: BluetoothGatt, generation: Long) {
+            if (gattGeneration.get() != generation || activeGatt !== gatt ||
+                infoReadPendingGeneration != generation
             ) return
-            recordCharInfoHint(value.copyOf())
+            infoReadPendingGeneration = null
+            connectedReadyDeferred?.complete(true)
         }
 
         override fun onCharacteristicChanged(
@@ -768,14 +855,19 @@ class BleMobileGattClient(
                 }
                 val channel = activeChannel ?: return@launch
                 val msg = channel.onRawChunkReceived(bytes) ?: return@launch
-                if (msg.type == MessageType.STATUS_PING) {
+                if (msg.type == MessageType.STATUS_PING && !msg.isDuplicate) {
                     when (val probe = StatusPingCapabilityCodec.decode(msg.plaintext)) {
-                        is StatusPingCapabilityMessage.Request -> channel.sendEncryptedReliable(
-                            MessageType.STATUS_PING,
-                            StatusPingCapabilityCodec.encodeResponse(probe.nonce)
-                        )
-                        is StatusPingCapabilityMessage.Response ->
-                            metadataProbeWaiters[probe.nonce]?.complete(probe.capabilitiesMask)
+                        is StatusPingCapabilityMessage.Request -> scope.launch {
+                            if (activeChannel === channel && gattGeneration.get() == generation) {
+                                channel.sendEncryptedReliable(
+                                    MessageType.STATUS_PING,
+                                    StatusPingCapabilityCodec.encodeResponse(probe.nonce)
+                                )
+                            }
+                        }
+                        is StatusPingCapabilityMessage.Response -> metadataSession
+                            ?.takeIf { it.channel === channel && it.generation == generation }
+                            ?.probeWaiters?.get(probe.nonce)?.complete(probe.capabilitiesMask)
                         null -> Unit
                     }
                 }
@@ -792,24 +884,34 @@ class BleMobileGattClient(
     }
 
     private fun startCapabilityNegotiation(peerId: String, channel: ReliableEncryptedChannel) {
-        metadataSupportedPeerId = null
-        scope.launch {
+        val gatt = activeGatt ?: return
+        val session = MetadataSession(peerId, gattGeneration.get(), gatt, channel)
+        metadataSession?.negotiationJob?.cancel()
+        metadataSession = session
+        session.negotiationJob = scope.launch {
             delay(120L)
             repeat(2) {
-                if (activePeerIdentityId != peerId || metadataSupportedPeerId == peerId) return@launch
+                if (metadataSession !== session || activePeerIdentityId != peerId ||
+                    gattGeneration.get() != session.generation || activeGatt !== gatt ||
+                    session.capable
+                ) return@launch
                 val nonce = StatusPingCapabilityCodec.newNonce()
                 val waiter = CompletableDeferred<Int>()
-                metadataProbeWaiters[nonce] = waiter
+                session.probeWaiters[nonce] = waiter
                 val sendJob = launch {
-                    channel.sendEncryptedReliable(
-                        MessageType.STATUS_PING,
-                        StatusPingCapabilityCodec.encodeRequest(nonce)
-                    )
+                    if (metadataSession === session && activeGatt === gatt &&
+                        gattGeneration.get() == session.generation
+                    ) {
+                        channel.sendEncryptedReliable(MessageType.STATUS_PING, StatusPingCapabilityCodec.encodeRequest(nonce))
+                    }
                 }
                 val caps = withTimeoutOrNull(2_000L) { waiter.await() }
-                metadataProbeWaiters.remove(nonce)
+                session.probeWaiters.remove(nonce)
+                if (metadataSession !== session || activeGatt !== gatt ||
+                    gattGeneration.get() != session.generation
+                ) return@launch
                 if (caps != null && (caps and PeerCapabilities.CAP_PEER_METADATA_V1) != 0) {
-                    metadataSupportedPeerId = peerId
+                    session.capable = true
                     val profile = profileProvider()
                     channel.sendPeerMetadataSync(
                         PeerMetadataPayload(profile.displayName, profile.nameRevision, profile.updatedAtEpochMs, PeerCapabilities.LOCAL_MASK)

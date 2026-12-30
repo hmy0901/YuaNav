@@ -38,7 +38,10 @@ class LocalDisplayNameStore internal constructor(
         fallbackName: String,
         clockMs: () -> Long = System::currentTimeMillis
     ) : this(
-        SharedPreferencesDisplayProfilePersistence(context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)),
+        SharedPreferencesDisplayProfilePersistence(
+            context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE),
+            PREFS_NAME
+        ),
         defaultNameProvider,
         fallbackName,
         clockMs
@@ -54,6 +57,7 @@ class LocalDisplayNameStore internal constructor(
 
     @Synchronized
     fun rename(input: String): LocalDisplayProfile {
+        DisplayNameRules.validateRawInput(input)
         val current = profile()
         val candidate = if (input.isBlank()) safeDefault() else DisplayNameRules.normalizeAndValidate(input)
         if (candidate == current.displayName) return current
@@ -118,9 +122,19 @@ class LocalDisplayNameStore internal constructor(
 }
 
 private class SharedPreferencesDisplayProfilePersistence(
-    private val prefs: android.content.SharedPreferences
+    private val prefs: android.content.SharedPreferences,
+    private val prefsName: String
 ) : LocalDisplayProfilePersistence {
-    override fun read(): LocalDisplayProfile? {
+    private val lock = lockFor(prefsName)
+
+    override fun read(): LocalDisplayProfile? = synchronized(lock) {
+        if (!confirmedProfiles.containsKey(prefsName)) {
+            confirmedProfiles[prefsName] = ConfirmedProfile(readPreferences())
+        }
+        confirmedProfiles[prefsName]?.profile
+    }
+
+    private fun readPreferences(): LocalDisplayProfile? {
         val name = prefs.getString("display_name", null) ?: return null
         val revision = prefs.getLong("name_revision", 0L)
         val updated = prefs.getLong("updated_at_epoch_ms", 0L)
@@ -131,11 +145,23 @@ private class SharedPreferencesDisplayProfilePersistence(
         return LocalDisplayProfile(name, revision, updated)
     }
 
-    override fun commit(profile: LocalDisplayProfile): Boolean =
-        prefs.edit()
+    override fun commit(profile: LocalDisplayProfile): Boolean = synchronized(lock) {
+        val committed = prefs.edit()
             .putString("display_name", profile.displayName)
             .putLong("name_revision", profile.nameRevision)
             .putLong("updated_at_epoch_ms", profile.updatedAtEpochMs)
             .putInt("schema_version", LocalDisplayProfile.SCHEMA_VERSION)
             .commit()
+        if (committed) confirmedProfiles[prefsName] = ConfirmedProfile(profile)
+        committed
+    }
+
+    companion object {
+        private val locks = java.util.concurrent.ConcurrentHashMap<String, Any>()
+        private val confirmedProfiles = java.util.concurrent.ConcurrentHashMap<String, ConfirmedProfile>()
+
+        private fun lockFor(name: String): Any = locks.computeIfAbsent(name) { Any() }
+    }
+
+    private data class ConfirmedProfile(val profile: LocalDisplayProfile?)
 }

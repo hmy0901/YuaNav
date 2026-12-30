@@ -21,7 +21,9 @@ import com.yuanav.protocol.StatusPingCapabilityMessage
 import com.yuanav.protocol.TrustedPeerCredential
 import com.yuanav.protocol.WireEnvelope
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -52,20 +54,32 @@ class LanHeadunitFallbackServer(
     localDisplayNameProvider: (() -> String)? = null,
     private val localMetadataProvider: (() -> SessionAuthTrailingExtension?)? = null,
     private val onPeerMetadata: (peerIdentityId: String, metadata: PeerMetadataPayload) -> Int =
-        { _, _ -> AckPayload.STATUS_METADATA_UNAUTHORIZED }
+        { _, _ -> AckPayload.STATUS_METADATA_UNAUTHORIZED },
+    private val onPairingCommitted: (peerIdentityId: String, peerName: String, masterPairKey: ByteArray) -> Unit =
+        { _, _, _ -> }
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val authServer = HeadunitPairingAndAuthServer(
         headunitIdentityId,
         headunitDisplayName,
-        lookupTrustedPeer,
         localDisplayNameProvider ?: { headunitDisplayName },
-        localMetadataProvider
+        localMetadataProvider,
+        lookupTrustedPeer
     )
     private var serverSocket: ServerSocket? = null
     private var acceptJob: Job? = null
-    private val activeChannels = ConcurrentHashMap<String, ReliableEncryptedChannel>()
-    private val metadataCapablePeers = ConcurrentHashMap.newKeySet<String>()
+    private class LanSession(
+        val socket: Socket,
+        val peerIdentityId: String,
+        val channel: ReliableEncryptedChannel
+    ) {
+        val probeWaiters = ConcurrentHashMap<Int, CompletableDeferred<Int>>()
+        val jobs = ConcurrentHashMap.newKeySet<Job>()
+        @Volatile var metadataCapable = false
+        @Volatile var negotiationJob: Job? = null
+    }
+
+    private val activeSessions = ConcurrentHashMap<Socket, LanSession>()
 
     fun start(): Int {
         stop()
@@ -94,8 +108,12 @@ class LanHeadunitFallbackServer(
         } catch (_: Exception) {
         }
         serverSocket = null
-        activeChannels.clear()
-        metadataCapablePeers.clear()
+        activeSessions.values.forEach { session ->
+            session.negotiationJob?.cancel()
+            session.jobs.forEach { it.cancel() }
+            session.socket.close()
+        }
+        activeSessions.clear()
     }
 
     fun pushLocalDisplayNameIfConnected() {
@@ -103,9 +121,11 @@ class LanHeadunitFallbackServer(
         val payload = PeerMetadataPayload(
             extension.displayName, extension.nameRevision, extension.updatedAtEpochMs, extension.capabilitiesMask
         )
-        activeChannels.forEach { (peerId, channel) ->
-            if (metadataCapablePeers.contains(peerId)) {
-                scope.launch { channel.sendPeerMetadataUpdate(payload) }
+        activeSessions.values.forEach { session ->
+            if (session.metadataCapable) {
+                launchForSession(session) {
+                    session.channel.sendPeerMetadataUpdate(payload)
+                }
             }
         }
     }
@@ -133,7 +153,14 @@ class LanHeadunitFallbackServer(
 
                 val commitEnv = readFrame(input)?.let { WireEnvelope.decode(it) } ?: return
                 val approved = withTimeoutOrNull(45_000L) { decisionDeferred.await() } == true
-                val (_, ackOrReject) = authServer.verifyAndAckPairCommit(pending, commitEnv, approved)
+                val (verified, ackOrReject) = authServer.verifyAndAckPairCommit(pending, commitEnv, approved)
+                if (verified) {
+                    onPairingCommitted(
+                        pending.mobileIdentityId,
+                        pending.mobileDisplayName,
+                        pending.material.masterPairKey.copyOf()
+                    )
+                }
                 writeFrame(output, ackOrReject.encode())
                 return
             }
@@ -162,9 +189,9 @@ class LanHeadunitFallbackServer(
                         onPeerMetadata(outcome.peerIdentityId, PeerMetadataPayload.decode(plaintext))
                     }
                 )
-                val metadataWaiters = ConcurrentHashMap<Int, CompletableDeferred<Int>>()
-                activeChannels[outcome.peerIdentityId] = channel
-                launchMetadataNegotiation(outcome.peerIdentityId, channel, metadataWaiters)
+                val session = LanSession(s, outcome.peerIdentityId, channel)
+                activeSessions[s] = session
+                launchMetadataNegotiation(session)
                 s.soTimeout = 10_000
                 try {
                     while (true) {
@@ -173,21 +200,25 @@ class LanHeadunitFallbackServer(
                         when (msg.type) {
                             MessageType.SHARE_LINK ->
                                 onShareLinkReceived(outcome.peerIdentityId, ShareLinkPayload.decode(msg.plaintext), msg.isDuplicate)
-                            MessageType.STATUS_PING -> when (val probe = StatusPingCapabilityCodec.decode(msg.plaintext)) {
-                                is StatusPingCapabilityMessage.Request -> channel.sendEncryptedReliable(
-                                    MessageType.STATUS_PING,
-                                    StatusPingCapabilityCodec.encodeResponse(probe.nonce)
-                                )
+                            MessageType.STATUS_PING -> if (!msg.isDuplicate) when (val probe = StatusPingCapabilityCodec.decode(msg.plaintext)) {
+                                is StatusPingCapabilityMessage.Request -> launchForSession(session) {
+                                    channel.sendEncryptedReliable(
+                                        MessageType.STATUS_PING,
+                                        StatusPingCapabilityCodec.encodeResponse(probe.nonce)
+                                    )
+                                }
                                 is StatusPingCapabilityMessage.Response ->
-                                    metadataWaiters[probe.nonce]?.complete(probe.capabilitiesMask)
+                                    session.probeWaiters[probe.nonce]?.complete(probe.capabilitiesMask)
                                 null -> Unit
                             }
                             else -> Unit
                         }
                     }
                 } finally {
-                    activeChannels.remove(outcome.peerIdentityId, channel)
-                    metadataCapablePeers.remove(outcome.peerIdentityId)
+                    activeSessions.remove(s, session)
+                    session.negotiationJob?.cancel()
+                    session.jobs.forEach { it.cancel() }
+                    session.probeWaiters.values.forEach { it.cancel() }
                 }
             }
         }
@@ -210,39 +241,49 @@ class LanHeadunitFallbackServer(
     }
 
     private fun launchMetadataNegotiation(
-        peerIdentityId: String,
-        channel: ReliableEncryptedChannel,
-        waiters: ConcurrentHashMap<Int, CompletableDeferred<Int>>
+        session: LanSession
     ) {
-        scope.launch {
+        session.negotiationJob = launchForSession(session) {
             repeat(2) {
+                if (activeSessions[session.socket] !== session) return@launchForSession
                 val nonce = StatusPingCapabilityCodec.newNonce()
                 val waiter = CompletableDeferred<Int>()
-                waiters[nonce] = waiter
-                val sendJob = launch {
-                    channel.sendEncryptedReliable(
+                session.probeWaiters[nonce] = waiter
+                val sendJob = launchForSession(session) {
+                    session.channel.sendEncryptedReliable(
                         MessageType.STATUS_PING,
                         StatusPingCapabilityCodec.encodeRequest(nonce)
                     )
                 }
                 val caps = withTimeoutOrNull(2_000L) { waiter.await() }
-                waiters.remove(nonce)
+                session.probeWaiters.remove(nonce)
+                if (activeSessions[session.socket] !== session) return@launchForSession
                 if (caps != null && (caps and PeerCapabilities.CAP_PEER_METADATA_V1) != 0) {
-                    metadataCapablePeers.add(peerIdentityId)
+                    session.metadataCapable = true
                     val profile = localMetadataProvider?.invoke()
                     if (profile != null) {
-                        channel.sendPeerMetadataSync(
+                        session.channel.sendPeerMetadataSync(
                             PeerMetadataPayload(
                                 profile.displayName, profile.nameRevision, profile.updatedAtEpochMs,
                                 profile.capabilitiesMask
                             )
                         )
                     }
-                    return@launch
+                    return@launchForSession
                 }
                 sendJob.cancel()
             }
         }
+    }
+
+    private fun launchForSession(session: LanSession, block: suspend () -> Unit): Job {
+        val job = scope.launch(start = CoroutineStart.LAZY) {
+            if (activeSessions[session.socket] === session) block()
+        }
+        session.jobs += job
+        job.invokeOnCompletion { session.jobs -= job }
+        job.start()
+        return job
     }
 
     companion object {
@@ -391,11 +432,13 @@ class LanMobileFallbackClient(
                             null
                         } ?: continue
                         if (msg.type == MessageType.STATUS_PING) {
-                            when (val probe = StatusPingCapabilityCodec.decode(msg.plaintext)) {
-                                is StatusPingCapabilityMessage.Request -> channel.sendEncryptedReliable(
-                                    MessageType.STATUS_PING,
-                                    StatusPingCapabilityCodec.encodeResponse(probe.nonce)
-                                )
+                            if (!msg.isDuplicate) when (val probe = StatusPingCapabilityCodec.decode(msg.plaintext)) {
+                                is StatusPingCapabilityMessage.Request -> launch {
+                                    channel.sendEncryptedReliable(
+                                        MessageType.STATUS_PING,
+                                        StatusPingCapabilityCodec.encodeResponse(probe.nonce)
+                                    )
+                                }
                                 is StatusPingCapabilityMessage.Response ->
                                     metadataWaiters[probe.nonce]?.complete(probe.capabilitiesMask)
                                 else -> Unit
@@ -432,11 +475,13 @@ class LanMobileFallbackClient(
                     }
                 }
                 val result = channel.sendShareLink(payload)
+                withTimeoutOrNull(1_500L) { probeJob.join() }
                 probeJob.cancel()
                 readerJob.cancel()
                 result
             }
         } catch (e: Exception) {
+            if (e is CancellationException) throw e
             SendResult.Failed("LAN 備援傳送失敗：${e.message}", e)
         }
     }

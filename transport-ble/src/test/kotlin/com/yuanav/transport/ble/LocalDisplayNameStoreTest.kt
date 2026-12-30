@@ -46,7 +46,7 @@ class LocalDisplayNameStoreTest {
         }
         assertFalse(notified)
         assertEquals("Custom", store.profile().displayName)
-        assertEquals("Device", store.rename(" \t ").displayName)
+        assertEquals("Device", store.rename("   ").displayName)
         assertEquals(9L, store.profile().updatedAtEpochMs)
     }
 

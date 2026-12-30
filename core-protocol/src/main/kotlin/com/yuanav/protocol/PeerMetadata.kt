@@ -94,30 +94,32 @@ data class SessionAuthTrailingExtension(
         private val MAGIC = byteArrayOf(0x59, 0x4E, 0x4D, 0x31)
 
         /** Parses only the unauthenticated trailing hint; malformed data is intentionally ignored. */
-        fun decodeHint(encodedPayload: ByteArray): SessionAuthTrailingExtension? = try {
-            val buf = ByteBuffer.wrap(encodedPayload).order(ByteOrder.BIG_ENDIAN)
-            repeat(5) {
-                if (buf.remaining() < 4) return null
-                val len = buf.int
-                if (len < 0 || len > buf.remaining()) return null
-                buf.position(buf.position() + len)
+        fun decodeHint(encodedPayload: ByteArray): SessionAuthTrailingExtension? {
+            return try {
+                val buf = ByteBuffer.wrap(encodedPayload).order(ByteOrder.BIG_ENDIAN)
+                repeat(5) {
+                    if (buf.remaining() < 4) return null
+                    val len = buf.int
+                    if (len < 0 || len > buf.remaining()) return null
+                    buf.position(buf.position() + len)
+                }
+                if (buf.remaining() < 28) return null
+                val magic = ByteArray(4).also { buf.get(it) }
+                if (!magic.contentEquals(MAGIC) || buf.get().toInt() != 1) return null
+                buf.get()
+                val caps = buf.int
+                val revision = buf.long
+                val updated = buf.long
+                val len = buf.short.toInt() and 0xFFFF
+                if (revision < 0 || updated < 0 || len !in 1..DisplayNameRules.MAX_UTF8_BYTES ||
+                    buf.remaining() != len + 1
+                ) return null
+                val name = DisplayNameRules.decodeUtf8(ByteArray(len).also { buf.get(it) })
+                if (buf.get().toInt() != 0 || buf.hasRemaining()) return null
+                SessionAuthTrailingExtension(caps, revision, updated, name)
+            } catch (_: Exception) {
+                null
             }
-            if (buf.remaining() < 28) return null
-            val magic = ByteArray(4).also { buf.get(it) }
-            if (!magic.contentEquals(MAGIC) || buf.get().toInt() != 1) return null
-            buf.get() // flags are an unauthenticated hint
-            val caps = buf.int
-            val revision = buf.long
-            val updated = buf.long
-            val len = buf.short.toInt() and 0xFFFF
-            if (revision < 0 || updated < 0 || len !in 1..DisplayNameRules.MAX_UTF8_BYTES ||
-                buf.remaining() != len + 1
-            ) return null
-            val name = DisplayNameRules.decodeUtf8(ByteArray(len).also { buf.get(it) })
-            if (buf.get().toInt() != 0 || buf.hasRemaining()) return null
-            SessionAuthTrailingExtension(caps, revision, updated, name)
-        } catch (_: Exception) {
-            null
         }
     }
 }

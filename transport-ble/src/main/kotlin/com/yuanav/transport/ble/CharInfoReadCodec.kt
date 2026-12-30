@@ -39,21 +39,30 @@ object CharInfoReadCodec {
                 .onUnmappableCharacter(CodingErrorAction.REPORT)
                 .decode(ByteBuffer.wrap(bytes)).toString()
             if (!text.startsWith(PREFIX)) return null
-            val fields = text.split('|', limit = 5)
-            if (fields.size < 4 || fields[2].isBlank()) return null
-            val name = DisplayNameRules.percentDecodeField(fields[3])
-            val extension = fields.getOrNull(4)
-            val values = extension?.takeIf { it.endsWith(";end") }
-                ?.removeSuffix(";end")
-                ?.split(';')
-                ?.drop(1)
-                ?.mapNotNull { item ->
-                    val i = item.indexOf('=')
-                    if (i <= 0) null else item.substring(0, i) to item.substring(i + 1)
-                }
-                ?.toMap().orEmpty()
+            val prefixEnd = text.indexOf('|', text.indexOf('|', text.indexOf('|') + 1) + 1)
+            if (prefixEnd < 0) return null
+            val head = text.substring(0, prefixEnd).split('|')
+            if (head.size != 3 || head[0] != "YuaNav" || head[1] != "v2" || head[2].isBlank()) return null
+            val field = text.substring(prefixEnd + 1)
+            val extensionSeparator = field.lastIndexOf('|')
+            val extension = field.substringAfterLast('|', "")
+            val extensionMatch = EXTENSION_PATTERN.matchEntire(extension)
+            val hasCompleteExtension = extensionSeparator >= 0 && extensionMatch != null
+            val nameField = if (hasCompleteExtension) field.substring(0, extensionSeparator) else field
+            val name = if (hasCompleteExtension) {
+                DisplayNameRules.percentDecodeField(nameField)
+            } else {
+                DisplayNameRules.normalizeAndValidate(nameField)
+            }
+            val values = if (hasCompleteExtension) {
+                mapOf(
+                    "rev" to extensionMatch!!.groupValues[1],
+                    "caps" to extensionMatch.groupValues[2],
+                    "upd" to extensionMatch.groupValues[3]
+                )
+            } else emptyMap()
             CharInfoReadHint(
-                identityId = fields[2],
+                identityId = head[2],
                 displayName = name,
                 nameRevision = values["rev"]?.toLongOrNull()?.takeIf { it >= 0L },
                 capabilitiesMask = values["caps"]?.takeIf { it.length == 8 && it.all { c -> c.digitToIntOrNull(16) != null } }
@@ -64,4 +73,7 @@ object CharInfoReadCodec {
             null
         }
     }
+
+    private val EXTENSION_PATTERN =
+        Regex("x=1;rev=([0-9]+);caps=([0-9a-fA-F]{8});upd=([0-9]+);fmt=2;end")
 }

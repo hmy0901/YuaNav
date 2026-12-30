@@ -17,7 +17,7 @@ object DisplayNameRules {
     private val graphemePattern = Pattern.compile("\\X")
 
     fun normalizeAndValidate(input: String): String {
-        requireWellFormedUtf16(input)
+        validateRawInput(input)
         val normalized = Normalizer.normalize(trimUnicodeWhitespace(input), Normalizer.Form.NFC)
         require(normalized.isNotEmpty()) { "Display name must not be blank" }
         val clusters = graphemes(normalized)
@@ -27,6 +27,16 @@ object DisplayNameRules {
         }
         clusters.forEach(::validateCluster)
         return normalized
+    }
+
+    fun validateRawInput(input: String) {
+        requireWellFormedUtf16(input)
+        var rawOffset = 0
+        while (rawOffset < input.length) {
+            val cp = input.codePointAt(rawOffset)
+            require(!isForbidden(cp)) { "Display name contains a forbidden character" }
+            rawOffset += Character.charCount(cp)
+        }
     }
 
     fun decodeUtf8(bytes: ByteArray): String {
@@ -108,6 +118,12 @@ object DisplayNameRules {
             val cp = cluster.codePointAt(offset)
             require(!isForbidden(cp)) { "Display name contains a forbidden character" }
             if (isCombiningOrEmojiModifier(cp)) combiningCount++
+            if (isVariationSelector(cp)) {
+                val previous = codePoints.lastOrNull()
+                require(previous != null && isVariationBase(previous)) {
+                    "Variation selector must follow a valid base character"
+                }
+            }
             codePoints += cp
             offset += Character.charCount(cp)
         }
@@ -143,7 +159,7 @@ object DisplayNameRules {
             cp in 0x200E..0x200F || cp == 0x061C ||
             cp == 0x200B || cp == 0x200C || cp == 0x2060 ||
             cp == 0xFEFF || cp == 0x180E || cp == 0x00AD ||
-                cp == 0xFFFD ||
+                cp == 0xFFFD || cp == 0x034F ||
             (cp in 0xFDD0..0xFDEF) || (cp and 0xFFFF == 0xFFFE) ||
             (cp and 0xFFFF == 0xFFFF) || cp in 0xD800..0xDFFF
 
@@ -160,11 +176,14 @@ object DisplayNameRules {
     private fun isVariationSelector(cp: Int): Boolean =
         cp in 0xFE00..0xFE0F || cp in 0xE0100..0xE01EF
 
+    private fun isVariationBase(cp: Int): Boolean =
+        isExtendedPictographic(cp) || cp == '#'.code || cp == '*'.code || cp in '0'.code..'9'.code
+
     private fun isExtendedPictographic(cp: Int): Boolean =
         cp in 0x1F000..0x1FAFF || cp in 0x2600..0x27BF ||
             cp == 0x00A9 || cp == 0x00AE || cp == 0x203C || cp == 0x2049 ||
             cp == 0x2122 || cp == 0x2139 || cp == 0x3030 || cp == 0x303D ||
-            cp == 0x3297 || cp == 0x3299
+            cp == 0x2B1B || cp == 0x3297 || cp == 0x3299
 
     private fun requireWellFormedUtf16(value: String) {
         var index = 0

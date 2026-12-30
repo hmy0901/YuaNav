@@ -79,17 +79,29 @@ class AndroidKeystorePeerStore(
     private val prefsName: String = "yuanav_trusted_peers_v2"
 ) {
     private val prefs get() = context.getSharedPreferences(prefsName, Context.MODE_PRIVATE)
+    private val storeLock = lockFor(prefsName)
+    private val confirmedValues: MutableMap<String, Any?>
+        get() = synchronized(storeLock) {
+            confirmedSnapshots.getOrPut(prefsName) { prefs.all.toMutableMap() }
+        }
 
     var autoSendToDefaultEnabled: Boolean
-        get() = prefs.getBoolean(KEY_AUTO_SEND, true)
+        get() = synchronized(storeLock) { confirmedValues[KEY_AUTO_SEND] as? Boolean ?: true }
         set(value) {
-            prefs.edit().putBoolean(KEY_AUTO_SEND, value).commit()
+            synchronized(storeLock) {
+                if (prefs.edit().putBoolean(KEY_AUTO_SEND, value).commit()) {
+                    confirmedValues[KEY_AUTO_SEND] = value
+                }
+            }
         }
 
     var defaultPeerIdentityId: String?
-        get() = prefs.getString(KEY_DEFAULT_PEER_ID, null)
+        get() = synchronized(storeLock) { confirmedValues[KEY_DEFAULT_PEER_ID] as? String }
         private set(value) {
-            prefs.edit().putString(KEY_DEFAULT_PEER_ID, value).commit()
+            synchronized(storeLock) {
+                val editor = prefs.edit().putString(KEY_DEFAULT_PEER_ID, value)
+                if (editor.commit()) confirmedValues[KEY_DEFAULT_PEER_ID] = value
+            }
         }
 
     private fun getOrCreateMasterKey(): SecretKey {
@@ -112,48 +124,58 @@ class AndroidKeystorePeerStore(
 
     @Synchronized
     fun saveTrustedPeer(record: TrustedPeerRecord): Boolean {
-        require(record.masterPairKey.size == ProtocolCrypto.KEY_BYTES) {
-            "masterPairKey must be 32 bytes"
-        }
-        val encryptedKey = wrapWithKeystore(record.masterPairKey)
-        val entry = listOf(
-            encodeB64(record.peerIdentityId.toByteArray()),
-            encodeB64(record.displayName.toByteArray()),
-            encodeB64(record.transportType.toByteArray()),
-            encodeB64(record.lastKnownAddress.toByteArray()),
-            record.identityHintHex,
-            record.pairedAtEpochMs.toString(),
-            record.lastConnectedAtEpochMs.toString(),
-            encodeB64(encryptedKey)
-        ).joinToString("|")
+        return synchronized(storeLock) {
+            require(record.masterPairKey.size == ProtocolCrypto.KEY_BYTES) {
+                "masterPairKey must be 32 bytes"
+            }
+            val encryptedKey = wrapWithKeystore(record.masterPairKey)
+            val entry = listOf(
+                encodeB64(record.peerIdentityId.toByteArray()),
+                encodeB64(record.displayName.toByteArray()),
+                encodeB64(record.transportType.toByteArray()),
+                encodeB64(record.lastKnownAddress.toByteArray()),
+                record.identityHintHex,
+                record.pairedAtEpochMs.toString(),
+                record.lastConnectedAtEpochMs.toString(),
+                encodeB64(encryptedKey)
+            ).joinToString("|")
 
-        val editor = prefs.edit().putString(peerPrefKey(record.peerIdentityId), entry)
-        val currentDefault = defaultPeerIdentityId
-        if (record.isDefault || currentDefault == null || findByIdentityId(currentDefault) == null) {
-            editor.putString(KEY_DEFAULT_PEER_ID, record.peerIdentityId)
+            val editor = prefs.edit().putString(peerPrefKey(record.peerIdentityId), entry)
+            val currentDefault = defaultPeerIdentityId
+            val updateDefault = record.isDefault || currentDefault == null || findByIdentityId(currentDefault) == null
+            if (updateDefault) editor.putString(KEY_DEFAULT_PEER_ID, record.peerIdentityId)
+            val committed = editor.commit()
+            if (committed) {
+                confirmedValues[peerPrefKey(record.peerIdentityId)] = entry
+                if (updateDefault) confirmedValues[KEY_DEFAULT_PEER_ID] = record.peerIdentityId
+            }
+            committed
         }
-        return editor.commit()
     }
 
     @Synchronized
     fun loadAllPeers(): List<TrustedPeerRecord> {
-        val defId = defaultPeerIdentityId
-        val out = mutableListOf<TrustedPeerRecord>()
-        for ((k, v) in prefs.all) {
-            if (!k.startsWith(PEER_KEY_PREFIX) || v !is String) continue
-            parseEntry(v, defId)?.let { out.add(it) }
+        return synchronized(storeLock) {
+            val defId = defaultPeerIdentityId
+            val out = mutableListOf<TrustedPeerRecord>()
+            for ((k, v) in confirmedValues) {
+                if (!k.startsWith(PEER_KEY_PREFIX) || v !is String) continue
+                parseEntry(v, defId)?.let { out.add(it) }
+            }
+            out.sortedWith(
+                compareByDescending<TrustedPeerRecord> { it.isDefault }
+                    .thenByDescending { it.lastConnectedAtEpochMs }
+                    .thenByDescending { it.pairedAtEpochMs }
+            )
         }
-        return out.sortedWith(
-            compareByDescending<TrustedPeerRecord> { it.isDefault }
-                .thenByDescending { it.lastConnectedAtEpochMs }
-                .thenByDescending { it.pairedAtEpochMs }
-        )
     }
 
     @Synchronized
     fun findByIdentityId(peerIdentityId: String): TrustedPeerRecord? {
-        val raw = prefs.getString(peerPrefKey(peerIdentityId), null) ?: return null
-        return parseEntry(raw, defaultPeerIdentityId)
+        return synchronized(storeLock) {
+            val raw = confirmedValues[peerPrefKey(peerIdentityId)] as? String ?: return@synchronized null
+            parseEntry(raw, defaultPeerIdentityId)
+        }
     }
 
     @Synchronized
@@ -175,18 +197,26 @@ class AndroidKeystorePeerStore(
     @Synchronized
     fun setDefaultPeer(peerIdentityId: String): Boolean {
         if (findByIdentityId(peerIdentityId) == null) return false
-        return prefs.edit().putString(KEY_DEFAULT_PEER_ID, peerIdentityId).commit()
+        return synchronized(storeLock) {
+            val committed = prefs.edit().putString(KEY_DEFAULT_PEER_ID, peerIdentityId).commit()
+            if (committed) confirmedValues[KEY_DEFAULT_PEER_ID] = peerIdentityId
+            committed
+        }
     }
 
     @Synchronized
     fun updateLastKnownAddress(peerIdentityId: String, newAddress: String, connectedAtMs: Long = System.currentTimeMillis()) {
-        val existing = findByIdentityId(peerIdentityId) ?: return
-        saveTrustedPeer(
-            existing.copy(
-                lastKnownAddress = newAddress,
-                lastConnectedAtEpochMs = connectedAtMs
-            )
-        )
+        synchronized(storeLock) {
+            if (findByIdentityId(peerIdentityId) == null) return
+            val key = peerPrefKey(peerIdentityId)
+            val fields = (confirmedValues[key] as? String)?.split("|") ?: return
+            if (fields.size != 8) return
+            val replacement = fields.toMutableList()
+            replacement[3] = encodeB64(newAddress.toByteArray())
+            replacement[6] = connectedAtMs.toString()
+            val encoded = replacement.joinToString("|")
+            if (prefs.edit().putString(key, encoded).commit()) confirmedValues[key] = encoded
+        }
     }
 
     @Synchronized
@@ -197,46 +227,66 @@ class AndroidKeystorePeerStore(
         updatedAtEpochMs: Long,
         capabilitiesMask: Int
     ): Int {
-        if (revision < 0L || updatedAtEpochMs < 0L) return AckPayload.STATUS_BAD_FORMAT
-        val normalized = try {
-            com.yuanav.protocol.DisplayNameRules.normalizeAndValidate(displayName)
-        } catch (_: Exception) {
-            return AckPayload.STATUS_BAD_FORMAT
+        return synchronized(storeLock) {
+            if (revision < 0L || updatedAtEpochMs < 0L) return@synchronized AckPayload.STATUS_BAD_FORMAT
+            val normalized = try {
+                com.yuanav.protocol.DisplayNameRules.normalizeAndValidate(displayName)
+            } catch (_: Exception) {
+                return@synchronized AckPayload.STATUS_BAD_FORMAT
+            }
+            val existing = findByIdentityId(peerIdentityId)
+                ?: return@synchronized AckPayload.STATUS_METADATA_UNAUTHORIZED
+            when {
+                revision < existing.nameRevision -> return@synchronized AckPayload.STATUS_METADATA_STALE
+                revision == existing.nameRevision && normalized == existing.displayName ->
+                    return@synchronized AckPayload.STATUS_OK
+                revision == existing.nameRevision -> return@synchronized AckPayload.STATUS_METADATA_CONFLICT
+            }
+            val key = peerPrefKey(peerIdentityId)
+            val fields = (confirmedValues[key] as? String)?.split("|")
+                ?: return@synchronized AckPayload.STATUS_METADATA_UNAUTHORIZED
+            if (fields.size != 8) return@synchronized AckPayload.STATUS_BAD_FORMAT
+            val replacement = fields.toMutableList()
+            replacement[1] = encodeB64(normalized.toByteArray(Charsets.UTF_8))
+            val storedCapabilities = capabilitiesMask and com.yuanav.protocol.PeerCapabilities.LOCAL_MASK
+            val sidecarKey = peerMetadataKey(peerIdentityId)
+            val sidecar = listOf(
+                revision.toString(),
+                updatedAtEpochMs.toString(),
+                storedCapabilities.toString(),
+                encodeB64(normalized.toByteArray(Charsets.UTF_8))
+            ).joinToString("|")
+            val encoded = replacement.joinToString("|")
+            val committed = prefs.edit()
+                .putString(key, encoded)
+                .putString(sidecarKey, sidecar)
+                .commit()
+            if (committed) {
+                confirmedValues[key] = encoded
+                confirmedValues[sidecarKey] = sidecar
+                AckPayload.STATUS_OK
+            } else {
+                AckPayload.STATUS_BAD_FORMAT
+            }
         }
-        val existing = findByIdentityId(peerIdentityId) ?: return AckPayload.STATUS_METADATA_UNAUTHORIZED
-        when {
-            revision < existing.nameRevision -> return AckPayload.STATUS_METADATA_STALE
-            revision == existing.nameRevision && normalized == existing.displayName -> return AckPayload.STATUS_OK
-            revision == existing.nameRevision -> return AckPayload.STATUS_METADATA_CONFLICT
-        }
-        val key = peerPrefKey(peerIdentityId)
-        val fields = prefs.getString(key, null)?.split("|") ?: return AckPayload.STATUS_METADATA_UNAUTHORIZED
-        if (fields.size != 8) return AckPayload.STATUS_BAD_FORMAT
-        val replacement = fields.toMutableList()
-        replacement[1] = encodeB64(normalized.toByteArray(Charsets.UTF_8))
-        val storedCapabilities = capabilitiesMask and com.yuanav.protocol.PeerCapabilities.LOCAL_MASK
-        val sidecar = listOf(
-            revision.toString(),
-            updatedAtEpochMs.toString(),
-            storedCapabilities.toString(),
-            encodeB64(normalized.toByteArray(Charsets.UTF_8))
-        ).joinToString("|")
-        val committed = prefs.edit()
-            .putString(key, replacement.joinToString("|"))
-            .putString(peerMetadataKey(peerIdentityId), sidecar)
-            .commit()
-        return if (committed) AckPayload.STATUS_OK else AckPayload.STATUS_BAD_FORMAT
     }
 
     @Synchronized
     fun revokePeer(peerIdentityId: String): Boolean {
-        val editor = prefs.edit().remove(peerPrefKey(peerIdentityId)).remove(peerMetadataKey(peerIdentityId))
-        if (defaultPeerIdentityId == peerIdentityId) {
-            editor.remove(KEY_DEFAULT_PEER_ID)
+        return synchronized(storeLock) {
+            val peerKey = peerPrefKey(peerIdentityId)
+            val metadataKey = peerMetadataKey(peerIdentityId)
+            val removeDefault = defaultPeerIdentityId == peerIdentityId
+            val editor = prefs.edit().remove(peerKey).remove(metadataKey)
+            if (removeDefault) editor.remove(KEY_DEFAULT_PEER_ID)
+            val ok = editor.commit()
+            if (ok) {
+                confirmedValues.remove(peerKey)
+                confirmedValues.remove(metadataKey)
+                if (removeDefault) confirmedValues.remove(KEY_DEFAULT_PEER_ID)
+            }
+            ok
         }
-        val ok = editor.commit()
-        // If exactly one other peer remains, leave default explicit (user chooses) or unset
-        return ok
     }
 
     private fun parseEntry(raw: String, currentDefaultId: String?): TrustedPeerRecord? {
@@ -294,12 +344,12 @@ class AndroidKeystorePeerStore(
     private fun peerMetadataKey(peerIdentityId: String): String = "$PEER_METADATA_PREFIX$peerIdentityId"
     private fun parseMetadata(peerIdentityId: String): Triple<Long, Long, Int>? {
         return try {
-            val fields = prefs.getString(peerMetadataKey(peerIdentityId), null)?.split("|") ?: return null
+            val fields = (confirmedValues[peerMetadataKey(peerIdentityId)] as? String)?.split("|") ?: return null
             if (fields.size != 4) return null
             val revision = fields[0].toLong()
             val updatedAt = fields[1].toLong()
             val caps = fields[2].toInt()
-            val entry = prefs.getString(peerPrefKey(peerIdentityId), null)?.split("|") ?: return null
+            val entry = (confirmedValues[peerPrefKey(peerIdentityId)] as? String)?.split("|") ?: return null
             if (entry.size != 8 || revision < 0L || updatedAt < 0L ||
                 fields[3] != encodeB64(decodeB64(entry[1]))
             ) null else Triple(revision, updatedAt, caps)
@@ -312,6 +362,12 @@ class AndroidKeystorePeerStore(
     private fun decodeB64(str: String): ByteArray = Base64.decode(str, Base64.NO_WRAP)
 
     companion object {
+        private val storeLocks = java.util.concurrent.ConcurrentHashMap<String, Any>()
+        private val confirmedSnapshots =
+            java.util.concurrent.ConcurrentHashMap<String, MutableMap<String, Any?>>()
+
+        private fun lockFor(prefsName: String): Any = storeLocks.computeIfAbsent(prefsName) { Any() }
+
         private const val PEER_KEY_PREFIX = "trusted_peer_"
         private const val PEER_METADATA_PREFIX = "peer_meta_v1_"
         private const val KEY_DEFAULT_PEER_ID = "default_peer_identity_id"

@@ -13,6 +13,7 @@ import com.yuanav.protocol.ShareLinkPayload
 import com.yuanav.protocol.TrustedPeerCredential
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.util.concurrent.ConcurrentHashMap
@@ -33,10 +34,7 @@ class LanMetadataSyncIntegrationTest {
             headunitDisplayName = "Car",
             port = 0,
             lookupTrustedPeer = { savedCredentials[it] },
-            onPairingPending = { peerId, peerName, _, key, decide ->
-                savedCredentials[peerId] = TrustedPeerCredential(peerId, peerName, key)
-                decide(true)
-            },
+            onPairingPending = { _, _, _, _, decide -> decide(true) },
             onShareLinkReceived = { _, _, duplicate -> if (!duplicate) received.countDown() },
             onStatus = {},
             localDisplayNameProvider = { headunitProfile.displayName },
@@ -48,6 +46,9 @@ class LanMetadataSyncIntegrationTest {
                     metadataReceived.countDown()
                     AckPayload.STATUS_OK
                 }
+            },
+            onPairingCommitted = { peerId, peerName, key ->
+                savedCredentials[peerId] = TrustedPeerCredential(peerId, peerName, key)
             }
         )
         val port = server.start()
@@ -68,7 +69,9 @@ class LanMetadataSyncIntegrationTest {
                 }
             )
             val pair = client.startFirstPairOverLan("127.0.0.1", port)!!
+            assertFalse("Trust must not be stored before PAIR_COMMIT is verified", savedCredentials.containsKey("mob-test"))
             assertTrue(pair.confirmAndCommit())
+            assertTrue(savedCredentials.containsKey("mob-test"))
             val keyBeforeReconnect = pair.masterPairKey.copyOf()
             val result = client.sendShareLinkOverLan(
                 "127.0.0.1",

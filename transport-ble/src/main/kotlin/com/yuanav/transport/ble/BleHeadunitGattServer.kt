@@ -42,6 +42,7 @@ import com.yuanav.protocol.WireEnvelope
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
@@ -110,9 +111,18 @@ class BleHeadunitGattServer(
 
     private val deviceMtus = ConcurrentHashMap<String, Int>()
     private val controlReassemblers = ConcurrentHashMap<String, ChunkReassembler>()
-    private val activeChannels = ConcurrentHashMap<String, Pair<String, ReliableEncryptedChannel>>()
-    private val metadataProbeWaiters = ConcurrentHashMap<String, ConcurrentHashMap<Int, CompletableDeferred<Int>>>()
-    private val metadataCapablePeers = ConcurrentHashMap.newKeySet<String>()
+    private data class ActiveSession(
+        val peerIdentityId: String,
+        val generation: Long,
+        val device: BluetoothDevice,
+        val channel: ReliableEncryptedChannel
+    ) {
+        val probeWaiters = ConcurrentHashMap<Int, CompletableDeferred<Int>>()
+        @Volatile var metadataCapable = false
+        @Volatile var negotiationJob: Job? = null
+    }
+
+    private val activeChannels = ConcurrentHashMap<String, ActiveSession>()
     private val pendingPairs = ConcurrentHashMap<String, Pair<HeadunitPairingAndAuthServer.PendingHeadunitPair, CompletableDeferred<Boolean>>>()
     private val pendingSilentAuths = ConcurrentHashMap<String, HeadunitPairingAndAuthServer.PendingHeadunitSilentAuth>()
     private val transferSeq = AtomicInteger(1)
@@ -188,9 +198,11 @@ class BleHeadunitGattServer(
         pendingPairs.values.forEach { (_, deferred) -> deferred.complete(false) }
         pendingPairs.clear()
         pendingSilentAuths.clear()
+        activeChannels.values.forEach { session ->
+            session.negotiationJob?.cancel()
+            session.probeWaiters.values.forEach { it.cancel() }
+        }
         activeChannels.clear()
-        metadataProbeWaiters.clear()
-        metadataCapablePeers.clear()
         controlReassemblers.clear()
         deviceMtus.clear()
 
@@ -333,14 +345,21 @@ class BleHeadunitGattServer(
             if (activeGeneration.get() != generation) return
             val addr = device.address
             if (newState == BluetoothProfile.STATE_CONNECTED) {
+                activeChannels.remove(addr)?.let { old ->
+                    old.negotiationJob?.cancel()
+                    old.probeWaiters.values.forEach { it.cancel() }
+                }
                 deviceMtus.putIfAbsent(addr, ProtocolConstants.MIN_BLE_ATT_PAYLOAD_BYTES)
                 controlReassemblers.remove(addr)
                 onLifecycleStateChanged(BleLinkUiState.CONNECTING, "peer_connected")
                 onStateChanged("BLE 連線建立，正在驗證信任憑證...")
             } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
-                activeChannels.remove(addr)
-                metadataCapablePeers.remove(addr)
-                metadataProbeWaiters.remove(addr)
+                activeChannels[addr]?.takeIf { it.device === device }?.let { active ->
+                    if (activeChannels.remove(addr, active)) {
+                        active.negotiationJob?.cancel()
+                        active.probeWaiters.values.forEach { it.cancel() }
+                    }
+                }
                 controlReassemblers.remove(addr)
                 pendingPairs.remove(addr)?.second?.complete(false)
                 pendingSilentAuths.remove(addr)
@@ -449,12 +468,13 @@ class BleHeadunitGattServer(
         val activeEntry = activeChannels[addr]
         if (activeEntry != null) {
             try {
-                val msg = activeEntry.second.onRawChunkReceived(rawChunk) ?: return
+                if (activeEntry.generation != generation) return
+                val msg = activeEntry.channel.onRawChunkReceived(rawChunk) ?: return
                 if (msg.type == MessageType.SHARE_LINK) {
                     val share = ShareLinkPayload.decode(msg.plaintext)
-                    onShareLinkReceived(activeEntry.first, share, msg.isDuplicate)
-                } else if (msg.type == MessageType.STATUS_PING) {
-                    handleCapabilityMessage(addr, activeEntry.second, msg.plaintext)
+                    onShareLinkReceived(activeEntry.peerIdentityId, share, msg.isDuplicate)
+                } else if (msg.type == MessageType.STATUS_PING && !msg.isDuplicate) {
+                    handleCapabilityMessage(addr, activeEntry, msg.plaintext)
                 }
                 return
             } catch (_: SecurityException) {
@@ -533,8 +553,13 @@ class BleHeadunitGattServer(
                 )
             )
             val channel = createChannel(generation, device, pending.material.initialSessionKeys, pending.mobileIdentityId)
-            activeChannels[addr] = pending.mobileIdentityId to channel
-            startCapabilityNegotiation(addr, channel)
+            val active = ActiveSession(pending.mobileIdentityId, generation, device, channel)
+            activeChannels[addr]?.let { old ->
+                old.negotiationJob?.cancel()
+                old.probeWaiters.values.forEach { it.cancel() }
+            }
+            activeChannels[addr] = active
+            startCapabilityNegotiation(addr, active)
             onLifecycleStateChanged(BleLinkUiState.CONNECTED, "paired_ok")
             onStateChanged("永久配對完成：${pending.mobileDisplayName}（之後將自動靜默重連）")
         } else {
@@ -546,13 +571,17 @@ class BleHeadunitGattServer(
     private suspend fun handleSilentAuthInit(generation: Long, device: BluetoothDevice, envelope: WireEnvelope) {
         if (activeGeneration.get() != generation) return
         val addr = device.address
+        val previousSession = activeChannels[addr]
         val (pending, respOrReject) = authServer.handleSilentAuthInit(envelope)
         if (pending != null) {
             pendingSilentAuths[addr] = pending
         } else {
-            activeChannels.remove(addr)
-            metadataCapablePeers.remove(addr)
-            metadataProbeWaiters.remove(addr)
+            previousSession?.let { previous ->
+                if (activeChannels.remove(addr, previous)) {
+                    previous.negotiationJob?.cancel()
+                    previous.probeWaiters.values.forEach { it.cancel() }
+                }
+            }
             onStateChanged("已拒絕未授權或金鑰不符之裝置連線")
         }
         sendControlEnvelope(generation, device, respOrReject)
@@ -566,52 +595,68 @@ class BleHeadunitGattServer(
             is SessionAuthOutcome.Authenticated -> {
                 peerStore.updateLastKnownAddress(outcome.peerIdentityId, addr)
                 val channel = createChannel(generation, device, outcome.freshSessionKeys, outcome.peerIdentityId)
-                activeChannels[addr] = outcome.peerIdentityId to channel
-                startCapabilityNegotiation(addr, channel)
+                val active = ActiveSession(outcome.peerIdentityId, generation, device, channel)
+                activeChannels[addr]?.let { old ->
+                    old.negotiationJob?.cancel()
+                    old.probeWaiters.values.forEach { it.cancel() }
+                }
+                activeChannels[addr] = active
+                startCapabilityNegotiation(addr, active)
                 onLifecycleStateChanged(BleLinkUiState.CONNECTED, "silent_auth_ok")
                 onStateChanged("已自動靜默驗證已配對裝置（免 SAS，全新加密會話）")
             }
             is SessionAuthOutcome.Rejected -> {
-                activeChannels.remove(addr)
+                activeChannels.remove(addr)?.let { active ->
+                    active.negotiationJob?.cancel()
+                    active.probeWaiters.values.forEach { it.cancel() }
+                }
                 onStateChanged("雙向驗證失敗：${outcome.detail}")
             }
         }
     }
 
-    private fun handleCapabilityMessage(address: String, channel: ReliableEncryptedChannel, bytes: ByteArray) {
+    private fun handleCapabilityMessage(address: String, session: ActiveSession, bytes: ByteArray) {
         when (val message = StatusPingCapabilityCodec.decode(bytes)) {
             is StatusPingCapabilityMessage.Request -> sessionScope.launch {
-                channel.sendEncryptedReliable(
+                if (activeChannels[address] !== session) return@launch
+                session.channel.sendEncryptedReliable(
                     MessageType.STATUS_PING,
                     StatusPingCapabilityCodec.encodeResponse(message.nonce)
                 )
             }
             is StatusPingCapabilityMessage.Response ->
-                metadataProbeWaiters[address]?.get(message.nonce)?.complete(message.capabilitiesMask)
+                if (activeChannels[address] === session) {
+                    session.probeWaiters[message.nonce]?.complete(message.capabilitiesMask)
+                }
             null -> Unit
         }
     }
 
     private fun startCapabilityNegotiation(
         address: String,
-        channel: ReliableEncryptedChannel
+        session: ActiveSession
     ) {
-        metadataProbeWaiters[address] = ConcurrentHashMap()
-        sessionScope.launch {
+        session.negotiationJob?.cancel()
+        session.negotiationJob = sessionScope.launch {
             delay(120L)
             repeat(2) {
-                if (metadataCapablePeers.contains(address)) return@launch
+                if (activeChannels[address] !== session || session.generation != activeGeneration.get() ||
+                    session.metadataCapable
+                ) return@launch
                 val nonce = StatusPingCapabilityCodec.newNonce()
                 val waiter = CompletableDeferred<Int>()
-                metadataProbeWaiters[address]?.put(nonce, waiter)
+                session.probeWaiters[nonce] = waiter
                 val sendJob = launch {
-                    channel.sendEncryptedReliable(MessageType.STATUS_PING, StatusPingCapabilityCodec.encodeRequest(nonce))
+                    if (activeChannels[address] === session) {
+                        session.channel.sendEncryptedReliable(MessageType.STATUS_PING, StatusPingCapabilityCodec.encodeRequest(nonce))
+                    }
                 }
                 val caps = withTimeoutOrNull(2_000L) { waiter.await() }
-                metadataProbeWaiters[address]?.remove(nonce)
+                session.probeWaiters.remove(nonce)
+                if (activeChannels[address] !== session || session.generation != activeGeneration.get()) return@launch
                 if (caps != null && (caps and PeerCapabilities.CAP_PEER_METADATA_V1) != 0) {
-                    metadataCapablePeers.add(address)
-                    channel.sendPeerMetadataSync(localMetadataPayload())
+                    session.metadataCapable = true
+                    session.channel.sendPeerMetadataSync(localMetadataPayload())
                     return@launch
                 }
                 sendJob.cancel()
@@ -621,9 +666,13 @@ class BleHeadunitGattServer(
 
     fun pushLocalDisplayNameIfConnected() {
         val payload = localMetadataPayload()
-        activeChannels.forEach { (address, entry) ->
-            if (metadataCapablePeers.contains(address)) {
-                sessionScope.launch { entry.second.sendPeerMetadataUpdate(payload) }
+        activeChannels.forEach { (address, session) ->
+            if (session.metadataCapable) {
+                sessionScope.launch {
+                    if (activeChannels[address] === session && session.generation == activeGeneration.get()) {
+                        session.channel.sendPeerMetadataUpdate(payload)
+                    }
+                }
             }
         }
     }

@@ -5,6 +5,7 @@
 package com.yuanav.protocol
 
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.sync.Mutex
@@ -128,7 +129,7 @@ class ReliableEncryptedChannel(
     private val maxClockSkewMs: Long = 5 * 60_000L,
     private val clockMs: () -> Long = { System.currentTimeMillis() },
     private val onControlOrMetadataReceived: suspend (MessageType, ByteArray) -> Int =
-        { _, _ -> AckPayload.STATUS_OK }
+        { _, _ -> AckPayload.STATUS_METADATA_UNAUTHORIZED }
 ) {
     private val txCounter = AtomicLong(1L)
     private val msgIdGenerator = AtomicLong((clockMs() and 0xFFFFFFL) shl 20)
@@ -199,6 +200,7 @@ class ReliableEncryptedChannel(
             }
             return SendResult.TimedOut(messageId, maxRetries)
         } catch (e: Exception) {
+            if (e is CancellationException) throw e
             return SendResult.Failed(e.message ?: "Transport send failure", e)
         } finally {
             pendingMessageIds.forEach { pendingAcks.remove(it) }
@@ -280,6 +282,8 @@ class ReliableEncryptedChannel(
                 ) {
                     try {
                         onControlOrMetadataReceived(envelope.type, plaintext)
+                    } catch (e: CancellationException) {
+                        throw e
                     } catch (_: Exception) {
                         AckPayload.STATUS_BAD_FORMAT
                     }

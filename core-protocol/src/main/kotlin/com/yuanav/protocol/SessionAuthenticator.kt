@@ -161,7 +161,7 @@ class MobilePairingAndAuthClient(
             type = MessageType.SESSION_AUTH_INIT,
             messageId = messageId,
             counter = 0L,
-            payload = localMetadataProvider()?.let(payload::encodeWithExtension) ?: payload.encode()
+            payload = localMetadataProvider?.invoke()?.let(payload::encodeWithExtension) ?: payload.encode()
         )
         return PendingSilentAuth(target, kp, nonce, env)
     }
@@ -256,10 +256,16 @@ class MobilePairingAndAuthClient(
 class HeadunitPairingAndAuthServer(
     private val localIdentityId: String,
     private val localDisplayName: String,
-    private val lookupTrustedPeer: (mobileIdentityId: String) -> TrustedPeerCredential?,
     private val localDisplayNameProvider: () -> String = { localDisplayName },
-    private val localMetadataProvider: (() -> SessionAuthTrailingExtension?)? = null
+    private val localMetadataProvider: (() -> SessionAuthTrailingExtension?)? = null,
+    private val lookupTrustedPeer: (mobileIdentityId: String) -> TrustedPeerCredential?
 ) {
+    constructor(
+        localIdentityId: String,
+        localDisplayName: String,
+        lookupTrustedPeer: (mobileIdentityId: String) -> TrustedPeerCredential?
+    ) : this(localIdentityId, localDisplayName, { localDisplayName }, null, lookupTrustedPeer)
+
     data class PendingHeadunitPair(
         val mobileIdentityId: String,
         val mobileDisplayName: String,
@@ -410,7 +416,7 @@ class HeadunitPairingAndAuthServer(
                 nonce = huNonce,
                 proofMac = respMac
             ).let { payload ->
-                localMetadataProvider()?.let(payload::encodeWithExtension) ?: payload.encode()
+                localMetadataProvider?.invoke()?.let(payload::encodeWithExtension) ?: payload.encode()
             }
         )
         return PendingHeadunitSilentAuth(

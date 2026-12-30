@@ -269,24 +269,8 @@ class HeadunitLinkReceiverService : Service() {
             headunitDisplayName = displayNameStore.profile().displayName,
             port = LanFallbackInfo.DEFAULT_PORT,
             lookupTrustedPeer = { mobileId -> peerStore.findByIdentityId(mobileId)?.toCredential() },
-            onPairingPending = { peerId, peerName, sas, masterPairKey, decide ->
+            onPairingPending = { peerId, peerName, sas, _, decide ->
                 onPairingRequestListener?.invoke(peerId, peerName, sas) { approved ->
-                    if (approved) {
-                        val hintHex = ProtocolCrypto.bytesToHex(ProtocolCrypto.computeIdentityHint6(peerId))
-                        peerStore.saveTrustedPeer(
-                            TrustedPeerRecord(
-                                peerIdentityId = peerId,
-                                displayName = peerName,
-                                transportType = "LAN",
-                                lastKnownAddress = "LAN:$peerId",
-                                identityHintHex = hintHex,
-                                pairedAtEpochMs = System.currentTimeMillis(),
-                                lastConnectedAtEpochMs = System.currentTimeMillis(),
-                                isDefault = false,
-                                masterPairKey = masterPairKey
-                            )
-                        )
-                    }
                     decide(approved)
                 }
             },
@@ -314,6 +298,22 @@ class HeadunitLinkReceiverService : Service() {
                 peerStore.updatePeerMetadata(
                     peerId, metadata.displayName, metadata.nameRevision,
                     metadata.updatedAtEpochMs, metadata.capabilityMask
+                )
+            },
+            onPairingCommitted = { peerId, peerName, masterPairKey ->
+                val hintHex = ProtocolCrypto.bytesToHex(ProtocolCrypto.computeIdentityHint6(peerId))
+                peerStore.saveTrustedPeer(
+                    TrustedPeerRecord(
+                        peerIdentityId = peerId,
+                        displayName = peerName,
+                        transportType = "LAN",
+                        lastKnownAddress = "LAN:$peerId",
+                        identityHintHex = hintHex,
+                        pairedAtEpochMs = System.currentTimeMillis(),
+                        lastConnectedAtEpochMs = System.currentTimeMillis(),
+                        isDefault = false,
+                        masterPairKey = masterPairKey
+                    )
                 )
             }
         )
