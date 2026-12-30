@@ -106,4 +106,9 @@
   - `./gradlew test :headunit:lintVitalRelease :mobile:lintVitalRelease :headunit:assembleRelease :mobile:assembleRelease --no-daemon` → **BUILD SUCCESSFUL（98 / 98 測試 PASS，25 套件，0 失敗）**。
   - 雙端正式簽章 APK 輸出至 `dist/v0.1.0-alpha.7/`（V2 SHA-256 `E6:D5:86:...`、`versionCode=7`、`minSdk=29`、`targetSdk=37`），`APK_SCAN_HITS=0`、`WORKTREE_SECRET_HITS=0`；已移除文件內 2 處 `/home/...` 路徑改為 `~/`。
   - API 29 TCG 模擬器嘗試（`-memory 2048`）開機後 `system_server` 重啟（`Can't find service: package`），誠實標記本輪 `alpha.7` 模擬器升級為 `NOT TESTED`。
-- **Phase 4（進行中 — 公開 GitHub Prerelease 發布與匿名下載驗證）**：產出 [ADR-014](docs/research/adr/ADR-014-display-name-sync-and-guidance-hardening.md) 與 [YuaNav_alpha.7_Handoff.md](YuaNav_alpha.7_Handoff.md)，接著執行 Git commit、push、annotated tag `v0.1.0-alpha.7`、Public Prerelease 上傳與 `env -i curl` 匿名校驗。
+- **Phase 4（完成 — 公開 GitHub Prerelease 發布與嚴格匿名驗證）**：
+  - Git commit：`788d7a8adcf6a1e50a50ca1bb9948136571e6314`（`788d7a8`），annotated tag `v0.1.0-alpha.7` 已推送至 `origin/main`。
+  - Public GitHub Prerelease：`https://github.com/hmy0901/YuaNav/releases/tag/v0.1.0-alpha.7`（`prerelease: true`, `draft: false`, 3 資產：`yuanav-headunit-v0.1.0-alpha.7-release.apk`、`yuanav-mobile-v0.1.0-alpha.7-release.apk`、`SHA256SUMS.txt`）。
+  - 嚴格匿名驗證（`env -i curl`，零 PAT／Cookie／Authorization Header，`x-ratelimit-limit: 60`）：Repo API `HTTP 200`（`public`, `AGPL-3.0`）、Releases API `HTTP 200`（共 7 個 Release）、3 資產匿名下載皆 `HTTP 200` 且與本機 `dist/v0.1.0-alpha.7/` 位元組一致（`BYTE_IDENTICAL=YES`）、`sha256sum -c` PASS、`apksigner` V2 憑證 `E6:D5:86:...` 與 `versionCode=7` / `minSdk=29` / `targetSdk=37` 全數核對通過。
+  - **誠實邊界**：匿名 API／下載驗證不等同實體裝置 OTA；`alpha.6` 與 `alpha.7` 之 V01–V13 / HU01–HU03 實機／道路項目維持 `NOT TESTED`。
+  - 已歸檔兩個已合併且乾淨的 Paseo worktree（`alpha7/ble-name`、`alpha7/guidance`）；`alpha7/maps-ui` 因含已套用至 `main` 之未提交原始工作差異，依規則未強行 `--force` 刪除。
