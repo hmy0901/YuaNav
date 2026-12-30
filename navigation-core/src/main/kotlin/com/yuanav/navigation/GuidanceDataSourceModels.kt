@@ -133,7 +133,11 @@ data class GuidanceObservation(
     val isRerouting: Boolean = false,
     val isExplicitArrival: Boolean = false,
     val isStopOrCleared: Boolean = false,
-    val rawSemanticSummary: String? = null
+    val rawSemanticSummary: String? = null,
+    /** Optional engine routeEpoch bound at capture time; observations older than active routeEpoch are rejected. */
+    val routeEpoch: Long? = null,
+    /** True when re-read from activeNotifications on listener reconnect (must NEVER trigger arrival). */
+    val isReplayedOnReconnect: Boolean = false
 )
 
 /**
@@ -156,7 +160,11 @@ data class FusedGuidanceState(
     val remainingDistanceMeters: TimedField<Int>?,
     val remainingDurationSeconds: TimedField<Int>?,
     val conflictNote: String? = null,
-    val staleCleared: Boolean = false
+    val staleCleared: Boolean = false,
+    /** Monotonic local route epoch incremented on reroute, revision change, or primary step divergence. */
+    val routeEpoch: Long = 0L,
+    /** True ONLY when ALL trusted sources for the active session have expired (distinguished from partial source expiry). */
+    val allTrustedExpired: Boolean = false
 ) {
     val firstManeuver: UpcomingManeuver? get() = maneuvers.getOrNull(0)
     val secondManeuver: UpcomingManeuver? get() = maneuvers.getOrNull(1)
@@ -295,7 +303,9 @@ object GuidancePanelCapacityPolicy {
         val hasRealSecondTurn: Boolean,
         val hasRealThirdTurn: Boolean,
         val hasRealCurrentRoad: Boolean,
-        val hasRealTripSummary: Boolean
+        val hasRealTripSummary: Boolean,
+        /** Effective maximum number of maneuver cards allowed by user preference (1..3; Auto maps to 3). */
+        val maxManeuvers: Int = 3
     )
 
     data class PanelPlan(
@@ -346,14 +356,20 @@ object GuidancePanelCapacityPolicy {
             remainingDp -= tripSummaryHeightDp
         }
 
+        val effectiveMaxManeuvers = if (!budget.allowMultiManeuvers) {
+            1
+        } else {
+            budget.maxManeuvers.coerceIn(1, 3)
+        }
+
         var showSecond = false
-        if (budget.allowMultiManeuvers && budget.hasRealSecondTurn && remainingDp >= secondTurnHeightDp) {
+        if (effectiveMaxManeuvers >= 2 && budget.hasRealSecondTurn && remainingDp >= secondTurnHeightDp) {
             showSecond = true
             remainingDp -= secondTurnHeightDp
         }
 
         var showThird = false
-        if (budget.allowMultiManeuvers && showSecond && budget.hasRealThirdTurn && remainingDp >= thirdTurnHeightDp) {
+        if (effectiveMaxManeuvers >= 3 && showSecond && budget.hasRealThirdTurn && remainingDp >= thirdTurnHeightDp) {
             showThird = true
             remainingDp -= thirdTurnHeightDp
         }

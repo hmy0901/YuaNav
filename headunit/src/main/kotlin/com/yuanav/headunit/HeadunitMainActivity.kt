@@ -5,6 +5,9 @@
 package com.yuanav.headunit
 
 import android.Manifest
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -35,6 +38,8 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.constraintlayout.widget.ConstraintLayout
 import androidx.constraintlayout.widget.ConstraintSet
 import androidx.constraintlayout.widget.Guideline
+import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
@@ -42,7 +47,6 @@ import androidx.lifecycle.lifecycleScope
 import com.google.android.material.button.MaterialButton
 import com.yuanav.backend.BackendRouteOutcome
 import com.yuanav.backend.GoogleMapsIntentHandoffProvider
-import com.yuanav.backend.GoogleMapsNotificationParser
 import com.yuanav.backend.HeadunitEnvironmentPolicy
 import com.yuanav.backend.OpenHeadunitNavContract
 import com.yuanav.backend.SimulatedTaipeiBackendProvider
@@ -76,6 +80,7 @@ import com.yuanav.transport.ble.BleLinkUiState
 import com.yuanav.transport.ble.LocalDeviceIdentityStore
 import com.yuanav.ui.AppLanguageOption
 import com.yuanav.ui.AppThemeOption
+import com.yuanav.ui.FollowTurnDisplayLimit
 import com.yuanav.ui.HeadunitLayoutOption
 import com.yuanav.ui.UiFontScaleOption
 import com.yuanav.ui.YuaNavAppearanceStore
@@ -111,9 +116,17 @@ class HeadunitMainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         const val ACTION_OPEN_AA_BRIDGE = "com.yuanav.headunit.OPEN_AA_BRIDGE"
         const val ACTION_OPEN_SIMULATION = "com.yuanav.headunit.OPEN_SIMULATION"
         const val ACTION_RUN_EMBEDDING_PROBE = "com.yuanav.headunit.RUN_EMBEDDING_PROBE"
+        const val ACTION_RESUME_PENDING_LAUNCH = "com.yuanav.headunit.RESUME_PENDING_LAUNCH"
         const val EXTRA_WEB_URL = "extra_web_url"
         const val EXTRA_WEB_ZOOM = "extra_web_zoom"
         const val EXTRA_WEB_DESKTOP = "extra_web_desktop"
+        const val EXTRA_RETURN_GENERATION = "extra_return_generation"
+        const val EXTRA_RETURN_EVENT_ID = "extra_return_event_id"
+        const val EXTRA_RETURN_MANUAL_USER = "extra_return_manual_user"
+        const val EXTRA_LAUNCH_GENERATION = "extra_launch_generation"
+        private const val CHANNEL_LINKS = "yuanav_incoming_links"
+        private const val NOTIF_RETURN_ID = 1003
+        private const val NOTIF_LAUNCH_ACTION_ID = 1005
         private const val TAG = "YuaNavHeadunit"
     }
 
@@ -211,7 +224,9 @@ class HeadunitMainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     private var simLoopJob: Job? = null
     private var healthTickJob: Job? = null
     private var returnCountdownJob: Job? = null
-    private var pendingResolvedDestinationByGen = LinkedHashMap<Long, ResolvedDestination>()
+    private var pendingResolvedDestinationByShareId = LinkedHashMap<String, ResolvedDestination>()
+    private var isActivityStarted = false
+    private var isActivityResumed = false
     private var isSimRunning = false
     private var mapPrefs = NavigationPreferences()
     private var lastSimSnapshot: NavigationSnapshot? = null
@@ -277,6 +292,7 @@ class HeadunitMainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         setupWebHostCallbacks()
         registerNetworkMonitor()
         registerAaTelemetryBridge()
+        HeadunitSessionStateHolder.isAaReceiverOwnedByMainActivity = true
         requestEssentialPermissions()
 
         refreshMigrationBanner()
@@ -309,6 +325,7 @@ class HeadunitMainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
     override fun onStart() {
         super.onStart()
+        isActivityStarted = true
         if (HeadunitSessionStateHolder.displayMode == HeadunitDisplayMode.SIMULATION_DEV_ONLY &&
             !HeadunitSessionStateHolder.userPausedSimulation &&
             !isSimRunning
@@ -320,6 +337,7 @@ class HeadunitMainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
     override fun onResume() {
         super.onResume()
+        isActivityResumed = true
         refreshMigrationBanner()
         refreshEnvironmentReadiness()
         applyAppearanceAndLayout()
@@ -334,7 +352,7 @@ class HeadunitMainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         HeadunitLinkReceiverService.onTransportStatusListener = { uiState, status ->
             runOnUiThread { updateTransportBadge(uiState, status) }
         }
-        HeadunitSessionStateHolder.onFusedGuidanceChanged = { _ ->
+        HeadunitSessionStateHolder.setFusedGuidanceListener(this) { _ ->
             runOnUiThread {
                 if (HeadunitSessionStateHolder.displayMode == HeadunitDisplayMode.COMPANION_SPLIT_OR_ASSIST ||
                     HeadunitSessionStateHolder.displayMode == HeadunitDisplayMode.ANDROID_AUTO_SELF_MODE
@@ -343,51 +361,50 @@ class HeadunitMainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 }
             }
         }
-        GoogleMapsNotificationCompanionService.onCompanionGuidance = { parsed ->
-            HeadunitSessionStateHolder.latestCompanionGuidance = parsed
-            runOnUiThread {
-                if (parsed != null) {
-                    val gen = coordinator.snapshot().sessionGeneration
-                    val acts = coordinator.onNativeMapsGuidanceUpdate(
-                        generation = gen,
-                        isExplicitArrivalText = parsed.isExplicitFinalArrival,
-                        isRerouting = parsed.isRerouting,
+        GoogleMapsNotificationCompanionService.setListeners(
+            owner = this,
+            onGuidance = { token, parsed, isReplayedOnReconnect ->
+                runOnUiThread {
+                    if (parsed != null && !isReplayedOnReconnect) {
+                        val acts = coordinator.onNativeMapsGuidanceUpdate(
+                            generation = token.coordinatorGeneration,
+                            isExplicitArrivalText = parsed.isExplicitFinalArrival,
+                            isRerouting = parsed.isRerouting,
+                            policy = buildCoordinatorPolicy(),
+                            caps = buildCapabilities()
+                        )
+                        executeCoordinatorActions(acts)
+                    }
+                    if (HeadunitSessionStateHolder.displayMode == HeadunitDisplayMode.COMPANION_SPLIT_OR_ASSIST ||
+                        HeadunitSessionStateHolder.displayMode == HeadunitDisplayMode.ANDROID_AUTO_SELF_MODE
+                    ) {
+                        renderActiveRealTelemetry()
+                    }
+                }
+            },
+            onRemoved = { removedGeneration, _ ->
+                runOnUiThread {
+                    val fused = HeadunitSessionStateHolder.evaluateFreshGuidance()
+                    val hasOtherLive = fused.contributingSources.any { it != GuidanceSourceKind.GOOGLE_MAPS_NOTIFICATION }
+                    val acts = coordinator.onNativeMapsNotificationRemoved(
+                        generation = removedGeneration,
                         policy = buildCoordinatorPolicy(),
-                        caps = buildCapabilities()
+                        caps = buildCapabilities(),
+                        hasOtherLiveSource = hasOtherLive
                     )
                     executeCoordinatorActions(acts)
-                }
-                if (HeadunitSessionStateHolder.displayMode == HeadunitDisplayMode.COMPANION_SPLIT_OR_ASSIST ||
-                    HeadunitSessionStateHolder.displayMode == HeadunitDisplayMode.ANDROID_AUTO_SELF_MODE
-                ) {
-                    renderActiveRealTelemetry()
-                }
-            }
-        }
-        GoogleMapsNotificationCompanionService.onNavNotificationRemoved = {
-            runOnUiThread {
-                val gen = coordinator.snapshot().sessionGeneration
-                val fused = HeadunitSessionStateHolder.evaluateFreshGuidance()
-                val hasOtherLive = fused.contributingSources.any { it != GuidanceSourceKind.GOOGLE_MAPS_NOTIFICATION }
-                val acts = coordinator.onNativeMapsNotificationRemoved(
-                    generation = gen,
-                    policy = buildCoordinatorPolicy(),
-                    caps = buildCapabilities(),
-                    hasOtherLiveSource = hasOtherLive
-                )
-                executeCoordinatorActions(acts)
-                if (HeadunitSessionStateHolder.displayMode == HeadunitDisplayMode.COMPANION_SPLIT_OR_ASSIST ||
-                    HeadunitSessionStateHolder.displayMode == HeadunitDisplayMode.ANDROID_AUTO_SELF_MODE
-                ) {
-                    renderActiveRealTelemetry()
+                    if (HeadunitSessionStateHolder.displayMode == HeadunitDisplayMode.COMPANION_SPLIT_OR_ASSIST ||
+                        HeadunitSessionStateHolder.displayMode == HeadunitDisplayMode.ANDROID_AUTO_SELF_MODE
+                    ) {
+                        renderActiveRealTelemetry()
+                    }
                 }
             }
-        }
-        GoogleMapsAccessibilityDataSourceService.onAccessibilityObservation = { obs ->
+        )
+        GoogleMapsAccessibilityDataSourceService.setObservationListener(this) { token, obs ->
             runOnUiThread {
-                val gen = coordinator.snapshot().sessionGeneration
                 val acts = coordinator.onNativeMapsGuidanceUpdate(
-                    generation = gen,
+                    generation = token.coordinatorGeneration,
                     isExplicitArrivalText = obs.isExplicitArrival,
                     isRerouting = obs.isRerouting,
                     policy = buildCoordinatorPolicy(),
@@ -406,6 +423,7 @@ class HeadunitMainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         refreshIdleInfo()
         refreshStageHeader()
         refreshOverlayButtonLabel()
+        restorePendingReturnCountdownIfNeeded()
         if (HeadunitSessionStateHolder.displayMode == HeadunitDisplayMode.COMPANION_SPLIT_OR_ASSIST ||
             HeadunitSessionStateHolder.displayMode == HeadunitDisplayMode.ANDROID_AUTO_SELF_MODE
         ) {
@@ -420,13 +438,14 @@ class HeadunitMainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     }
 
     override fun onPause() {
-        // Note: In Android 10+ multi-window multi-resume, onPause only fires when focus leaves or hidden.
-        HeadunitLinkReceiverService.isForegroundUiVisible = isInMultiWindowMode
+        isActivityResumed = false
+        HeadunitLinkReceiverService.isForegroundUiVisible = isUiCurrentlyVisible()
         webMapHost.onHostPause()
         super.onPause()
     }
 
     override fun onStop() {
+        isActivityStarted = false
         HeadunitLinkReceiverService.isForegroundUiVisible = false
         simLoopJob?.cancel()
         simLoopJob = null
@@ -446,7 +465,11 @@ class HeadunitMainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         simLoopJob?.cancel()
         healthTickJob?.cancel()
         returnCountdownJob?.cancel()
-        HeadunitSessionStateHolder.onFusedGuidanceChanged = null
+        // Ownership-checked cleanup prevents an old destroyed Activity from wiping a recreated Activity's listeners
+        HeadunitSessionStateHolder.clearFusedGuidanceListener(this)
+        GoogleMapsNotificationCompanionService.clearListeners(this)
+        GoogleMapsAccessibilityDataSourceService.clearObservationListener(this)
+        HeadunitSessionStateHolder.isAaReceiverOwnedByMainActivity = false
         aaTelemetryReceiver?.let { runCatching { unregisterReceiver(it) } }
         aaTelemetryReceiver = null
         webMapHost.destroyHost()
@@ -458,6 +481,9 @@ class HeadunitMainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         tts?.shutdown()
         super.onDestroy()
     }
+
+    private fun isUiCurrentlyVisible(): Boolean =
+        isActivityStarted && (isActivityResumed || isInMultiWindowMode)
 
     override fun onInit(status: Int) {
         if (status == TextToSpeech.SUCCESS) {
@@ -607,9 +633,11 @@ class HeadunitMainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         }
 
         findViewById<MaterialButton>(R.id.btnArrivalCancelReturn).setOnClickListener {
-            cancelArrivalCountdownUi()
+            val acts = coordinator.onCancelReturnCountdown()
+            if (acts.isEmpty()) cancelArrivalCountdownUi() else executeCoordinatorActions(acts)
         }
         findViewById<MaterialButton>(R.id.btnArrivalReturnNow).setOnClickListener {
+            coordinator.onCancelReturnCountdown()
             cancelArrivalCountdownUi()
             endActiveModeAndReturnIdle()
         }
@@ -657,8 +685,7 @@ class HeadunitMainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             enterCompanionMode()
         }
         findViewById<MaterialButton>(R.id.btnIdleNativeMaps).setOnClickListener {
-            enterCompanionMode()
-            launchNativeGoogleMaps(preferAdjacentSplit = false)
+            startOrFocusNativeMapsViaCoordinator(preferAdjacentSplit = false)
         }
         findViewById<MaterialButton>(R.id.btnEnvSetupGuide).setOnClickListener {
             showEnvironmentSetupGuideDialog()
@@ -674,7 +701,7 @@ class HeadunitMainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             }
         }
         findViewById<MaterialButton>(R.id.btnLaunchSplitMaps).setOnClickListener {
-            launchNativeGoogleMaps(preferAdjacentSplit = true)
+            startOrFocusNativeMapsViaCoordinator(preferAdjacentSplit = true)
         }
         btnToggleOverlay.setOnClickListener { toggleLargeFontOverlay() }
         findViewById<MaterialButton>(R.id.btnEnableNotifAccess).setOnClickListener {
@@ -690,10 +717,10 @@ class HeadunitMainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             showMapReadabilityGuideDialog()
         }
         findViewById<MaterialButton>(R.id.btnLaunchMapsHandoff).setOnClickListener {
-            launchNativeGoogleMaps(preferAdjacentSplit = false)
+            startOrFocusNativeMapsViaCoordinator(preferAdjacentSplit = false)
         }
         btnPanelSplitMaps.setOnClickListener {
-            launchNativeGoogleMaps(preferAdjacentSplit = true)
+            startOrFocusNativeMapsViaCoordinator(preferAdjacentSplit = true)
         }
         btnPanelOverlay.setOnClickListener { toggleLargeFontOverlay() }
 
@@ -766,13 +793,41 @@ class HeadunitMainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             aaSelfModeReady = aaReady,
             nativeGoogleMapsReady = snap?.mapsInstalled == true,
             notificationAccessGranted = GoogleMapsNotificationCompanionService.isConnected,
-            yuaNavInForeground = HeadunitLinkReceiverService.isForegroundUiVisible || isInMultiWindowMode,
+            yuaNavInForeground = isUiCurrentlyVisible(),
             accessibilityAssistEnabled = GoogleMapsAccessibilityDataSourceService.isServiceConnected &&
                 appearanceStore.accessibilitySourceConsented &&
                 appearanceStore.accessibilitySourceEnabled,
             multiWindowSupported = snap?.multiWindowSupported ?: true,
             isInMultiWindowMode = isInMultiWindowMode
         )
+    }
+
+    private fun startOrFocusNativeMapsViaCoordinator(preferAdjacentSplit: Boolean) {
+        val snap = coordinator.snapshot()
+        val alreadyActiveMaps = snap.activeProvider == NavigationCoordinator.ActiveProvider.GOOGLE_MAPS_NATIVE &&
+            snap.state in setOf(
+                NavigationCoordinator.State.LAUNCHING,
+                NavigationCoordinator.State.NAVIGATING,
+                NavigationCoordinator.State.REROUTING,
+                NavigationCoordinator.State.INTERRUPTED
+            )
+        if (alreadyActiveMaps) {
+            enterCompanionMode()
+            launchNativeGoogleMaps(preferAdjacentSplit = preferAdjacentSplit)
+            return
+        }
+        val presentation = if (preferAdjacentSplit) {
+            NavigationCoordinator.NativeMapsPresentation.SPLIT_SCREEN_ADJACENT
+        } else {
+            NavigationCoordinator.NativeMapsPresentation.FULLSCREEN_WITH_OVERLAY
+        }
+        val acts = coordinator.onManualStartMode(
+            mode = NavigationCoordinator.DefaultNavMode.GOOGLE_MAPS_NATIVE,
+            destination = HeadunitSessionStateHolder.activeDestination?.toCoordinatorContext(),
+            policy = buildCoordinatorPolicy().copy(nativeMapsPresentation = presentation),
+            caps = buildCapabilities()
+        )
+        executeCoordinatorActions(acts)
     }
 
     private fun ResolvedDestination.toCoordinatorContext(): NavigationCoordinator.DestinationContext =
@@ -808,22 +863,39 @@ class HeadunitMainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                     resolveIncomingShareAsync(action.generation, action.share)
                 }
                 is NavigationCoordinator.Action.PromptModeChooser -> {
-                    val dest = pendingResolvedDestinationByGen[action.generation]
+                    val dest = HeadunitSessionStateHolder.getPendingLaunchDestination(action.generation)
                         ?: HeadunitSessionStateHolder.activeDestination
                         ?: ResolvedDestination(action.destination.label, null, null, null, action.destination.query, null)
                     showDestinationConfirmationDialog(dest, isReplacement = false)
                 }
                 is NavigationCoordinator.Action.PromptReplaceConfirmation -> {
-                    val incoming = pendingResolvedDestinationByGen[action.generation]
+                    val incoming = action.shareId?.let { pendingResolvedDestinationByShareId[it] }
+                        ?: HeadunitSessionStateHolder.getPendingLaunchDestination(action.generation)
                         ?: ResolvedDestination(action.incoming.label, null, null, null, action.incoming.query, null)
-                    showReplaceDestinationDialog(incoming)
+                    showReplaceDestinationDialog(incoming, action.generation, action.shareId)
                 }
                 is NavigationCoordinator.Action.LaunchNativeMaps -> {
-                    val resolved = pendingResolvedDestinationByGen.remove(action.generation)
+                    val resolved = HeadunitSessionStateHolder.getPendingLaunchDestination(action.generation)
                         ?: HeadunitSessionStateHolder.activeDestination
                         ?: ResolvedDestination(action.destination.label, null, null, null, action.destination.query, null)
                     HeadunitSessionStateHolder.activeDestination = resolved
-                    HeadunitSessionStateHolder.startNewSession(action.generation)
+                    cancelPostedReturnNotification()
+                    HeadunitSessionStateHolder.startNewSession(
+                        generation = action.generation,
+                        provider = NavigationCoordinator.ActiveProvider.GOOGLE_MAPS_NATIVE
+                    )
+                    // P1-5: Re-verify foreground visibility right before startActivity() to respect Android 10-17 BAL
+                    if (!isUiCurrentlyVisible()) {
+                        HeadunitSessionStateHolder.putPendingLaunchDestination(action.generation, resolved)
+                        val failActs = coordinator.onLaunchFailed(
+                            action.generation,
+                            "Android background launch restricted",
+                            balBlocked = true
+                        )
+                        executeCoordinatorActions(failActs)
+                        continue
+                    }
+                    HeadunitSessionStateHolder.removePendingLaunchDestination(action.generation)
                     enterCompanionMode()
                     val outcome = launchNativeGoogleMaps(preferAdjacentSplit = action.preferAdjacentSplit)
                     when (outcome) {
@@ -836,6 +908,7 @@ class HeadunitMainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                             executeCoordinatorActions(failActs)
                         }
                         MapsLaunchOutcome.FAILED_BAL_OR_SECURITY -> {
+                            HeadunitSessionStateHolder.putPendingLaunchDestination(action.generation, resolved)
                             val failActs = coordinator.onLaunchFailed(
                                 action.generation,
                                 "Android background launch restricted",
@@ -866,11 +939,26 @@ class HeadunitMainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                     }
                 }
                 is NavigationCoordinator.Action.LaunchAaSelfMode -> {
-                    val resolved = pendingResolvedDestinationByGen.remove(action.generation)
+                    val resolved = HeadunitSessionStateHolder.getPendingLaunchDestination(action.generation)
                         ?: HeadunitSessionStateHolder.activeDestination
                         ?: ResolvedDestination(action.destination.label, null, null, null, action.destination.query, null)
                     HeadunitSessionStateHolder.activeDestination = resolved
-                    HeadunitSessionStateHolder.startNewSession(action.generation)
+                    cancelPostedReturnNotification()
+                    HeadunitSessionStateHolder.startNewSession(
+                        generation = action.generation,
+                        provider = NavigationCoordinator.ActiveProvider.AA_SELF_MODE_EXTERNAL_OHU
+                    )
+                    if (!isUiCurrentlyVisible()) {
+                        HeadunitSessionStateHolder.putPendingLaunchDestination(action.generation, resolved)
+                        val failActs = coordinator.onLaunchFailed(
+                            action.generation,
+                            "Android background launch restricted",
+                            balBlocked = true
+                        )
+                        executeCoordinatorActions(failActs)
+                        continue
+                    }
+                    HeadunitSessionStateHolder.removePendingLaunchDestination(action.generation)
                     enterAaSelfModeBridge()
                     val preferSplit = action.presentation == NavigationCoordinator.AaLaunchPresentation.SPLIT_SCREEN_ADJACENT
                     triggerAaSelfModeLaunch(preferAdjacentSplit = preferSplit)
@@ -886,25 +974,36 @@ class HeadunitMainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                     ).show()
                 }
                 is NavigationCoordinator.Action.PostLaunchActionNotification -> {
-                    HeadunitLinkReceiverService.postLaunchActionNotification(
-                        this,
-                        action.destination.label,
-                        action.reason
+                    postVerifiedLaunchActionNotification(
+                        generation = action.generation,
+                        destinationLabel = action.destination.label,
+                        reason = action.reason
                     )
                 }
                 is NavigationCoordinator.Action.ScheduleReturnHome -> {
-                    startArrivalCountdownUi(action.generation, action.delayMs)
+                    startArrivalCountdownUi(
+                        generation = action.generation,
+                        delayMs = action.delayMs,
+                        returnEventId = action.returnEventId,
+                        deadlineMonotonicMs = action.deadlineMonotonicMs
+                    )
                 }
                 NavigationCoordinator.Action.CancelScheduledReturnHome -> {
                     cancelArrivalCountdownUi()
+                    cancelPostedReturnNotification()
                 }
                 is NavigationCoordinator.Action.ReturnHomeDirectly -> {
                     cancelArrivalCountdownUi()
+                    cancelPostedReturnNotification()
                     endActiveModeAndReturnIdle()
                 }
                 is NavigationCoordinator.Action.PostReturnHomeNotification -> {
                     cancelArrivalCountdownUi()
-                    HeadunitLinkReceiverService.postReturnToYuaNavNotification(this, action.reason)
+                    postVerifiedReturnHomeNotification(
+                        generation = action.generation,
+                        returnEventId = action.returnEventId,
+                        reason = action.reason
+                    )
                     endActiveModeAndReturnIdle()
                 }
                 is NavigationCoordinator.Action.SurfaceError -> {
@@ -942,63 +1041,232 @@ class HeadunitMainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 is LinkResolutionResult.NeedsConfirmation -> res.destination ?: fallbackDest
                 is LinkResolutionResult.RejectedSecurity, is LinkResolutionResult.Failed -> fallbackDest
             }
-            pendingResolvedDestinationByGen[generation] = destination
-            if (pendingResolvedDestinationByGen.size > 16) {
-                val oldestKey = pendingResolvedDestinationByGen.keys.firstOrNull()
-                if (oldestKey != null) pendingResolvedDestinationByGen.remove(oldestKey)
+            pendingResolvedDestinationByShareId[share.messageId] = destination
+            if (pendingResolvedDestinationByShareId.size > 16) {
+                val oldestKey = pendingResolvedDestinationByShareId.keys.firstOrNull()
+                if (oldestKey != null) pendingResolvedDestinationByShareId.remove(oldestKey)
             }
+            HeadunitSessionStateHolder.putPendingLaunchDestination(generation, destination)
             val actions = coordinator.onDestinationResolved(
                 resolveGeneration = generation,
                 destination = destination.toCoordinatorContext(),
                 policy = buildCoordinatorPolicy(),
-                caps = buildCapabilities()
+                caps = buildCapabilities(),
+                shareId = share.messageId
             )
             executeCoordinatorActions(actions)
         }
     }
 
-    private fun startArrivalCountdownUi(generation: Long, delayMs: Long) {
+    private fun startArrivalCountdownUi(
+        generation: Long,
+        delayMs: Long,
+        returnEventId: Long,
+        deadlineMonotonicMs: Long
+    ) {
         returnCountdownJob?.cancel()
+        val effectiveDeadline = if (deadlineMonotonicMs > 0L) {
+            deadlineMonotonicMs
+        } else {
+            SystemClock.elapsedRealtime() + delayMs.coerceAtLeast(1_000L)
+        }
+        HeadunitSessionStateHolder.activeReturnCountdownGeneration = generation
+        HeadunitSessionStateHolder.activeReturnCountdownEventId = returnEventId
+        HeadunitSessionStateHolder.activeReturnCountdownDeadlineMs = effectiveDeadline
+
         arrivalReturnBanner.visibility = View.VISIBLE
-        val totalSec = ((delayMs + 999L) / 1000L).toInt().coerceAtLeast(1)
         returnCountdownJob = lifecycleScope.launch {
-            for (sec in totalSec downTo 1) {
+            while (isActive) {
+                val remainingMs = effectiveDeadline - SystemClock.elapsedRealtime()
+                if (remainingMs <= 0L) break
+                val sec = ((remainingMs + 999L) / 1000L).toInt().coerceAtLeast(1)
                 tvArrivalBannerText.text = getString(R.string.arrival_banner_fmt, sec)
-                delay(1_000L)
+                delay(minOf(remainingMs, 1_000L))
             }
             tvArrivalBannerText.text = getString(R.string.arrival_banner_now)
-            val acts = coordinator.onReturnHomeTimerFired(generation, buildCapabilities())
+            val acts = coordinator.onReturnHomeTimerFired(
+                generation = generation,
+                caps = buildCapabilities(),
+                returnEventId = returnEventId
+            )
             executeCoordinatorActions(acts)
+        }
+    }
+
+    private fun restorePendingReturnCountdownIfNeeded() {
+        val snap = coordinator.snapshot()
+        val deadline = snap.returnDeadlineMonotonicMs
+            ?: HeadunitSessionStateHolder.activeReturnCountdownDeadlineMs
+        val eventId = snap.pendingReturnEventId
+            ?: HeadunitSessionStateHolder.activeReturnCountdownEventId
+            ?: 0L
+        if (!snap.returnCountdownActive || deadline == null) {
+            arrivalReturnBanner.visibility = View.GONE
+            return
+        }
+        val remainingMs = deadline - SystemClock.elapsedRealtime()
+        if (remainingMs <= 0L) {
+            val acts = coordinator.onReturnHomeTimerFired(
+                generation = snap.sessionGeneration,
+                caps = buildCapabilities(),
+                returnEventId = eventId.takeIf { it > 0L }
+            )
+            executeCoordinatorActions(acts)
+        } else if (returnCountdownJob?.isActive != true) {
+            startArrivalCountdownUi(
+                generation = snap.sessionGeneration,
+                delayMs = remainingMs,
+                returnEventId = eventId,
+                deadlineMonotonicMs = deadline
+            )
         }
     }
 
     private fun cancelArrivalCountdownUi() {
         returnCountdownJob?.cancel()
         returnCountdownJob = null
+        HeadunitSessionStateHolder.activeReturnCountdownGeneration = null
+        HeadunitSessionStateHolder.activeReturnCountdownEventId = null
+        HeadunitSessionStateHolder.activeReturnCountdownDeadlineMs = null
         arrivalReturnBanner.visibility = View.GONE
     }
 
+    private fun canPostNotifications(): Boolean {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            return false
+        }
+        return NotificationManagerCompat.from(this).areNotificationsEnabled()
+    }
+
+    private fun cancelPostedReturnNotification() {
+        runCatching {
+            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            nm.cancel(NOTIF_RETURN_ID)
+        }
+    }
+
+    /**
+     * Posts a BAL-compliant, generation- and eventId-bound return notification WITHOUT permissive
+     * sender-side ActivityOptions BAL flags (Android 14–17 compliant; system click launches Activity).
+     */
+    private fun postVerifiedReturnHomeNotification(
+        generation: Long,
+        returnEventId: Long,
+        reason: NavigationCoordinator.ReturnReason
+    ) {
+        if (!canPostNotifications()) {
+            Log.w(TAG, "Return notification skipped: notifications disabled or POST_NOTIFICATIONS denied")
+            return
+        }
+        val lctx = appearanceStore.localizedContext(this)
+        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        nm.createNotificationChannel(
+            NotificationChannel(
+                CHANNEL_LINKS,
+                lctx.getString(R.string.notif_channel_links),
+                NotificationManager.IMPORTANCE_HIGH
+            )
+        )
+        val returnIntent = Intent(this, HeadunitMainActivity::class.java).apply {
+            action = HeadunitLinkReceiverService.ACTION_RETURN_HOME
+            putExtra(EXTRA_RETURN_GENERATION, generation)
+            putExtra(EXTRA_RETURN_EVENT_ID, returnEventId)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        }
+        val pendingIntent = PendingIntent.getActivity(
+            this,
+            2003,
+            returnIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val title = if (reason == NavigationCoordinator.ReturnReason.ARRIVED) {
+            lctx.getString(R.string.notif_arrived_title)
+        } else {
+            lctx.getString(R.string.notif_return_title)
+        }
+        val notif = NotificationCompat.Builder(this, CHANNEL_LINKS)
+            .setSmallIcon(R.drawable.ic_yuanav_launcher)
+            .setContentTitle(title)
+            .setContentText(lctx.getString(R.string.notif_return_body))
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setAutoCancel(true)
+            .setContentIntent(pendingIntent)
+            .build()
+        nm.notify(NOTIF_RETURN_ID, notif)
+    }
+
+    /**
+     * Posts a BAL-compliant actionable launch notification bound to [generation] so tapping it
+     * resumes the exact pending destination launch instead of merely opening an idle screen.
+     */
+    private fun postVerifiedLaunchActionNotification(
+        generation: Long,
+        destinationLabel: String,
+        reason: String
+    ) {
+        if (!canPostNotifications()) {
+            Log.w(TAG, "Launch action notification skipped: notifications disabled or POST_NOTIFICATIONS denied")
+            return
+        }
+        val lctx = appearanceStore.localizedContext(this)
+        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        nm.createNotificationChannel(
+            NotificationChannel(
+                CHANNEL_LINKS,
+                lctx.getString(R.string.notif_channel_links),
+                NotificationManager.IMPORTANCE_HIGH
+            )
+        )
+        val resumeIntent = Intent(this, HeadunitMainActivity::class.java).apply {
+            action = ACTION_RESUME_PENDING_LAUNCH
+            putExtra(EXTRA_LAUNCH_GENERATION, generation)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        }
+        val pendingIntent = PendingIntent.getActivity(
+            this,
+            2005,
+            resumeIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val notif = NotificationCompat.Builder(this, CHANNEL_LINKS)
+            .setSmallIcon(R.drawable.ic_yuanav_launcher)
+            .setContentTitle(lctx.getString(R.string.notif_launch_action_title_fmt, destinationLabel))
+            .setContentText(reason)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setAutoCancel(true)
+            .setContentIntent(pendingIntent)
+            .build()
+        nm.notify(NOTIF_LAUNCH_ACTION_ID, notif)
+    }
+
     private fun registerAaTelemetryBridge() {
-        // Passive receiver only; NEVER initiates AA or Open Headunit unless user explicitly chooses AA experimental mode!
+        // Passive receiver only; strictly gated to active experimental AA mode so Maps mode is never polluted!
         aaTelemetryReceiver = OpenHeadunitBridge.registerTelemetryReceiver(
             context = this,
             onTelemetry = { telemetry ->
+                val aaModeActive = HeadunitSessionStateHolder.displayMode == HeadunitDisplayMode.ANDROID_AUTO_SELF_MODE ||
+                    appearanceStore.defaultNavigationModeName == NavigationCoordinator.DefaultNavMode.AA_SELF_MODE.name
+                if (!aaModeActive) return@registerTelemetryReceiver
+
+                val token = HeadunitSessionStateHolder.captureSessionToken()
+                if (!token.accepting) return@registerTelemetryReceiver
+
                 val active = telemetry?.takeIf { !it.isStopSignal }
                 HeadunitSessionStateHolder.latestAaTelemetry = active
                 if (telemetry != null) {
                     val obs = OpenHeadunitNavContract.toGuidanceObservation(
                         telemetry = telemetry,
-                        sessionId = HeadunitSessionStateHolder.fusionEngine.activeSessionId(),
+                        sessionId = token.sessionId,
                         observedMonotonicMs = SystemClock.elapsedRealtime()
                     )
-                    HeadunitSessionStateHolder.ingestGuidanceObservation(obs)
+                    HeadunitSessionStateHolder.ingestGuidanceObservation(obs, capturedToken = token)
                 }
-                LargeFontNavigationOverlayService.pushAaTelemetryUpdate(active)
                 runOnUiThread {
                     if (telemetry != null) {
-                        val gen = coordinator.snapshot().sessionGeneration
                         val acts = coordinator.onAaNavigationTelemetry(
-                            generation = gen,
+                            generation = token.coordinatorGeneration,
                             maneuver = telemetry.maneuver,
                             distanceMeters = telemetry.distanceMeters,
                             remainingDistanceMeters = telemetry.remainingDistanceMeters,
@@ -1010,19 +1278,21 @@ class HeadunitMainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                         )
                         executeCoordinatorActions(acts)
                     }
-                    if (HeadunitSessionStateHolder.displayMode == HeadunitDisplayMode.ANDROID_AUTO_SELF_MODE ||
-                        HeadunitSessionStateHolder.displayMode == HeadunitDisplayMode.COMPANION_SPLIT_OR_ASSIST
-                    ) {
+                    if (HeadunitSessionStateHolder.displayMode == HeadunitDisplayMode.ANDROID_AUTO_SELF_MODE) {
                         renderActiveRealTelemetry()
                     }
                 }
             },
             onSessionState = { payload ->
+                val aaModeActive = HeadunitSessionStateHolder.displayMode == HeadunitDisplayMode.ANDROID_AUTO_SELF_MODE ||
+                    appearanceStore.defaultNavigationModeName == NavigationCoordinator.DefaultNavMode.AA_SELF_MODE.name
+                if (!aaModeActive) return@registerTelemetryReceiver
+
+                val token = HeadunitSessionStateHolder.captureSessionToken()
                 HeadunitSessionStateHolder.aaBridgeSessionState = payload.state
                 runOnUiThread {
-                    val gen = coordinator.snapshot().sessionGeneration
                     val acts = coordinator.onAaSessionState(
-                        generation = gen,
+                        generation = token.coordinatorGeneration,
                         sessionState = payload.state,
                         reason = payload.reason,
                         policy = buildCoordinatorPolicy(),
@@ -1473,6 +1743,7 @@ class HeadunitMainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
     private fun enterCompanionMode() {
         HeadunitSessionStateHolder.displayMode = HeadunitDisplayMode.COMPANION_SPLIT_OR_ASSIST
+        HeadunitSessionStateHolder.ensureManualObservationSession(NavigationCoordinator.ActiveProvider.GOOGLE_MAPS_NATIVE)
         stopSimulationLoop()
         idleDashboardContainer.visibility = View.GONE
         activeWorkspaceContainer.visibility = View.VISIBLE
@@ -1495,6 +1766,7 @@ class HeadunitMainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
     private fun enterAaSelfModeBridge() {
         HeadunitSessionStateHolder.displayMode = HeadunitDisplayMode.ANDROID_AUTO_SELF_MODE
+        HeadunitSessionStateHolder.ensureManualObservationSession(NavigationCoordinator.ActiveProvider.AA_SELF_MODE_EXTERNAL_OHU)
         stopSimulationLoop()
         idleDashboardContainer.visibility = View.GONE
         activeWorkspaceContainer.visibility = View.VISIBLE
@@ -1655,27 +1927,14 @@ class HeadunitMainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         healthTickJob = lifecycleScope.launch {
             while (isActive) {
                 delay(5_000L)
-                var changed = false
-                val fusedBefore = HeadunitSessionStateHolder.latestFusedGuidance
                 val fusedNow = HeadunitSessionStateHolder.evaluateFreshGuidance()
-                if (fusedNow.staleCleared || (fusedBefore?.firstManeuver != null && fusedNow.firstManeuver == null)) {
+                // P1-4: Interrupt navigation ONLY when ALL trusted sources have expired — NEVER on partial expiry!
+                if (fusedNow.allTrustedExpired) {
                     val acts = coordinator.onTelemetryStaleTimeout(coordinator.snapshot().sessionGeneration)
                     executeCoordinatorActions(acts)
-                    changed = true
                 }
-                val aa = HeadunitSessionStateHolder.latestAaTelemetry
-                if (aa != null && OpenHeadunitNavContract.isStale(aa)) {
-                    HeadunitSessionStateHolder.latestAaTelemetry = null
-                    LargeFontNavigationOverlayService.pushAaTelemetryUpdate(null)
-                    changed = true
-                }
-                val comp = HeadunitSessionStateHolder.latestCompanionGuidance
-                if (comp != null && GoogleMapsNotificationParser.isStale(comp)) {
-                    HeadunitSessionStateHolder.latestCompanionGuidance = null
-                    LargeFontNavigationOverlayService.pushGuidanceUpdate(null)
-                    changed = true
-                }
-                if (changed && (HeadunitSessionStateHolder.displayMode == HeadunitDisplayMode.ANDROID_AUTO_SELF_MODE ||
+                if ((fusedNow.staleCleared || fusedNow.allTrustedExpired) &&
+                    (HeadunitSessionStateHolder.displayMode == HeadunitDisplayMode.ANDROID_AUTO_SELF_MODE ||
                         HeadunitSessionStateHolder.displayMode == HeadunitDisplayMode.COMPANION_SPLIT_OR_ASSIST)
                 ) {
                     renderActiveRealTelemetry()
@@ -1685,35 +1944,11 @@ class HeadunitMainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     }
 
     private fun renderActiveRealTelemetry() {
+        // P0-2: Real navigation rendering reads STRICTLY from authoritative FusedGuidanceState
+        // (zero direct legacy raw snapshot fallbacks that could bypass reroute clearing or turn limits!)
         val fused = HeadunitSessionStateHolder.evaluateFreshGuidance()
-        if (fused.primarySource != null && (fused.maneuvers.isNotEmpty() || fused.isRerouting)) {
+        if (fused.isRerouting || (fused.primarySource != null && fused.maneuvers.isNotEmpty())) {
             renderFusedGuidance(fused)
-            return
-        }
-
-        // Legacy fallback if raw state exists directly
-        val aa = HeadunitSessionStateHolder.latestAaTelemetry
-        val aaSnap = aa?.let { OpenHeadunitNavContract.toSnapshot(it) }
-        if (aaSnap != null) {
-            cardTelemetryWaiting.visibility = View.GONE
-            cardNextTurn.visibility = View.VISIBLE
-            cardTripSummary.visibility = View.VISIBLE
-            tvTelemetrySourceBadge.visibility = View.VISIBLE
-            tvTelemetrySourceBadge.text = getString(R.string.telemetry_source_aa)
-            tvStatusBanner.visibility = View.GONE
-            renderSnapshot(aaSnap, explicitEtaOverride = aa.estimatedArrivalText)
-            return
-        }
-
-        val notif = HeadunitSessionStateHolder.latestCompanionGuidance
-        if (notif != null && !GoogleMapsNotificationParser.isStale(notif)) {
-            cardTelemetryWaiting.visibility = View.GONE
-            cardNextTurn.visibility = View.VISIBLE
-            cardTripSummary.visibility = View.VISIBLE
-            tvTelemetrySourceBadge.visibility = View.VISIBLE
-            tvTelemetrySourceBadge.text = getString(R.string.telemetry_source_notif)
-            tvStatusBanner.visibility = View.GONE
-            renderSnapshot(GoogleMapsNotificationParser.toSnapshot(notif), explicitEtaOverride = notif.etaText)
             return
         }
 
@@ -1731,7 +1966,10 @@ class HeadunitMainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         tvTelemetrySourceBadge.visibility = View.GONE
         if (HeadunitSessionStateHolder.displayMode != HeadunitDisplayMode.WEB_PREVIEW_EXPERIMENTAL) {
             val split = HeadunitSessionStateHolder.lastSplitReport
-            if (split != null && split.isInMultiWindowMode && split.panePosition == SplitPanePosition.LEFT) {
+            if (!fused.conflictNote.isNullOrBlank()) {
+                tvStatusBanner.visibility = View.VISIBLE
+                tvStatusBanner.text = fused.conflictNote
+            } else if (split != null && split.isInMultiWindowMode && split.panePosition == SplitPanePosition.LEFT) {
                 tvStatusBanner.visibility = View.VISIBLE
                 tvStatusBanner.text = getString(R.string.msg_maps_split_side_hint)
             } else {
@@ -1757,17 +1995,19 @@ class HeadunitMainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             fused.etaText != null ||
             fused.etaEpochMs != null
 
+        val turnLimit = appearanceStore.followTurnDisplayLimit
         val plan = GuidancePanelCapacityPolicy.compute(
             GuidancePanelCapacityPolicy.PanelBudget(
                 availableWidthDp = panelWidthDp,
                 availableHeightDp = panelHeightDp,
                 panelFontMultiplier = appearanceStore.headunitPanelFontScale.multiplier,
                 systemFontScale = resources.configuration.fontScale,
-                allowMultiManeuvers = appearanceStore.showUpToThreeManeuvers,
+                allowMultiManeuvers = turnLimit != FollowTurnDisplayLimit.ONE,
                 hasRealSecondTurn = fused.secondManeuver != null,
                 hasRealThirdTurn = fused.thirdManeuver != null,
                 hasRealCurrentRoad = fused.currentRoad != null,
-                hasRealTripSummary = hasTripSummary
+                hasRealTripSummary = hasTripSummary,
+                maxManeuvers = turnLimit.maxManeuvers
             )
         )
 
@@ -2118,7 +2358,41 @@ class HeadunitMainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 handleIncomingBleShare(msgId, rawText, rawUrl, peerId)
             }
             HeadunitLinkReceiverService.ACTION_RETURN_HOME -> {
-                endActiveModeAndReturnIdle()
+                val isManualOverlayReturn = intent.getBooleanExtra(EXTRA_RETURN_MANUAL_USER, false)
+                val gen = intent.getLongExtra(EXTRA_RETURN_GENERATION, -1L)
+                val eventId = intent.getLongExtra(EXTRA_RETURN_EVENT_ID, -1L)
+                if (isManualOverlayReturn) {
+                    val acts = coordinator.onUserCancelNavigation(buildCoordinatorPolicy(), buildCapabilities())
+                    if (acts.isEmpty()) endActiveModeAndReturnIdle() else executeCoordinatorActions(acts)
+                } else if (coordinator.onReturnHomeActionTapped(gen, eventId)) {
+                    endActiveModeAndReturnIdle()
+                } else {
+                    // P0-4: Stale or unauthorized ACTION_RETURN_HOME merely surfaces current UI without wiping session B!
+                    Log.i(TAG, "Ignored stale/unverified ACTION_RETURN_HOME (gen=$gen, eventId=$eventId)")
+                    restoreDisplayMode()
+                }
+            }
+            ACTION_RESUME_PENDING_LAUNCH -> {
+                val launchGen = intent.getLongExtra(EXTRA_LAUNCH_GENERATION, -1L)
+                val dest = HeadunitSessionStateHolder.removePendingLaunchDestination(launchGen)
+                    ?: HeadunitSessionStateHolder.activeDestination
+                if (dest != null) {
+                    val policy = buildCoordinatorPolicy()
+                    val mode = if (policy.defaultMode == NavigationCoordinator.DefaultNavMode.ASK_EACH_TIME) {
+                        NavigationCoordinator.DefaultNavMode.GOOGLE_MAPS_NATIVE
+                    } else {
+                        policy.defaultMode
+                    }
+                    val acts = coordinator.onManualStartMode(
+                        mode = mode,
+                        destination = dest.toCoordinatorContext(),
+                        policy = policy,
+                        caps = buildCapabilities()
+                    )
+                    executeCoordinatorActions(acts)
+                } else {
+                    enterCompanionMode()
+                }
             }
             ACTION_OPEN_WEB_PREVIEW -> {
                 val url = intent.getStringExtra(EXTRA_WEB_URL)
@@ -2144,7 +2418,11 @@ class HeadunitMainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         )
     }
 
-    private fun showReplaceDestinationDialog(incoming: ResolvedDestination) {
+    private fun showReplaceDestinationDialog(
+        incoming: ResolvedDestination,
+        resolveGeneration: Long,
+        shareId: String?
+    ) {
         val pin = incoming.pinCoordinate
         val coordText = if (pin != null) {
             String.format(Locale.US, "%.5f, %.5f", pin.lat, pin.lng)
@@ -2159,12 +2437,20 @@ class HeadunitMainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 val acts = coordinator.onReplaceConfirmationDecision(
                     accepted = true,
                     policy = buildCoordinatorPolicy(),
-                    caps = buildCapabilities()
+                    caps = buildCapabilities(),
+                    expectedGeneration = resolveGeneration,
+                    expectedShareId = shareId
                 )
                 executeCoordinatorActions(acts)
             }
             .setNegativeButton(R.string.btn_dest_keep_current) { _, _ ->
-                coordinator.onReplaceConfirmationDecision(false, buildCoordinatorPolicy(), buildCapabilities())
+                coordinator.onReplaceConfirmationDecision(
+                    accepted = false,
+                    policy = buildCoordinatorPolicy(),
+                    caps = buildCapabilities(),
+                    expectedGeneration = resolveGeneration,
+                    expectedShareId = shareId
+                )
             }
             .show()
     }

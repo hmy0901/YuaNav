@@ -4,21 +4,25 @@
  */
 package com.yuanav.navigation
 
+import kotlin.math.abs
+
 /**
- * Deterministic multi-source guidance fusion & freshness engine (Section 4.5).
+ * Deterministic multi-source guidance fusion & freshness engine (v0.1.0-alpha.7).
  *
  * Strict Safety & Anti-Fabrication Guarantees:
- * 1. Every observation is isolated by `sessionId` and optional `routeRevision`.
- * 2. Uses monotonic clock (`elapsedRealtime` / injected test clock) for per-source & per-field TTL.
- * 3. 1st maneuver prefers freshest trusted native source (Notification / Passive Accessibility / AA Ch10).
- * 4. 2nd & 3rd maneuvers are ONLY surfaced when sequence-consistent for the active session & route:
- *    - Rerouting / off-route IMMEDIATELY clears all 2nd & 3rd maneuvers and cached route sequences.
- *    - When `routeRevision` is unavailable and the 1st maneuver changes unexpectedly, old 2nd/3rd
- *      maneuvers are IMMEDIATELY cleared rather than displaying stale old-route turns.
- * 5. `currentRoad` is NEVER populated from `nextTurn.roadName`.
- * 6. On simultaneous directional conflict between sources, uncertain fields & secondary maneuvers
- *    are cleared rather than guessing; experimental OCR NEVER overrides a trusted native source
- *    and NEVER emits unverified maneuvers on its own.
+ * 1. Every observation is isolated by active `sessionId`, `sessionAccepting`, local monotonic `routeEpoch`,
+ *    and retired `routeRevision` tracking so stale cross-session or delayed old-revision events can NEVER leak.
+ * 2. Uses monotonic clock (`elapsedRealtime` / injected test clock) for per-source TTL, out-of-order rejection,
+ *    and reroute boundary enforcement.
+ * 3. Unified route invalidation (`invalidateRouteSequence`) increments local `routeEpoch`, clears all cached
+ *    2nd/3rd turns and per-source maneuvers, and prevents pre-reroute accessibility re-reads from resurrecting
+ *    old turns after off-route rerouting.
+ * 4. When `routeRevision == null` (native Maps notification & accessibility), cross-source borrowing and
+ *    detached cached 2nd/3rd turns are DISABLED; only a single consistent observation's own sequence is used.
+ * 5. Simultaneous directional conflict detection covers ALL fresh trusted sources (not only the top two),
+ *    and `enrichFirstManeuver()` verifies same-step identity before filling missing fields.
+ * 6. Distinguishes partial source expiry (`staleCleared = true, allTrustedExpired = false`) from complete
+ *    session expiry (`allTrustedExpired = true`) so a valid 1st maneuver is never dropped by partial expiry.
  */
 class NavigationGuidanceFusionEngine(
     private val nowMonotonicMs: () -> Long = { System.nanoTime() / 1_000_000L }
@@ -26,41 +30,107 @@ class NavigationGuidanceFusionEngine(
     companion object {
         const val SIMULTANEOUS_CONFLICT_WINDOW_MS = 3_000L
         const val SOURCE_FUSION_OVERLAP_WINDOW_MS = 10_000L
+        private const val SAME_STEP_DISTANCE_TOLERANCE_METERS = 80
     }
 
-    private var activeSessionId: String = "session-0"
-    private var activeRouteRevision: String? = null
-    private val latestBySource = LinkedHashMap<GuidanceSourceKind, GuidanceObservation>()
+    private data class StoredObservation(
+        val observation: GuidanceObservation,
+        val acceptedRouteEpoch: Long
+    )
 
-    // Verified route step sequence cache (only valid while anchored to active session & consistent 1st turn)
+    private var activeSessionId: String = "session-0"
+    private var sessionAccepting: Boolean = true
+    private var closedSessionCounter: Long = 0L
+
+    private var routeEpoch: Long = 0L
+    private var activeRouteRevision: String? = null
+    private val retiredRevisions = LinkedHashSet<String>()
+
+    private var reroutingActive: Boolean = false
+    private var rerouteBoundaryMonotonicMs: Long = Long.MIN_VALUE
+    private val preRerouteSequenceSignatures = HashSet<String>()
+    private val preReroutePrimarySignatures = HashSet<String>()
+
+    private val latestBySource = LinkedHashMap<GuidanceSourceKind, StoredObservation>()
+    private val lastObservedMonotonicBySource = HashMap<GuidanceSourceKind, Long>()
+    private var hadFreshTrustedInSession: Boolean = false
+
+    // Verified route step sequence cache (ONLY populated when an explicit non-null routeRevision exists)
     private var cachedSequenceSessionId: String? = null
     private var cachedSequenceRevision: String? = null
+    private var cachedSequenceRouteEpoch: Long = -1L
     private var cachedAnchorSignature: String? = null
+    private var cachedAnchorStepId: String? = null
     private var cachedFollowingTurns: List<UpcomingManeuver> = emptyList()
     private var cachedFollowingObservedMs: Long = 0L
     private var cachedFollowingTtlMs: Long = GuidanceCapabilityMatrix.ACCESSIBILITY_TTL_MS
 
+    @Synchronized
     fun activeSessionId(): String = activeSessionId
+
+    @Synchronized
+    fun isSessionAccepting(): Boolean = sessionAccepting
+
+    @Synchronized
+    fun currentRouteEpoch(): Long = routeEpoch
 
     /**
      * Starts a new navigation session, atomically clearing all prior observations, cached turns,
-     * and secondary fields so stale route data can NEVER leak across destinations.
+     * retired revisions, reroute markers, and secondary fields so stale route data can NEVER leak.
      */
     @Synchronized
     fun startNewSession(sessionId: String) {
         activeSessionId = sessionId
+        sessionAccepting = true
+        routeEpoch = 0L
         activeRouteRevision = null
+        retiredRevisions.clear()
+        reroutingActive = false
+        rerouteBoundaryMonotonicMs = Long.MIN_VALUE
+        preRerouteSequenceSignatures.clear()
+        preReroutePrimarySignatures.clear()
         latestBySource.clear()
+        lastObservedMonotonicBySource.clear()
+        hadFreshTrustedInSession = false
         clearCachedFollowingSequence()
     }
 
     /**
-     * Clears all live guidance (e.g., on arrival, manual cancel, or return to standby).
+     * Closes the current ingestion session (used on idle reset) so late callbacks bound to any old
+     * `sessionId` can no longer write into the engine.
+     */
+    @Synchronized
+    fun closeSession(closedId: String = "closed-${++closedSessionCounter}") {
+        activeSessionId = closedId
+        sessionAccepting = false
+        routeEpoch++
+        activeRouteRevision = null
+        retiredRevisions.clear()
+        reroutingActive = false
+        rerouteBoundaryMonotonicMs = Long.MIN_VALUE
+        preRerouteSequenceSignatures.clear()
+        preReroutePrimarySignatures.clear()
+        latestBySource.clear()
+        lastObservedMonotonicBySource.clear()
+        hadFreshTrustedInSession = false
+        clearCachedFollowingSequence()
+    }
+
+    /**
+     * Clears all live guidance within the current session and advances `routeEpoch` so pre-clear
+     * maneuvers cannot be resurrected.
      */
     @Synchronized
     fun clearAll() {
+        routeEpoch++
         activeRouteRevision = null
+        retiredRevisions.clear()
+        reroutingActive = false
+        rerouteBoundaryMonotonicMs = Long.MIN_VALUE
+        preRerouteSequenceSignatures.clear()
+        preReroutePrimarySignatures.clear()
         latestBySource.clear()
+        hadFreshTrustedInSession = false
         clearCachedFollowingSequence()
     }
 
@@ -77,20 +147,73 @@ class NavigationGuidanceFusionEngine(
     }
 
     /**
-     * Explicitly notifies rerouting / off-route: immediately purges 2nd & 3rd turns and route sequence.
+     * Unified route sequence invalidation: advances local `routeEpoch`, purges cached 2nd/3rd turns
+     * and strips maneuvers/arrival flags from all stored sources.
+     */
+    @Synchronized
+    fun invalidateRouteSequence(
+        markRerouting: Boolean,
+        boundaryMonotonicMs: Long = nowMonotonicMs()
+    ) {
+        if (markRerouting) {
+            for (stored in latestBySource.values) {
+                val ms = stored.observation.maneuvers
+                if (ms.isNotEmpty()) {
+                    preRerouteSequenceSignatures.add(sequenceSignature(ms))
+                    preReroutePrimarySignatures.add(maneuverSignature(ms.first()))
+                }
+            }
+            reroutingActive = true
+            rerouteBoundaryMonotonicMs = maxOf(rerouteBoundaryMonotonicMs, boundaryMonotonicMs)
+        }
+        routeEpoch++
+        activeRouteRevision = null
+        clearCachedFollowingSequence()
+        for ((src, stored) in latestBySource.entries.toList()) {
+            latestBySource[src] = StoredObservation(
+                observation = stored.observation.copy(
+                    maneuvers = emptyList(),
+                    isExplicitArrival = false,
+                    isRerouting = markRerouting || stored.observation.isRerouting
+                ),
+                acceptedRouteEpoch = routeEpoch
+            )
+        }
+    }
+
+    /**
+     * Explicitly notifies rerouting / off-route: immediately purges all sources' old maneuvers,
+     * advances `routeEpoch`, and enters rerouting state until verifiable new route guidance arrives.
      */
     @Synchronized
     fun onReroutingDetected(sessionId: String) {
-        if (sessionId != activeSessionId) return
-        activeRouteRevision = null
-        clearCachedFollowingSequence()
+        if (!sessionAccepting || sessionId != activeSessionId) return
+        invalidateRouteSequence(markRerouting = true, boundaryMonotonicMs = nowMonotonicMs())
     }
 
     @Synchronized
     fun ingest(observation: GuidanceObservation): FusedGuidanceState {
-        // Ignore stale observations belonging to a different session
-        if (observation.sessionId != activeSessionId) {
-            return evaluate(nowMonotonicMs())
+        val evalNow = nowMonotonicMs()
+
+        // Ignore observations when engine is closed or belonging to a different session
+        if (!sessionAccepting || observation.sessionId != activeSessionId) {
+            return evaluate(evalNow)
+        }
+
+        // Reject observations explicitly bound to an older routeEpoch
+        if (observation.routeEpoch != null && observation.routeEpoch < routeEpoch) {
+            return evaluate(evalNow)
+        }
+
+        // Reject out-of-order observations from the same source
+        val lastFromSource = lastObservedMonotonicBySource[observation.source]
+        if (lastFromSource != null && observation.observedMonotonicMs < lastFromSource) {
+            return evaluate(evalNow)
+        }
+
+        // Reject delayed observations carrying a retired routeRevision (e.g. A -> B -> delayed A)
+        if (observation.routeRevision != null && observation.routeRevision in retiredRevisions) {
+            return evaluate(evalNow)
         }
 
         // Experimental OCR must NEVER produce standalone unverified turns or low-confidence noise
@@ -100,58 +223,40 @@ class NavigationGuidanceFusionEngine(
                 observation.trustState == GuidanceTrustState.STALE
             ) {
                 latestBySource.remove(GuidanceSourceKind.LOCAL_OCR_EXPERIMENTAL)
-                return evaluate(nowMonotonicMs())
+                return evaluate(evalNow)
             }
         }
 
         if (observation.isStopOrCleared) {
+            lastObservedMonotonicBySource[observation.source] = observation.observedMonotonicMs
             latestBySource.remove(observation.source)
             if (cachedFollowingTurns.any { it.source == observation.source }) {
                 clearCachedFollowingSequence()
             }
-            return evaluate(nowMonotonicMs())
+            return evaluate(evalNow)
         }
 
         if (observation.isRerouting) {
-            // Immediately purge any previously cached 2nd & 3rd turns AND strip old maneuvers from ALL sources on reroute!
-            activeRouteRevision = null
-            clearCachedFollowingSequence()
-            for ((src, existing) in latestBySource.entries.toList()) {
-                latestBySource[src] = existing.copy(maneuvers = emptyList())
+            lastObservedMonotonicBySource[observation.source] = observation.observedMonotonicMs
+            if (isTrustedNativeSource(observation.source)) {
+                hadFreshTrustedInSession = true
             }
-            latestBySource[observation.source] = observation.copy(
-                maneuvers = emptyList(),
-                isRerouting = true
+            invalidateRouteSequence(
+                markRerouting = true,
+                boundaryMonotonicMs = observation.observedMonotonicMs
             )
-            return evaluate(nowMonotonicMs())
+            latestBySource[observation.source] = StoredObservation(
+                observation = observation.copy(
+                    maneuvers = emptyList(),
+                    isRerouting = true,
+                    isExplicitArrival = false
+                ),
+                acceptedRouteEpoch = routeEpoch
+            )
+            return evaluate(evalNow)
         }
 
-        // Route revision change check (when available)
-        if (observation.routeRevision != null &&
-            activeRouteRevision != null &&
-            observation.routeRevision != activeRouteRevision
-        ) {
-            clearCachedFollowingSequence()
-        }
-        if (observation.routeRevision != null) {
-            activeRouteRevision = observation.routeRevision
-        }
-
-        // Check consistency of primary maneuver against cached following sequence when revision is unavailable
-        val newPrimary = observation.maneuvers.firstOrNull()
-        if (newPrimary != null && cachedFollowingTurns.isNotEmpty()) {
-            val newSig = maneuverSignature(newPrimary)
-            val revisionMismatch = observation.routeRevision != null &&
-                cachedSequenceRevision != null &&
-                observation.routeRevision != cachedSequenceRevision
-            val sameAnchor = cachedAnchorSignature != null && isCompatibleAnchor(cachedAnchorSignature!!, newSig)
-            if (revisionMismatch || !sameAnchor) {
-                // Step changed or diverged without matching revision -> clear old 2nd/3rd immediately!
-                clearCachedFollowingSequence()
-            }
-        }
-
-        // Store sanitized maneuvers (never allow >3, enforce monotonic sequenceIndex 0..2)
+        // Sanitize maneuvers first so reroute/divergence checks see clean data
         val sanitizedManeuvers = observation.maneuvers
             .sortedBy { it.sequenceIndex }
             .take(3)
@@ -159,71 +264,172 @@ class NavigationGuidanceFusionEngine(
                 if (idx == 0) m.copy(sequenceIndex = 0)
                 else m.copy(
                     sequenceIndex = idx,
-                    // Never allow unverified secondary turns to claim FROM_CURRENT_POSITION without explicit proof
                     distanceBasis = if (m.distanceMeters == null) ManeuverDistanceBasis.UNKNOWN else m.distanceBasis
                 )
             }
 
-        // Sanitize currentRoad: NEVER let nextTurn road masquerade as currentRoad when identical & unverified
+        // Guard against stale events arriving during active rerouting
+        if (reroutingActive) {
+            // 1. Reject any observation captured strictly before the reroute boundary
+            if (observation.observedMonotonicMs < rerouteBoundaryMonotonicMs) {
+                return evaluate(evalNow)
+            }
+            // 2. When routeRevision == null, reject exact replays of pre-reroute sequences (e.g. a11y re-reading
+            //    the previous UI frame right after a notification reported rerouting)
+            if (observation.routeRevision == null && sanitizedManeuvers.isNotEmpty()) {
+                val seqSig = sequenceSignature(sanitizedManeuvers)
+                val primSig = maneuverSignature(sanitizedManeuvers.first())
+                val isPreRerouteReplay = seqSig in preRerouteSequenceSignatures ||
+                    (sanitizedManeuvers.size >= 2 && primSig in preReroutePrimarySignatures)
+                if (isPreRerouteReplay) {
+                    return evaluate(evalNow)
+                }
+            }
+            // Verifiable post-reroute update -> exit rerouting cleanly
+            if (sanitizedManeuvers.isNotEmpty() || observation.isExplicitArrival) {
+                reroutingActive = false
+                preRerouteSequenceSignatures.clear()
+                preReroutePrimarySignatures.clear()
+            }
+        }
+
+        // Route revision transition (e.g. A -> B): retire A and invalidate all prior sources' maneuvers
+        if (observation.routeRevision != null) {
+            val prevRev = activeRouteRevision
+            if (prevRev != null && observation.routeRevision != prevRev) {
+                retiredRevisions.add(prevRev)
+                invalidateRouteSequence(
+                    markRerouting = false,
+                    boundaryMonotonicMs = observation.observedMonotonicMs
+                )
+            }
+            activeRouteRevision = observation.routeRevision
+        }
+
+        // Check consistency of primary maneuver against cached following sequence (only relevant when revision != null)
+        val newPrimary = sanitizedManeuvers.firstOrNull()
+        if (newPrimary != null && cachedFollowingTurns.isNotEmpty()) {
+            val revisionMismatch = observation.routeRevision == null ||
+                cachedSequenceRevision == null ||
+                observation.routeRevision != cachedSequenceRevision ||
+                cachedSequenceRouteEpoch != routeEpoch
+            val sameAnchor = isSameStepAnchor(
+                cachedAnchorSignature,
+                cachedAnchorStepId,
+                maneuverSignature(newPrimary),
+                newPrimary.stepId
+            )
+            if (revisionMismatch || !sameAnchor) {
+                clearCachedFollowingSequence()
+            }
+        }
+
+        // Sanitize currentRoad: NEVER let nextTurn road masquerade as currentRoad when identical on notification
         val primaryRoad = sanitizedManeuvers.firstOrNull()?.roadName?.trim()
         val sanitizedCurrentRoad = observation.currentRoad?.trim()?.takeIf { cur ->
-            cur.isNotEmpty() && !(observation.source == GuidanceSourceKind.GOOGLE_MAPS_NOTIFICATION && cur.equals(primaryRoad, ignoreCase = true))
+            cur.isNotEmpty() && !(observation.source == GuidanceSourceKind.GOOGLE_MAPS_NOTIFICATION &&
+                cur.equals(primaryRoad, ignoreCase = true))
         }
 
         val cleanObs = observation.copy(
             maneuvers = sanitizedManeuvers,
-            currentRoad = sanitizedCurrentRoad
+            currentRoad = sanitizedCurrentRoad,
+            // Replayed notifications on reconnect must NEVER trigger confirmed arrival
+            isExplicitArrival = observation.isExplicitArrival && !observation.isReplayedOnReconnect
         )
-        latestBySource[observation.source] = cleanObs
 
-        // Update verified following sequence cache if this trusted native source supplied >=2 maneuvers
-        if (isTrustedNativeSource(observation.source) && sanitizedManeuvers.size >= 2) {
+        lastObservedMonotonicBySource[observation.source] = observation.observedMonotonicMs
+        latestBySource[observation.source] = StoredObservation(
+            observation = cleanObs,
+            acceptedRouteEpoch = routeEpoch
+        )
+        if (isTrustedNativeSource(observation.source)) {
+            hadFreshTrustedInSession = true
+        }
+
+        // Populate following-turn cache ONLY when an explicit non-null routeRevision is present
+        if (isTrustedNativeSource(observation.source) &&
+            observation.routeRevision != null &&
+            sanitizedManeuvers.size >= 2
+        ) {
             cachedSequenceSessionId = activeSessionId
             cachedSequenceRevision = observation.routeRevision
+            cachedSequenceRouteEpoch = routeEpoch
             cachedAnchorSignature = maneuverSignature(sanitizedManeuvers[0])
+            cachedAnchorStepId = sanitizedManeuvers[0].stepId
             cachedFollowingTurns = sanitizedManeuvers.drop(1)
             cachedFollowingObservedMs = observation.observedMonotonicMs
             cachedFollowingTtlMs = observation.ttlMs
         }
 
-        return evaluate(nowMonotonicMs())
+        return evaluate(evalNow)
     }
 
     @Synchronized
     fun evaluate(nowMs: Long = nowMonotonicMs()): FusedGuidanceState {
-        var staleCleared = false
-        val freshTrusted = mutableListOf<GuidanceObservation>()
+        var expiredAny = false
+        val freshTrusted = mutableListOf<StoredObservation>()
 
         val iterator = latestBySource.entries.iterator()
         while (iterator.hasNext()) {
             val entry = iterator.next()
-            val obs = entry.value
+            val obs = entry.value.observation
             val age = nowMs - obs.observedMonotonicMs
             if (age < 0L || age > obs.ttlMs) {
                 iterator.remove()
-                staleCleared = true
+                expiredAny = true
             } else if (isTrustedNativeSource(obs.source)) {
-                freshTrusted.add(obs)
+                freshTrusted.add(entry.value)
             }
         }
 
-        // Expire cached following sequence if stale
+        // Expire cached following sequence if stale or out-of-epoch
         if (cachedFollowingTurns.isNotEmpty()) {
             val cacheAge = nowMs - cachedFollowingObservedMs
-            if (cachedSequenceSessionId != activeSessionId || cacheAge < 0L || cacheAge > cachedFollowingTtlMs) {
+            if (cachedSequenceSessionId != activeSessionId ||
+                cachedSequenceRouteEpoch != routeEpoch ||
+                cachedSequenceRevision == null ||
+                cacheAge < 0L ||
+                cacheAge > cachedFollowingTtlMs
+            ) {
                 clearCachedFollowingSequence()
-                staleCleared = true
+                expiredAny = true
             }
+        }
+
+        // If reroutingActive was set via onReroutingDetected() without a source observation yet, surface rerouting cleanly
+        if (reroutingActive && freshTrusted.isEmpty()) {
+            return FusedGuidanceState(
+                sessionId = activeSessionId,
+                routeRevision = null,
+                primarySource = null,
+                contributingSources = emptySet(),
+                trustState = GuidanceTrustState.PARTIAL_LIVE,
+                isRerouting = true,
+                isExplicitArrival = false,
+                maneuvers = emptyList(),
+                currentRoad = null,
+                destinationName = null,
+                etaText = null,
+                etaEpochMs = null,
+                remainingDistanceMeters = null,
+                remainingDurationSeconds = null,
+                conflictNote = null,
+                staleCleared = expiredAny,
+                routeEpoch = routeEpoch,
+                allTrustedExpired = false
+            )
         }
 
         // Notice: Experimental OCR alone is NEVER surfaced as live maneuvers!
         if (freshTrusted.isEmpty()) {
+            val allExpired = expiredAny || hadFreshTrustedInSession
             return FusedGuidanceState(
                 sessionId = activeSessionId,
                 routeRevision = activeRouteRevision,
                 primarySource = null,
                 contributingSources = emptySet(),
-                trustState = if (staleCleared) GuidanceTrustState.STALE else GuidanceTrustState.UNAVAILABLE,
+                trustState = if (allExpired) GuidanceTrustState.STALE else GuidanceTrustState.UNAVAILABLE,
                 isRerouting = false,
                 isExplicitArrival = false,
                 maneuvers = emptyList(),
@@ -234,115 +440,133 @@ class NavigationGuidanceFusionEngine(
                 remainingDistanceMeters = null,
                 remainingDurationSeconds = null,
                 conflictNote = null,
-                staleCleared = staleCleared
+                staleCleared = allExpired,
+                routeEpoch = routeEpoch,
+                allTrustedExpired = allExpired
             )
         }
 
-        // If any fresh trusted source reports rerouting -> suppress maneuvers cleanly
-        val reroutingObs = freshTrusted.filter { it.isRerouting }.maxByOrNull { it.observedMonotonicMs }
-        val nonReroutingNewest = freshTrusted.filter { !it.isRerouting }.maxByOrNull { it.observedMonotonicMs }
-        if (reroutingObs != null && (nonReroutingNewest == null || reroutingObs.observedMonotonicMs >= nonReroutingNewest.observedMonotonicMs)) {
+        val freshObsList = freshTrusted.map { it.observation }
+
+        // If rerouting is active or newest fresh trusted source reports rerouting -> suppress maneuvers cleanly
+        val reroutingObs = freshObsList.filter { it.isRerouting }.maxByOrNull { it.observedMonotonicMs }
+        val nonReroutingNewest = freshObsList.filter { !it.isRerouting }.maxByOrNull { it.observedMonotonicMs }
+        if (reroutingActive ||
+            (reroutingObs != null && (nonReroutingNewest == null || reroutingObs.observedMonotonicMs >= nonReroutingNewest.observedMonotonicMs))
+        ) {
             clearCachedFollowingSequence()
             return FusedGuidanceState(
                 sessionId = activeSessionId,
                 routeRevision = null,
-                primarySource = reroutingObs.source,
-                contributingSources = freshTrusted.map { it.source }.toSet(),
+                primarySource = reroutingObs?.source ?: freshObsList.maxBy { it.observedMonotonicMs }.source,
+                contributingSources = freshObsList.map { it.source }.toSet(),
                 trustState = GuidanceTrustState.PARTIAL_LIVE,
                 isRerouting = true,
                 isExplicitArrival = false,
                 maneuvers = emptyList(),
-                currentRoad = selectFreshestField(freshTrusted) { it.currentRoad },
-                destinationName = selectFreshestField(freshTrusted) { it.destinationName },
+                currentRoad = selectFreshestField(freshObsList) { it.currentRoad },
+                destinationName = selectFreshestField(freshObsList) { it.destinationName },
                 etaText = null,
                 etaEpochMs = null,
                 remainingDistanceMeters = null,
                 remainingDurationSeconds = null,
                 conflictNote = null,
-                staleCleared = staleCleared
+                staleCleared = expiredAny,
+                routeEpoch = routeEpoch,
+                allTrustedExpired = false
             )
         }
 
         // Select freshest trusted source providing a 1st maneuver
         val withFirstManeuver = freshTrusted
-            .filter { it.maneuvers.isNotEmpty() }
-            .sortedByDescending { it.observedMonotonicMs }
+            .filter { it.observation.maneuvers.isNotEmpty() }
+            .sortedByDescending { it.observation.observedMonotonicMs }
 
-        val primaryObs = withFirstManeuver.firstOrNull()
-            ?: freshTrusted.maxBy { it.observedMonotonicMs }
+        val primaryStored = withFirstManeuver.firstOrNull()
+            ?: freshTrusted.maxBy { it.observation.observedMonotonicMs }
+        val primaryObs = primaryStored.observation
 
-        // Check simultaneous directional conflict between two trusted native sources
+        // Check simultaneous directional conflict across ALL pairs of fresh trusted sources
         var conflictNote: String? = null
         var resolvedManeuvers: List<UpcomingManeuver> = emptyList()
         var trust = primaryObs.trustState
 
-        if (withFirstManeuver.size >= 2) {
-            val top = withFirstManeuver[0]
-            val second = withFirstManeuver[1]
-            val deltaMs = kotlin.math.abs(top.observedMonotonicMs - second.observedMonotonicMs)
+        val conflictPair = findSimultaneousDirectionalConflict(withFirstManeuver)
+        if (conflictPair != null) {
+            val (aStored, bStored) = conflictPair
+            val top = aStored.observation
+            val second = bStored.observation
             val m1 = top.maneuvers.first()
             val m2 = second.maneuvers.first()
-            if (deltaMs <= SIMULTANEOUS_CONFLICT_WINDOW_MS && isDirectionalConflict(m1.maneuver, m2.maneuver)) {
-                // Conflicting turn directions observed simultaneously -> hide conflicting maneuver direction & drop 2nd/3rd!
-                conflictNote = "Conflicting maneuver direction between ${top.source.name} (${m1.maneuver}) and ${second.source.name} (${m2.maneuver})"
-                trust = GuidanceTrustState.CONFLICTED
-                clearCachedFollowingSequence()
-                // Keep only unambiguous non-conflicting fields (road/distance if matching, maneuver=UNKNOWN)
-                val agreedRoad = if (m1.roadName.equals(m2.roadName, ignoreCase = true)) m1.roadName else null
-                val agreedDist = if (m1.distanceMeters != null && m2.distanceMeters != null &&
-                    kotlin.math.abs(m1.distanceMeters - m2.distanceMeters) <= 60
-                ) m1.distanceMeters else null
-                resolvedManeuvers = if (agreedRoad != null || agreedDist != null) {
-                    listOf(
-                        UpcomingManeuver(
-                            sequenceIndex = 0,
-                            maneuver = ManeuverType.UNKNOWN,
-                            roadName = agreedRoad,
-                            instructionText = null,
-                            distanceMeters = agreedDist,
-                            distanceBasis = if (agreedDist != null) ManeuverDistanceBasis.FROM_CURRENT_POSITION else ManeuverDistanceBasis.UNKNOWN,
-                            source = top.source,
-                            observedMonotonicMs = top.observedMonotonicMs,
-                            trustState = GuidanceTrustState.CONFLICTED
-                        )
+            conflictNote = "Conflicting maneuver direction between ${top.source.name} (${m1.maneuver}) and ${second.source.name} (${m2.maneuver})"
+            trust = GuidanceTrustState.CONFLICTED
+            clearCachedFollowingSequence()
+
+            // Keep only unambiguous non-conflicting fields agreed upon by ALL conflicting sources
+            val agreedRoad = if (!m1.roadName.isNullOrBlank() && m1.roadName.equals(m2.roadName, ignoreCase = true)) {
+                m1.roadName
+            } else null
+            val agreedDist = if (m1.distanceMeters != null && m2.distanceMeters != null &&
+                abs(m1.distanceMeters - m2.distanceMeters) <= 60
+            ) m1.distanceMeters else null
+            resolvedManeuvers = if (agreedRoad != null || agreedDist != null) {
+                listOf(
+                    UpcomingManeuver(
+                        sequenceIndex = 0,
+                        maneuver = ManeuverType.UNKNOWN,
+                        roadName = agreedRoad,
+                        instructionText = null,
+                        distanceMeters = agreedDist,
+                        distanceBasis = if (agreedDist != null) ManeuverDistanceBasis.FROM_CURRENT_POSITION else ManeuverDistanceBasis.UNKNOWN,
+                        source = top.source,
+                        observedMonotonicMs = top.observedMonotonicMs,
+                        trustState = GuidanceTrustState.CONFLICTED
                     )
-                } else {
-                    emptyList()
-                }
+                )
+            } else {
+                emptyList()
             }
         }
 
         if (conflictNote == null && primaryObs.maneuvers.isNotEmpty()) {
-            val primaryFirst = enrichFirstManeuver(primaryObs, freshTrusted)
-            val following = resolveConsistentFollowingTurns(primaryFirst, primaryObs, freshTrusted, nowMs)
+            val primaryFirst = enrichFirstManeuver(primaryStored, freshTrusted)
+            val following = resolveConsistentFollowingTurns(primaryFirst, primaryStored, freshTrusted, nowMs)
             resolvedManeuvers = listOf(primaryFirst) + following
         }
 
-        val explicitArrival = freshTrusted.any { it.isExplicitArrival }
+        // Strict arrival determination: NEVER allow arrival during conflict, rerouting, reconnect replay,
+        // or when a strictly newer trusted source reports ongoing non-arrival navigation.
+        val newestTrustedObs = freshObsList.maxBy { it.observedMonotonicMs }
+        val explicitArrival = conflictNote == null &&
+            !reroutingActive &&
+            !newestTrustedObs.isReplayedOnReconnect &&
+            newestTrustedObs.isExplicitArrival
 
         return FusedGuidanceState(
             sessionId = activeSessionId,
             routeRevision = activeRouteRevision,
             primarySource = primaryObs.source,
-            contributingSources = freshTrusted.map { it.source }.toSet(),
+            contributingSources = freshObsList.map { it.source }.toSet(),
             trustState = trust,
             isRerouting = false,
             isExplicitArrival = explicitArrival,
             maneuvers = resolvedManeuvers,
-            currentRoad = selectFreshestField(freshTrusted) { it.currentRoad },
-            destinationName = selectFreshestField(freshTrusted) { it.destinationName },
-            etaText = selectFreshestField(freshTrusted) { it.etaText },
-            etaEpochMs = selectFreshestField(freshTrusted) { it.etaEpochMs },
-            remainingDistanceMeters = selectFreshestField(freshTrusted) { it.remainingDistanceMeters },
-            remainingDurationSeconds = selectFreshestField(freshTrusted) { it.remainingDurationSeconds },
+            currentRoad = selectFreshestField(freshObsList) { it.currentRoad },
+            destinationName = selectFreshestField(freshObsList) { it.destinationName },
+            etaText = selectFreshestField(freshObsList) { it.etaText },
+            etaEpochMs = selectFreshestField(freshObsList) { it.etaEpochMs },
+            remainingDistanceMeters = selectFreshestField(freshObsList) { it.remainingDistanceMeters },
+            remainingDurationSeconds = selectFreshestField(freshObsList) { it.remainingDurationSeconds },
             conflictNote = conflictNote,
-            staleCleared = staleCleared
+            staleCleared = expiredAny,
+            routeEpoch = routeEpoch,
+            allTrustedExpired = false
         )
     }
 
     /**
-     * Converts fused guidance into the legacy [NavigationSnapshot] model for compatibility with
-     * existing renderers, while callers can read [FusedGuidanceState.maneuvers] directly for 1-3 turns.
+     * Converts fused guidance into the legacy [NavigationSnapshot] model with honest telemetry:
+     * NEVER fabricates `GpsStatus.Locked` or `NetworkStatus.ONLINE` when unmeasured.
      */
     fun toNavigationSnapshot(fused: FusedGuidanceState, nowEpochMs: Long = System.currentTimeMillis()): NavigationSnapshot? {
         if (fused.primarySource == null || (fused.maneuvers.isEmpty() && !fused.isRerouting && !fused.isExplicitArrival)) {
@@ -370,8 +594,8 @@ class NavigationGuidanceFusionEngine(
                 fused.isRerouting -> RoutingState.OFF_ROUTE_REROUTING
                 else -> RoutingState.ACTIVE
             },
-            gpsStatus = GpsStatus.Locked(15f),
-            networkStatus = NetworkStatus.ONLINE,
+            gpsStatus = if (mode == DataMode.SIMULATION) GpsStatus.Simulated else GpsStatus.Unknown,
+            networkStatus = NetworkStatus.UNKNOWN,
             topologyQuality = TopologyQuality.UNAVAILABLE,
             currentRoadName = fused.currentRoad?.value,
             nextTurn = first?.let {
@@ -408,18 +632,47 @@ class NavigationGuidanceFusionEngine(
         )
     }
 
+    private fun findSimultaneousDirectionalConflict(
+        withFirstManeuver: List<StoredObservation>
+    ): Pair<StoredObservation, StoredObservation>? {
+        for (i in 0 until withFirstManeuver.size) {
+            val a = withFirstManeuver[i]
+            val m1 = a.observation.maneuvers.first()
+            for (j in i + 1 until withFirstManeuver.size) {
+                val b = withFirstManeuver[j]
+                val m2 = b.observation.maneuvers.first()
+                val deltaMs = abs(a.observation.observedMonotonicMs - b.observation.observedMonotonicMs)
+                if (deltaMs <= SIMULTANEOUS_CONFLICT_WINDOW_MS && isDirectionalConflict(m1.maneuver, m2.maneuver)) {
+                    return a to b
+                }
+            }
+        }
+        return null
+    }
+
     private fun enrichFirstManeuver(
-        primaryObs: GuidanceObservation,
-        freshTrusted: List<GuidanceObservation>
+        primaryStored: StoredObservation,
+        freshTrusted: List<StoredObservation>
     ): UpcomingManeuver {
+        val primaryObs = primaryStored.observation
         var first = primaryObs.maneuvers.first()
-        // If primary source lacks maneuver icon (UNKNOWN) or roadName, fill ONLY from an agreeing fresh trusted source
-        for (other in freshTrusted) {
+
+        // Fill missing fields ONLY from another fresh trusted source proven to describe the SAME step
+        for (otherStored in freshTrusted) {
+            val other = otherStored.observation
             if (other.source == primaryObs.source) continue
-            if (kotlin.math.abs(primaryObs.observedMonotonicMs - other.observedMonotonicMs) > SOURCE_FUSION_OVERLAP_WINDOW_MS) {
+            if (otherStored.acceptedRouteEpoch != primaryStored.acceptedRouteEpoch) continue
+            if (primaryObs.routeRevision != null && other.routeRevision != null &&
+                primaryObs.routeRevision != other.routeRevision
+            ) {
+                continue
+            }
+            if (abs(primaryObs.observedMonotonicMs - other.observedMonotonicMs) > SOURCE_FUSION_OVERLAP_WINDOW_MS) {
                 continue
             }
             val otherFirst = other.maneuvers.firstOrNull() ?: continue
+            if (!isProvenSameStepForEnrichment(first, otherFirst)) continue
+
             if (first.maneuver == ManeuverType.UNKNOWN && otherFirst.maneuver != ManeuverType.UNKNOWN) {
                 first = first.copy(maneuver = otherFirst.maneuver)
             }
@@ -436,32 +689,67 @@ class NavigationGuidanceFusionEngine(
         return first
     }
 
+    private fun isProvenSameStepForEnrichment(a: UpcomingManeuver, b: UpcomingManeuver): Boolean {
+        if (isDirectionalConflict(a.maneuver, b.maneuver)) return false
+        if (!a.stepId.isNullOrBlank() && !b.stepId.isNullOrBlank()) {
+            return a.stepId == b.stepId
+        }
+        val roadA = normalizeRoad(a.roadName)
+        val roadB = normalizeRoad(b.roadName)
+        val roadsPresent = roadA.isNotEmpty() && roadB.isNotEmpty()
+        val roadsMatch = roadsPresent && (roadA == roadB || roadA.contains(roadB) || roadB.contains(roadA))
+        if (roadsPresent && !roadsMatch) return false
+
+        val distPresent = a.distanceMeters != null && b.distanceMeters != null
+        val distClose = distPresent && abs(a.distanceMeters!! - b.distanceMeters!!) <= SAME_STEP_DISTANCE_TOLERANCE_METERS
+        if (distPresent && !distClose) return false
+
+        val sameKnownManeuver = a.maneuver != ManeuverType.UNKNOWN && a.maneuver == b.maneuver
+        return roadsMatch || (sameKnownManeuver && (distClose || !distPresent))
+    }
+
     private fun resolveConsistentFollowingTurns(
         primaryFirst: UpcomingManeuver,
-        primaryObs: GuidanceObservation,
-        freshTrusted: List<GuidanceObservation>,
+        primaryStored: StoredObservation,
+        freshTrusted: List<StoredObservation>,
         nowMs: Long
     ): List<UpcomingManeuver> {
-        // 1. Direct from primary observation if it natively carries >= 2 verified steps
+        val primaryObs = primaryStored.observation
+
+        // 1. Direct from primary observation if it natively carries >= 2 verified steps in the same observation
         if (primaryObs.maneuvers.size >= 2) {
             return primaryObs.maneuvers.drop(1).take(2)
         }
-        // 2. Corroborated from another fresh trusted source whose 1st turn agrees with primaryFirst
+
+        // 2. When routeRevision == null, cross-source borrowing and detached cached 2nd/3rd turns are DISABLED
+        //    so stale pre-reroute or same-road turns can NEVER leak across sources.
+        val rev = primaryObs.routeRevision ?: return emptyList()
+
+        // 3. Corroborated from another fresh trusted source sharing the SAME non-null routeRevision & routeEpoch
         val primarySig = maneuverSignature(primaryFirst)
         val matchingSecondary = freshTrusted
-            .filter { it.source != primaryObs.source && it.maneuvers.size >= 2 }
-            .filter { kotlin.math.abs(it.observedMonotonicMs - primaryObs.observedMonotonicMs) <= SOURCE_FUSION_OVERLAP_WINDOW_MS }
-            .filter { isCompatibleAnchor(maneuverSignature(it.maneuvers.first()), primarySig) }
-            .maxByOrNull { it.observedMonotonicMs }
+            .asSequence()
+            .filter { it.observation.source != primaryObs.source }
+            .filter { it.acceptedRouteEpoch == primaryStored.acceptedRouteEpoch }
+            .filter { it.observation.routeRevision == rev }
+            .filter { it.observation.maneuvers.size >= 2 }
+            .filter { abs(it.observation.observedMonotonicMs - primaryObs.observedMonotonicMs) <= SOURCE_FUSION_OVERLAP_WINDOW_MS }
+            .filter {
+                val otherFirst = it.observation.maneuvers.first()
+                isSameStepAnchor(maneuverSignature(otherFirst), otherFirst.stepId, primarySig, primaryFirst.stepId)
+            }
+            .maxByOrNull { it.observation.observedMonotonicMs }
         if (matchingSecondary != null) {
-            return matchingSecondary.maneuvers.drop(1).take(2)
+            return matchingSecondary.observation.maneuvers.drop(1).take(2)
         }
-        // 3. Cached verified sequence ONLY if same session, fresh, and anchor still matches primaryFirst
+
+        // 4. Cached verified sequence ONLY if same session, same non-null routeRevision, same routeEpoch, fresh, and matching anchor
         if (cachedFollowingTurns.isNotEmpty() &&
             cachedSequenceSessionId == activeSessionId &&
+            cachedSequenceRevision == rev &&
+            cachedSequenceRouteEpoch == routeEpoch &&
             (nowMs - cachedFollowingObservedMs) <= cachedFollowingTtlMs &&
-            cachedAnchorSignature != null &&
-            isCompatibleAnchor(cachedAnchorSignature!!, primarySig)
+            isSameStepAnchor(cachedAnchorSignature, cachedAnchorStepId, primarySig, primaryFirst.stepId)
         ) {
             return cachedFollowingTurns.take(2)
         }
@@ -487,7 +775,9 @@ class NavigationGuidanceFusionEngine(
     private fun clearCachedFollowingSequence() {
         cachedSequenceSessionId = null
         cachedSequenceRevision = null
+        cachedSequenceRouteEpoch = -1L
         cachedAnchorSignature = null
+        cachedAnchorStepId = null
         cachedFollowingTurns = emptyList()
         cachedFollowingObservedMs = 0L
     }
@@ -501,23 +791,39 @@ class NavigationGuidanceFusionEngine(
         GuidanceSourceKind.OFFICIAL_GOOGLE_NAV_SDK_UNAVAILABLE -> false
     }
 
-    private fun maneuverSignature(m: UpcomingManeuver): String {
-        val normRoad = m.roadName?.trim()?.lowercase()?.replace(Regex("\\s+"), "") ?: ""
-        return "${m.maneuver.name}|$normRoad"
+    private fun normalizeRoad(road: String?): String =
+        road?.trim()?.lowercase()?.replace(Regex("\\s+"), "") ?: ""
+
+    private fun maneuverSignature(m: UpcomingManeuver): String =
+        "${m.maneuver.name}|${normalizeRoad(m.roadName)}"
+
+    private fun sequenceSignature(maneuvers: List<UpcomingManeuver>): String =
+        maneuvers.joinToString(">>") { m -> "${m.maneuver.name}|${normalizeRoad(m.roadName)}" }
+
+    private fun isSameStepAnchor(
+        sigA: String?,
+        stepIdA: String?,
+        sigB: String,
+        stepIdB: String?
+    ): Boolean {
+        if (sigA == null) return false
+        if (!stepIdA.isNullOrBlank() && !stepIdB.isNullOrBlank()) {
+            return stepIdA == stepIdB
+        }
+        return isCompatibleAnchor(sigA, sigB)
     }
 
     private fun isCompatibleAnchor(sigA: String, sigB: String): Boolean {
         if (sigA == sigB) return true
         val (manA, roadA) = sigA.split("|", limit = 2).let { it[0] to it.getOrElse(1) { "" } }
         val (manB, roadB) = sigB.split("|", limit = 2).let { it[0] to it.getOrElse(1) { "" } }
-        // Must not contradict maneuver direction
         val enumA = runCatching { ManeuverType.valueOf(manA) }.getOrDefault(ManeuverType.UNKNOWN)
         val enumB = runCatching { ManeuverType.valueOf(manB) }.getOrDefault(ManeuverType.UNKNOWN)
         if (isDirectionalConflict(enumA, enumB)) return false
         if (roadA.isNotEmpty() && roadB.isNotEmpty()) {
             return roadA == roadB || roadA.contains(roadB) || roadB.contains(roadA)
         }
-        return enumA != ManeuverType.UNKNOWN && enumA == enumB
+        return enumA != ManeuverType.UNKNOWN && enumA == enumB && roadA.isEmpty() && roadB.isEmpty()
     }
 
     private fun isDirectionalConflict(a: ManeuverType, b: ManeuverType): Boolean {

@@ -271,7 +271,15 @@
     <string name="a11y_consent_title">Prominent Disclosure: Optional Passive Accessibility</string>
     <string name="a11y_consent_body">Purpose: During native Google Maps navigation, passively reads visible secondary ("Then") turn cues, current road badge, or route steps if you open them while parked.\n\nScope &amp; Guarantees:\n• Strictly limited to com.google.android.apps.maps windows\n• Passive read-only: NEVER clicks, scrolls, steals focus, or edits routes\n• Zero upload or persistent storage of trip/location data\n• Declares isAccessibilityTool=false (sideload/personal use optional add-on); revoke anytime to fall back to notifications.\n\nConsent and open Android Accessibility Settings?</string>
     <string name="btn_a11y_consent_agree">Consent &amp; Open Settings</string>
-    <string name="pref_multi_maneuvers">Show 2nd &amp; 3rd Turns When Real Data &amp; Space Permit</string>
+    <string name="pref_multi_maneuvers">Right Panel Turn Limit (Auto / 1 / 2 / 3)</string>
+    <string name="turn_limit_auto">Auto (Dynamically 1–3 by space &amp; live data)</string>
+    <string name="turn_limit_1">Up to 1 Turn (Next turn only)</string>
+    <string name="turn_limit_2">Up to 2 Turns (Max 2)</string>
+    <string name="turn_limit_3">Up to 3 Turns (Max 3)</string>
+    <string name="turn_limit_auto_short">Auto (1–3)</string>
+    <string name="turn_limit_1_short">Max 1</string>
+    <string name="turn_limit_2_short">Max 2</string>
+    <string name="turn_limit_3_short">Max 3</string>
     <string name="pref_ocr_experimental">Local Offline OCR Research (Default OFF)</string>
     <string name="pref_ocr_experimental_status">Disabled by default (Android 14–17 MediaProjection requires per-session consent)</string>
     <string name="ocr_disclosure_title">Local Offline OCR Research &amp; Platform Limits</string>
