@@ -216,7 +216,7 @@ class MobileSettingsActivity : AppCompatActivity() {
         val idPrefix = identityStore.getOrCreateIdentityId().take(12)
         val peerCount = peerStore.loadAllPeers().size
         val summary = buildString {
-            appendLine("App: com.yuanav.mobile v0.1.0-alpha.6 (versionCode=6)")
+            appendLine("App: com.yuanav.mobile v0.1.0-alpha.7 (versionCode=7)")
             appendLine("Wire Protocol: v2 (Permanent Identity + Silent Forward-Secret Auth)")
             appendLine("Local Identity Prefix: $idPrefix…")
             appendLine("Bluetooth Radio: ${MobileTransferStateHolder.lastRadioState.name}")
@@ -252,7 +252,7 @@ class MobileSettingsActivity : AppCompatActivity() {
             getString(R.string.updater_open_manual)
         )
         AlertDialog.Builder(this)
-            .setTitle(getString(R.string.updater_title_fmt, "v0.1.0-alpha.6"))
+            .setTitle(getString(R.string.updater_title_fmt, "v0.1.0-alpha.7"))
             .setItems(items) { _, which ->
                 when (which) {
                     0 -> runUpdateCheck()
@@ -295,8 +295,8 @@ class MobileSettingsActivity : AppCompatActivity() {
     private fun runUpdateCheck() {
         lifecycleScope.launch {
             val result = updater.checkForUpdates(
-                bearerToken = patStore.loadToken(),
-                currentVersionName = "0.1.0-alpha.6",
+                bearerToken = patStore.loadActiveTokenOrNull(),
+                currentVersionName = "0.1.0-alpha.7",
                 channel = patStore.channel,
                 target = AppVariantTarget.MOBILE
             )
@@ -343,7 +343,7 @@ class MobileSettingsActivity : AppCompatActivity() {
             when (
                 val res = updater.downloadAndVerifyUpdate(
                     context = this@MobileSettingsActivity,
-                    bearerToken = patStore.loadToken(),
+                    bearerToken = patStore.loadActiveTokenOrNull(),
                     update = update,
                     target = AppVariantTarget.MOBILE,
                     onProgress = { _, _ -> }

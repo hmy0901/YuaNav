@@ -4,6 +4,36 @@ All notable changes to YuaNav will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.0-alpha.7] - 2026-12-31 (Prerelease — 雙端自訂 YuaNav 藍牙顯示名稱同步免重配、T03–T05 導航可信度／偏航防回灌／抵達防誤判硬化、Auto/1/2/3 上限設定、BAL 與公開更新器政策修正)
+
+### Added
+- **T06 雙端自訂 YuaNav 藍牙顯示名稱（免重新配對、不改 Android 系統藍牙名稱，[ADR-014](docs/research/adr/ADR-014-display-name-sync-and-guidance-hardening.md)）**：
+  - 密碼學身分不變：`ProtocolCrypto`、`identity_id`、`identityHint6`、`masterPairKey`、SAS、雙向 HMAC 皆未納入顯示名稱；廣播維持 `setIncludeDeviceName(false)`，全庫零呼叫 `BluetoothAdapter.setName`。
+  - 新增 `DisplayNameRules`（嚴格 UTF-8、原始字元檢查後 trim/NFC、grapheme ≤ 24 且 UTF-8 ≤ 96 bytes、禁控制／換行／bidi／零寬濫用／`U+034F`／`U+2063`／孤立 variation selector）與 `PeerMetadataPayload` / `CharInfoReadCodec`。
+  - Wire v2 向後相容擴充：`MessageType` 新增 `PEER_METADATA_UPDATE(16)` / `PEER_METADATA_SYNC(17)`，以既有 `STATUS_PING(6)` 進行加密能力探測確認支援後才送新 opcode（`alpha.6` 零崩潰零重試）；`ReliableEncryptedChannel` 新增 pre-ACK 驗證與 `Mutex` 序列發送。
+  - 原子持久化與防回滾：`LocalDisplayNameStore`（獨立 `yuanav_local_display_profile_v1`）與 `AndroidKeystorePeerStore` `peer_meta_v1_` sidecar（嚴格保留 `alpha.6` 8 欄記錄、process-wide 共用鎖、`commit()` 失敗還原記憶體值）。
+  - 雙端設定頁新增「YuaNav 藍牙顯示名稱」編輯、驗證、重設預設與非系統名稱說明；同名多裝置清單顯示 ID hint 區分。
+- **T03 右側面板 `Auto / 1 / 2 / 3` 轉彎顯示上限設定**：新增 `FollowTurnDisplayLimit`（自舊布林無縫遷移）與 `PanelBudget.maxManeuvers`。
+
+### Fixed & Hardened
+- **T03–T05 導航資料可信度與安全（經跨 Provider 審查修復 4 項 P0 + 5 項 P1）**：
+  - **工作階段隔離**：新增 `GuidanceSessionToken` 與序列化鎖；通知服務移除 `CONTEXT_IGNORE_SECURITY` 與跨套件 `RemoteViews.apply()`，追蹤 `(key, userHash, postTime)` 防止舊通知重標成新 session；被動無障礙精確匹配 `TYPE_APPLICATION` + `windowId`、節點／字元／時限預算與冷卻後 trailing scan。
+  - **偏航防回灌**：`NavigationGuidanceFusionEngine` 統一 `invalidateRouteSequence()` / `routeEpoch` 與 `retiredRevisions`；`routeRevision == null` 時停用跨來源借用與游離快取第 2/3 步；區分局部過期（`staleCleared`）與全部過期（`allTrustedExpired`）；真實導航畫面統一只讀 `FusedGuidanceState`。
+  - **抵達防誤判與誠實遙測**：收緊繁簡英抵達文案匹配（拒絕否定／中途站／接近／過往行程）、移除通知滑掉＋近期抵達捷徑、AA `0 m`/通用停止不再單獨觸發抵達；新增 `GpsStatus.Unknown` / `NetworkStatus.UNKNOWN` 停止硬填假遙測。
+  - **返回通知與 BAL 合規**：`ACTION_RETURN_HOME` 雙重校驗 `(generation, returnEventId)` 防舊通知誤殺新行程；`HeadunitLinkReceiverService` 三處通知移除 API 34+ 建立端 sender-side BAL setter 並檢查 `areNotificationsEnabled()`。
+  - **LAN 穩定性與配對原子性**：修正 `LanHeadunitFallbackServer.start()` 以 `SupervisorJob` sibling launch 處理 client 斷線（防止單一斷線取消 `acceptJob`），並改在 `PAIR_COMMIT` 驗證通過且 `saveTrustedPeer()` 成功落盤後才回覆 `PAIR_COMMIT_ACK`。
+  - **更新器政策一致性與版本對齊**：雙端設定頁改呼叫 `patStore.loadActiveTokenOrNull()`（公開模式預設不自動夾帶舊 PAT）；`OkHttpGitHubUpdaterTransport` 將 `User-Agent` 參數化並對齊 `0.1.0-alpha.7`；`WindowMetricsAndSplitHelper` 細化例外日誌與平台邊界說明；修正 Manifest `ACCESS_LOCAL_NETWORK` 註解為 API 36。
+
+### Changed & Verified
+- 全 14 模組自動化測試由 `75 / 75`（20 套件）提升至 **`98 / 98`（25 套件，0 失敗、0 錯誤、0 略過）**；雙端 `lintVitalRelease` PASS、0 新增運行期依賴、沿用正式 RSA-4096 憑證（`E6:D5:86:...`）升版至 `versionCode=7`。
+
+### Known Limitations (Honest Disclosure)
+- 原版 Google Maps 獨立地圖道路文字放大仍為 **`BLOCKED`**（平台未開放；已加強設定引導之完整復原步驟）。
+- Android 10 全螢幕自動進分割與 OS 分割容器強制退出仍受平台公開 API 限制（`PARTIAL`）；本機 OCR 維持研究狀態（預設關閉）。
+- `v0.1.0-alpha.6` 與 `v0.1.0-alpha.7` 皆尚未完成實體裝置（S25 Ultra + Tab S9 + 實體 FYT Android 10 車機）與道路實測，相關 V01–V13 / HU01–HU03 項目維持 `NOT TESTED`。
+
+---
+
 ## [0.1.0-alpha.6] - 2026-12-29 (Prerelease — 方向轉為「原版 Google Maps 分割畫面主線」免 AA 開發娛樂主機／免 Open Headunit、多來源導航融合引擎、自適應 1–3 路口右側面板與 AA 實驗降格)
 
 ### Architecture & Research (P0 / P1)

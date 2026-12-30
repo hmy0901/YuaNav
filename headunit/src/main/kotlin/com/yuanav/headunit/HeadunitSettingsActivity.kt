@@ -24,9 +24,11 @@ import com.yuanav.backend.OpenHeadunitSettingsContract
 import com.yuanav.navigation.GuidanceCapabilityMatrix
 import com.yuanav.navigation.NavigationCoordinator
 import com.yuanav.navigation.web.LocalMapsEmbeddingProbe
+import com.yuanav.protocol.DisplayNameRules
 import com.yuanav.transport.ble.AndroidKeystorePeerStore
 import com.yuanav.transport.ble.BleCapabilityInspector
 import com.yuanav.transport.ble.LocalDeviceIdentityStore
+import com.yuanav.transport.ble.LocalDisplayNameStore
 import com.yuanav.transport.lan.LanFallbackInfo
 import com.yuanav.ui.AppLanguageOption
 import com.yuanav.ui.AppThemeOption
@@ -62,6 +64,7 @@ class HeadunitSettingsActivity : AppCompatActivity() {
     private lateinit var appearanceStore: YuaNavAppearanceStore
     private lateinit var peerStore: AndroidKeystorePeerStore
     private lateinit var identityStore: LocalDeviceIdentityStore
+    private lateinit var displayNameStore: LocalDisplayNameStore
     private lateinit var patStore: KeystorePatStore
     private val updater = GitHubPrivateUpdater()
 
@@ -86,6 +89,7 @@ class HeadunitSettingsActivity : AppCompatActivity() {
     private lateinit var tvHuUiFontValue: TextView
     private lateinit var tvHuPanelFontValue: TextView
     private lateinit var tvHuSplitValue: TextView
+    private lateinit var tvHuDisplayNameValue: TextView
 
     private lateinit var experimentalAaContentContainer: View
     private lateinit var tvHuAaPresentationValue: TextView
@@ -106,6 +110,11 @@ class HeadunitSettingsActivity : AppCompatActivity() {
 
         peerStore = AndroidKeystorePeerStore(this)
         identityStore = LocalDeviceIdentityStore(this, "YN-HU")
+        displayNameStore = LocalDisplayNameStore(
+            this,
+            defaultNameProvider = { "YuaNav (${android.os.Build.MODEL})" },
+            fallbackName = "YuaNav Headunit"
+        )
         patStore = KeystorePatStore(this)
 
         val root = findViewById<View>(R.id.settingsRootContainer)
@@ -136,6 +145,7 @@ class HeadunitSettingsActivity : AppCompatActivity() {
         tvHuUiFontValue = findViewById(R.id.tvHuUiFontValue)
         tvHuPanelFontValue = findViewById(R.id.tvHuPanelFontValue)
         tvHuSplitValue = findViewById(R.id.tvHuSplitValue)
+        tvHuDisplayNameValue = findViewById(R.id.tvHuDisplayNameValue)
 
         experimentalAaContentContainer = findViewById(R.id.experimentalAaContentContainer)
         tvHuAaPresentationValue = findViewById(R.id.tvHuAaPresentationValue)
@@ -212,6 +222,7 @@ class HeadunitSettingsActivity : AppCompatActivity() {
         }
 
         // Group 4 & 5: Connection, Diagnostics & Updates
+        findViewById<View>(R.id.rowHuDisplayName).setOnClickListener { showDisplayNameDialog() }
         findViewById<MaterialButton>(R.id.btnHuManagePeers).setOnClickListener { showPairedPeersDialog() }
         findViewById<MaterialButton>(R.id.btnHuLanToggle).setOnClickListener { toggleLanFallback() }
         findViewById<MaterialButton>(R.id.btnHuEnvMatrix).setOnClickListener { showEnvironmentMatrixDialog() }
@@ -408,6 +419,52 @@ class HeadunitSettingsActivity : AppCompatActivity() {
         } else {
             prefSplitLabel
         }
+        val profile = displayNameStore.profile()
+        tvHuDisplayNameValue.text = "${profile.displayName} (rev ${profile.nameRevision})"
+    }
+
+    private fun showDisplayNameDialog() {
+        val current = displayNameStore.profile()
+        val edit = EditText(this).apply {
+            setText(current.displayName)
+            setSelection(text.length)
+            hint = getString(R.string.pref_display_name_hint)
+        }
+        val dialog = AlertDialog.Builder(this)
+            .setTitle(R.string.pref_display_name_title)
+            .setMessage(R.string.pref_display_name_desc)
+            .setView(edit)
+            .setPositiveButton(android.R.string.ok, null)
+            .setNeutralButton(R.string.btn_display_name_reset) { _, _ ->
+                runCatching { displayNameStore.rename("") }
+                    .onSuccess {
+                        HeadunitLinkReceiverService.notifyLocalDisplayNameChanged(this)
+                        refreshSummaries()
+                        Toast.makeText(this, R.string.msg_display_name_saved, Toast.LENGTH_SHORT).show()
+                    }
+                    .onFailure {
+                        Toast.makeText(this, it.message ?: getString(R.string.msg_display_name_invalid), Toast.LENGTH_LONG).show()
+                    }
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val raw = edit.text?.toString().orEmpty()
+                runCatching {
+                    DisplayNameRules.normalizeAndValidate(raw)
+                    displayNameStore.rename(raw)
+                }.onSuccess {
+                    HeadunitLinkReceiverService.notifyLocalDisplayNameChanged(this)
+                    refreshSummaries()
+                    Toast.makeText(this, R.string.msg_display_name_saved, Toast.LENGTH_SHORT).show()
+                    dialog.dismiss()
+                }.onFailure {
+                    edit.error = it.message ?: getString(R.string.msg_display_name_invalid)
+                }
+            }
+        }
+        dialog.show()
     }
 
     private fun refreshOhuIntegrationUi() {
@@ -862,14 +919,20 @@ class HeadunitSettingsActivity : AppCompatActivity() {
             Toast.makeText(this, R.string.msg_no_paired_phones, Toast.LENGTH_SHORT).show()
             return
         }
-        val names = peers.map { "${it.displayName} [${it.transportType}]" }.toTypedArray()
+        val counts = peers.groupingBy { it.displayName }.eachCount()
+        val names = peers.map { peer ->
+            val hint = peer.identityHintHex.take(6).uppercase()
+            val suffix = if ((counts[peer.displayName] ?: 0) > 1) " · #$hint" else " ($hint)"
+            "${peer.displayName}$suffix [${peer.transportType}]"
+        }.toTypedArray()
         AlertDialog.Builder(this)
             .setTitle(R.string.pref_manage_peers)
             .setItems(names) { _, idx ->
                 val target = peers[idx]
+                val hint = target.identityHintHex.take(6).uppercase()
                 AlertDialog.Builder(this)
-                    .setTitle(target.displayName)
-                    .setMessage("Revoke permanent trust key for ${target.displayName}?")
+                    .setTitle("${target.displayName} (#$hint)")
+                    .setMessage("Revoke permanent trust key for ${target.displayName} (#$hint / ${target.peerIdentityId.take(12)}…)?")
                     .setPositiveButton(android.R.string.ok) { _, _ ->
                         peerStore.revokePeer(target.peerIdentityId)
                     }
@@ -958,7 +1021,7 @@ class HeadunitSettingsActivity : AppCompatActivity() {
         val coordSnap = HeadunitSessionStateHolder.coordinator.snapshot()
         val fused = HeadunitSessionStateHolder.evaluateFreshGuidance()
         val msg = buildString {
-            appendLine("App: com.yuanav.headunit v0.1.0-alpha.6 (versionCode=6)")
+            appendLine("App: com.yuanav.headunit v0.1.0-alpha.7 (versionCode=7)")
             appendLine("License: AGPL-3.0-only (zero proprietary Google SDKs or private keys)")
             appendLine("Wire Protocol: v2 (Identity Prefix: ${identityStore.getOrCreateIdentityId().take(12)}…)")
             appendLine("Settings Schema: v${appearanceStore.settingsSchemaVersion}")
@@ -999,7 +1062,7 @@ class HeadunitSettingsActivity : AppCompatActivity() {
             getString(R.string.updater_open_manual)
         )
         AlertDialog.Builder(this)
-            .setTitle(getString(R.string.updater_title_fmt, "v0.1.0-alpha.6"))
+            .setTitle(getString(R.string.updater_title_fmt, "v0.1.0-alpha.7"))
             .setItems(items) { _, which ->
                 when (which) {
                     0 -> runUpdateCheck()
@@ -1047,8 +1110,8 @@ class HeadunitSettingsActivity : AppCompatActivity() {
     private fun runUpdateCheck() {
         lifecycleScope.launch {
             val result = updater.checkForUpdates(
-                bearerToken = patStore.loadToken(),
-                currentVersionName = "0.1.0-alpha.6",
+                bearerToken = patStore.loadActiveTokenOrNull(),
+                currentVersionName = "0.1.0-alpha.7",
                 channel = patStore.channel,
                 target = AppVariantTarget.HEADUNIT
             )
@@ -1095,7 +1158,7 @@ class HeadunitSettingsActivity : AppCompatActivity() {
             when (
                 val res = updater.downloadAndVerifyUpdate(
                     context = this@HeadunitSettingsActivity,
-                    bearerToken = patStore.loadToken(),
+                    bearerToken = patStore.loadActiveTokenOrNull(),
                     update = update,
                     target = AppVariantTarget.HEADUNIT,
                     onProgress = { _, _ -> }

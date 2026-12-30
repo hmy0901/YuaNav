@@ -26,9 +26,15 @@ class CharInfoReadCodecTest {
         assertTrue(decoded.isUnverifiedHint)
 
         val incomplete = CharInfoReadCodec.decode(
-            "YuaNav|v2|peer|Name%7Cpart|x=1;rev=2;end".toByteArray()
+            "YuaNav|v2|peer|N%7Cp|x=1;rev=2;end".toByteArray()
         )!!
-        assertEquals("Name%7Cpart|x=1;rev=2;end", incomplete.displayName)
+        assertEquals("N%7Cp|x=1;rev=2;end", incomplete.displayName)
         assertEquals(null, incomplete.nameRevision)
+
+        // Over-limit (>24 graphemes) incomplete legacy value must fail closed (return null)
+        val tooLongIncomplete = CharInfoReadCodec.decode(
+            "YuaNav|v2|peer|Name%7Cpart|x=1;rev=2;end".toByteArray()
+        )
+        assertEquals(null, tooLongIncomplete)
     }
 }

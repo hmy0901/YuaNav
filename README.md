@@ -1,6 +1,15 @@
 # YuaNav
 
-> **版本狀態（`v0.1.0-alpha.6` Prerelease — `versionCode=6`，方向轉為「原版 Google Maps 分割畫面主線」，免 AA 開發娛樂主機 / 免 Open Headunit）**
+> **版本狀態（`v0.1.0-alpha.7` Public Prerelease — `versionCode=7`，原版 Google Maps 分割畫面主線＋雙端自訂 YuaNav 藍牙顯示名稱免重配＋T03–T05 導航可信度硬化）**
+> - **Repository 狀態**：已正式公開（`PUBLIC`），授權 **`AGPL-3.0-only`**，支援免 PAT 匿名公開更新檢查與下載（實機 App 內 OTA 仍待實體裝置驗證）。
+> - **`alpha.7` 核心新增與強化（零新增運行期依賴、沿用 `E6:D5:86:...` 正式簽章原地升級）**：
+>   1. **T06 雙端自訂 YuaNav 藍牙顯示名稱（免重新配對）**：獨立應用層名稱設定（非 OS 系統藍牙名稱、零呼叫 `BluetoothAdapter.setName`），Wire v2 加密 `STATUS_PING` 能力協商＋`PEER_METADATA_UPDATE(16)/SYNC(17)`＋`peer_meta_v1_` sidecar 原子防回滾，向下相容 `alpha.6` 混版連線。
+>   2. **T03–T05 導航資料可信度、偏航防回灌與抵達防誤判硬化**：`GuidanceSessionToken` 工作階段隔離、移除 `CONTEXT_IGNORE_SECURITY` 跨套件 `RemoteViews` inflate、無障礙視窗精確匹配與資源預算、偏航 `routeEpoch`/`retiredRevisions` 防舊步驟回灌、嚴格抵達文案與未知遙測誠實標示、舊返回通知防誤殺、BAL 合規修正，以及右側面板 **`Auto / 1 / 2 / 3`** 轉彎顯示上限設定。
+>   3. **更新器政策一致性與穩定性**：雙端設定頁改呼叫 `loadActiveTokenOrNull()`、`User-Agent` 對齊 `0.1.0-alpha.7`、修正 LAN `acceptJob` 結構化並行斷線問題與首配 `PAIR_COMMIT` 落盤原子性。
+>   4. **驗證與誠實邊界**：全 14 模組 **98 / 98 自動化測試 PASS（25 套件）**、雙端 `lintVitalRelease` PASS。原版 Maps 獨立路名放大仍為 **`BLOCKED`**，Android 10 全螢幕自動進分割與 OS 分割強制退出為 **`PARTIAL`**；`alpha.6` / `alpha.7` 之實體裝置（S25 Ultra + Tab S9 + FYT Android 10 車機）與道路測試維持 **`NOT TESTED`**。
+> - **文件索引（`alpha.7`）**：[YuaNav_alpha.7_Handoff.md](YuaNav_alpha.7_Handoff.md) · [ADR-014](docs/research/adr/ADR-014-display-name-sync-and-guidance-hardening.md) · [跨 Provider 代理報告](docs/research/alpha.7/agents/) · [公開化審查報告](YuaNav_Public_Release_Report.md)
+
+> **前版（`v0.1.0-alpha.6` Prerelease — `versionCode=6`，方向轉為「原版 Google Maps 分割畫面主線」，免 AA 開發娛樂主機 / 免 Open Headunit）**
 > - **核心方向變更（承接 `alpha.5` S25 Ultra + Tab S9 實機回饋）**：
 >   - **P0 主線（零 AA / 零 OHU / 零 Root / 零 ADB / 零 Shizuku / 零付費 API）**：車機端僅需 `com.yuanav.headunit` 與已安裝之原版 Google Maps（及其正常系統依賴）。手機端（`com.yuanav.mobile`）只安全分享目的地，車機以自身 GPS／網路獨立導航；採**左側原版 Google Maps 分割視窗＋右側 YuaNav 原生大字 1–3 路口面板**。
 >   - **AA 實驗模式降格收納**：既有 `alpha.5` Android Auto Self-Mode 橋接與 21 項 Open Headunit IPC 設定完整保留並預設收合於「進階／實驗模式」區；原版 Maps 主線路徑**絕不**啟動 AA、Open Headunit 或要求手動開啟開發娛樂主機。從 `alpha.5` 原地升級會執行一次性遷移（保留 BLE 永久配對、所有其他設定與手動切回 AA 能力）。

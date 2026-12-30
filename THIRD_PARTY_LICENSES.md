@@ -1,7 +1,7 @@
 # YuaNav 第三方授權與依賴清單（Third-Party Licenses）
 
 > **YuaNav 自有程式碼授權**：`AGPL-3.0-only`（見根目錄 [LICENSE](LICENSE)）
-> **核對日期**：2026-12-29（`v0.1.0-alpha.6` 新增原版 Google Maps 分割畫面主線架構、`NavigationGuidanceFusionEngine` 多來源融合引擎、`GoogleMapsAccessibilityParser` / `GoogleMapsAccessibilityDataSourceService`（選用被動唯讀 `isAccessibilityTool="false"`）、`WindowMetricsAndSplitHelper` 與自適應 1–3 路口右側面板；**未新增任何運行期或測試期第三方依賴**，未引入任何 OCR 原生模型／引擎、Google 專有 SDK 二進位、Google Reference TLS 私鑰或 Open Headunit 原始碼）
+> **核對日期**：2026-12-31（`v0.1.0-alpha.7` 複核：與 `v0.1.0-alpha.6` 依賴清單完全一致，**未新增任何運行期或測試期第三方依賴**；延續原版 Google Maps 分割畫面主線架構、雙端自訂 YuaNav 顯示名稱同步、`NavigationGuidanceFusionEngine` 多來源融合引擎、選用被動唯讀無障礙服務與 `WindowMetricsAndSplitHelper`，未引入任何 OCR 原生模型／引擎、Google 專有 SDK 二進位、Google Reference TLS 私鑰或 Open Headunit 原始碼）
 > **合規原則**：YuaNav 核心編譯與打包 APK 僅相依於與 `AGPL-3.0-only` 單向相容之寬鬆開源程式庫（Apache-2.0 / MIT / BSD）。不靜態連結任何專有 Google Play Services / Maps SDK / Navigation SDK / `play-services-nearby` 二進位檔，亦不散布任何 Google Reference TLS 私鑰或預編譯 FFmpeg 二進位檔；第三方資料與外部軟體維持其原授權。
 
 ---

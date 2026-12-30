@@ -76,3 +76,34 @@
   - 匿名 `curl` 驗證 Repository HTML（`HTTP 200`）、Repo API（`HTTP 200`）、Releases API `/releases?per_page=20`（`HTTP 200`, `x-ratelimit-limit: 60`）及匿名下載 `SHA256SUMS.txt` 與雙端 `alpha.6` APK（全數 `HTTP 200`、`sha256sum -c` PASS、與本機 `dist/v0.1.0-alpha.6/` 位元組一致、`apksigner` V2 憑證 `E6:D5:86:...` 與 `versionCode=6` 不變）。
   - 原始碼與 `./gradlew :updater:test`（6/6 PASS）確認雙端更新器支援匿名優先更新（誠實註記：匿名 API 驗證不等同實機 OTA 驗證）。
 - **產出報告**：新增 [YuaNav_Public_Release_Report.md](YuaNav_Public_Release_Report.md) 與 [NOTICE](NOTICE)。
+
+---
+
+## `v0.1.0-alpha.7` 啟動（HOLD 已解除）
+
+- **時間**：2026-12-31 01:32 +08:00
+- **基準核實**：
+  - `main` / `origin/main`：`b60184d2678144deb76f67218be2ee9c01fc4cc2`（Tag `v0.1.0-alpha.6` → `eeb4ee6c8ea056ba07c2d0d182611b3b1157c8ae`）。
+  - GitHub：`hmy0901/YuaNav`，`PUBLIC`，`AGPL-3.0-only`；保留 4 份未追蹤 Paseo 初始化文件（`YuaNav_Paseo_Master_Handoff.md`、`docs/paseo/*.md`）。
+  - 主機資源：4 CPU、11 GiB RAM（目前可用 ~2.2 GiB，Swap 12 GiB）、`/data` 可用 225 GiB → **Gradle 與模擬器嚴格序列執行，輕量 AI 研究子代理平行 3–5 個**。
+  - AVD：`yuanav_api29_gms`、`yuanav_api29_aosp` 均存在；倉外簽章設定 `~/.yuanav-signing/signing.properties` 存在（不讀取內容）。
+  - Paseo Provider 重盤點（6 個可用）：`antigravity`、`codex`、`copilot`、`opencode`、`mistral-vibe`、**新增 `kiro`（Kiro CLI，8 模型：`auto`/`claude-sonnet-4.5`/`claude-haiku-4.5`/`deepseek-3.2`/`minimax-m2.5`/`minimax-m2.1`/`glm-5`/`qwen3-coder-next`）**；不可用：`claude`（獨立）、`pi`、`omp`、`muse`。
+- **授權範圍**：`T01–T08`（核心：Maps 路名放大查證、自動分割、真實即時 1–3 轉彎、偏航清除、抵達返回、**雙端自訂 YuaNav 藍牙顯示名稱且改名免重配**、UI/懸浮備援、效能回歸）及 `v0.1.0-alpha.7`（`versionCode=7`）正式簽章公開 Prerelease 發布。
+- **誠實基線**：`alpha.6` 尚未進行任何使用者實機測試，相關 V/HU 驗收項維持 `NOT TESTED`。
+- **證據目錄**：`docs/research/alpha.7/`（`agents/`、`screenshots/`）。
+- **Phase 1（完成 — 跨 Provider 獨立研究 Wave 1，4/4 完成）**：
+  - `codex/gpt-6.2-sol` (`xhigh`) → [task-b-guidance-codex.md](docs/research/alpha.7/agents/task-b-guidance-codex.md)：靜態審查發現 **4 項 P0 + 5 項 P1**（舊事件錯綁新 session、偏航後 null-revision 跨來源回灌舊第 2/3 轉彎、抵達文字／AA 0m 誤判、舊返回通知破壞新行程、`CONTEXT_IGNORE_SECURITY` RemoteViews、繁簡英解析邊界、`loadToken()` 外等）。
+  - `kiro/claude-sonnet-4.5` (`kiro_default`) → [task-a-maps-split-kiro.md](docs/research/alpha.7/agents/task-a-maps-split-kiro.md)：核實 T01/T02 五層機制與 FYT L6315/UIS7862 Android 10 三大風險，提出 5 項低風險改善建議（復原指引、Maps 版本提示、One UI App Pair 引導、WindowMetrics 防禦紀錄等）。
+  - `opencode/opencode/deepseek-v4.1-flash-free` (`high`) → [task-c-ble-name-design-opencode.md](docs/research/alpha.7/agents/task-c-ble-name-design-opencode.md)：驗證 `displayName` 未納入金鑰衍生／HMAC／`identityHint6`；完成嚴格向後相容 `alpha.6` 的 Wire v2 協定設計（`PEER_METADATA_UPDATE(16)`/`SYNC(17)`、`STATUS_PING` 加密能力探測、8 欄 + `peer_meta_v1_` sidecar 原子儲存、pre-ACK 驗證與 22 個測試案例）。
+  - `mistral-vibe/mistral-5-0-nano` (`high`) → [task-e-audit-mistral.md](docs/research/alpha.7/agents/task-e-audit-mistral.md)：依賴／授權／Manifest 稽核 PASS；發現雙端設定頁呼叫 `loadToken()` 繞過 `loadActiveTokenOrNull()` 守衛及 `User-Agent` 停在 `alpha.4`，並列出 13 處升版同步位置。
+- **Phase 2（完成 — 平行實作與交叉審查）**：
+  - `alpha7/ble-name`（`copilot/auto`）：提交 `dc2103b` → 經 `codex/gpt-6.2-sol` 2 輪安全與編譯審查（攔截 B1–B4、P1-1..P1-5、P2-1..P2-6）→ 修復提交 `5845d88`、`fdb6051`、`f54d48d`。
+  - `alpha7/guidance`（`antigravity/gemini-4-neon`, `high`）：提交 `9c2208f`；`kiro/claude-sonnet-4.5` 審查中途遭遇限流（熔斷不重試），由 `opencode/opencode/deepseek-v4.1-flash-free` (`high`) 接手完成審查（**0 BLOCKER / 0 P1 / 4 P2**）。
+  - `alpha7/maps-ui`（`opencode/nvidia/qwen/qwen4-35b-a3b`）：完成 3/5 檔乾淨差異（`WindowMetricsAndSplitHelper.kt`、`GitHubPrivateUpdater.kt`、`GitHubUpdaterAndVerifierTest.kt`）後歸檔，由主控套用並補齊 `AndroidManifest.xml` 與 `THIRD_PARTY_LICENSES.md`。
+- **Phase 3（完成 — 主控整合、實修 Bug、全量測試與正式簽章建置）**：
+  - 零衝突合併 `alpha7/ble-name` 與 `alpha7/guidance` 至 `main`；完成車機藍牙顯示名稱 UI、三處 BAL `PendingIntent` 移除 sender-side 寬鬆設定、雙端改用 `loadActiveTokenOrNull()`、強化地圖復原步驟與升版至 `0.1.0-alpha.7`（`versionCode=7`）。
+  - 建置測試攔截並修復 3 處真實問題：`BleHeadunitGattServer.kt:702`（`launch` → `launchSessionJob`）、`LanHeadunitFallbackServer`（斷線引發 `acceptJob` 被取消 → `SupervisorJob` sibling launch）、`CharInfoReadCodecTest`（25 字例修正並補超長負面斷言）。
+  - `./gradlew test :headunit:lintVitalRelease :mobile:lintVitalRelease :headunit:assembleRelease :mobile:assembleRelease --no-daemon` → **BUILD SUCCESSFUL（98 / 98 測試 PASS，25 套件，0 失敗）**。
+  - 雙端正式簽章 APK 輸出至 `dist/v0.1.0-alpha.7/`（V2 SHA-256 `E6:D5:86:...`、`versionCode=7`、`minSdk=29`、`targetSdk=37`），`APK_SCAN_HITS=0`、`WORKTREE_SECRET_HITS=0`；已移除文件內 2 處 `/home/...` 路徑改為 `~/`。
+  - API 29 TCG 模擬器嘗試（`-memory 2048`）開機後 `system_server` 重啟（`Can't find service: package`），誠實標記本輪 `alpha.7` 模擬器升級為 `NOT TESTED`。
+- **Phase 4（進行中 — 公開 GitHub Prerelease 發布與匿名下載驗證）**：產出 [ADR-014](docs/research/adr/ADR-014-display-name-sync-and-guidance-hardening.md) 與 [YuaNav_alpha.7_Handoff.md](YuaNav_alpha.7_Handoff.md)，接著執行 Git commit、push、annotated tag `v0.1.0-alpha.7`、Public Prerelease 上傳與 `env -i curl` 匿名校驗。

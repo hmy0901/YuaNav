@@ -699,7 +699,7 @@ class BleHeadunitGattServer(
                 val nonce = StatusPingCapabilityCodec.newNonce()
                 val waiter = CompletableDeferred<Int>()
                 session.probeWaiters[nonce] = waiter
-                val sendJob = launch {
+                val sendJob = launchSessionJob(session) {
                     if (isCurrentSession(session)) {
                         session.channel.sendEncryptedReliable(MessageType.STATUS_PING, StatusPingCapabilityCodec.encodeRequest(nonce))
                     }

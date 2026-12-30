@@ -13,7 +13,7 @@
     <uses-permission android:name="android.permission.BLUETOOTH_ADVERTISE" />
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
 
-    <!-- Android 17 (API 37) Local Network permission for optional LAN fallback -->
+    <!-- Android 16 (API 36) Local Network permission (targetSdk 37) for optional LAN fallback -->
     <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
 
     <!-- Foreground service, BAL-compliant notification, official update install, optional A4 overlay -->

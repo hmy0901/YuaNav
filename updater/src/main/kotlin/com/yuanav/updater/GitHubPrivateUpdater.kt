@@ -49,11 +49,19 @@ data class HttpJsonResponse(
  * - Enforces HTTPS-only and strict GitHub host allowlist across all redirect hops.
  * - NEVER sends `Authorization` to any host other than `api.github.com`.
  * - NEVER logs any token value.
+ *
+ * The `User-Agent` version is parameterizable ([userAgentVersion], default
+ * [DEFAULT_USER_AGENT_VERSION]) so it stays in sync with the app release line; this does NOT
+ * weaken any security invariant above.
  */
 class OkHttpGitHubUpdaterTransport(
-    timeoutSeconds: Long = 20L
+    timeoutSeconds: Long = 20L,
+    private val userAgentVersion: String = DEFAULT_USER_AGENT_VERSION
 ) : UpdaterHttpTransport {
     companion object {
+        /** Default `YuaNav-Updater/<version>` identifier; kept aligned with the app release line. */
+        const val DEFAULT_USER_AGENT_VERSION = "0.1.0-alpha.7"
+
         private val ALLOWED_HOSTS = setOf(
             "api.github.com",
             "github.com",
@@ -87,13 +95,19 @@ class OkHttpGitHubUpdaterTransport(
         .readTimeout(timeoutSeconds, TimeUnit.SECONDS)
         .build()
 
+    /**
+     * Builds the `User-Agent` header from the (parameterizable) version. Internal so unit tests can
+     * verify the default and custom versions without any network access.
+     */
+    internal fun buildUserAgentHeader(): String = "YuaNav-Updater/$userAgentVersion"
+
     override suspend fun getJson(url: String, bearerToken: String?): HttpJsonResponse = withContext(Dispatchers.IO) {
         requireTrustedHttps(url)
         val builder = Request.Builder()
             .url(url)
             .header("Accept", "application/vnd.github+json")
             .header("X-GitHub-Api-Version", "2022-11-28")
-            .header("User-Agent", "YuaNav-Updater/0.1.0-alpha.4")
+            .header("User-Agent", buildUserAgentHeader())
         if (shouldAttachAuthHeader(url, bearerToken)) {
             builder.header("Authorization", "Bearer ${bearerToken!!.trim()}")
         }
@@ -121,7 +135,7 @@ class OkHttpGitHubUpdaterTransport(
                 .url(currentUrl)
                 .header("Accept", "application/octet-stream")
                 .header("X-GitHub-Api-Version", "2022-11-28")
-                .header("User-Agent", "YuaNav-Updater/0.1.0-alpha.4")
+                .header("User-Agent", buildUserAgentHeader())
             if (attachAuth) {
                 builder.header("Authorization", "Bearer ${bearerToken!!.trim()}")
             }
@@ -169,18 +183,22 @@ class OkHttpGitHubUpdaterTransport(
 }
 
 /**
- * Shared GitHub Release updater for `mobile` and `headunit` (v0.1.0-alpha.4).
+ * Shared GitHub Release updater for `mobile` and `headunit` (v0.1.0-alpha.7).
  *
  * - Supports anonymous public GitHub Releases without requiring any PAT (`allowAnonymousPublic = true`).
  * - Queries `/repos/{owner}/{repo}/releases?per_page=20` (NEVER `/releases/latest`, which omits prereleases).
  * - Explicitly separates `ALPHA` (alpha/beta/rc/stable), `BETA` (beta/rc/stable), and `STABLE` (stable only).
  * - Verifies `SHA256SUMS.txt`, APK `packageName`, monotonic `versionCode`, `minSdk`, and signing cert match.
  * - Never auto-installs silently; always uses Android's official user-confirmed installer via FileProvider.
+ *
+ * [userAgentVersion] is forwarded to the default [OkHttpGitHubUpdaterTransport] so the outgoing
+ * `User-Agent` stays aligned with the release line; an explicitly injected [transport] is used as-is.
  */
 class GitHubPrivateUpdater(
     private val owner: String = DEFAULT_OWNER,
     private val repo: String = DEFAULT_REPO,
-    private val transport: UpdaterHttpTransport = OkHttpGitHubUpdaterTransport(),
+    userAgentVersion: String = OkHttpGitHubUpdaterTransport.DEFAULT_USER_AGENT_VERSION,
+    internal val transport: UpdaterHttpTransport = OkHttpGitHubUpdaterTransport(userAgentVersion = userAgentVersion),
     private val allowAnonymousPublic: Boolean = true,
     private val retryDelayMs: Long = 600L
 ) {

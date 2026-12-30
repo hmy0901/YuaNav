@@ -1,6 +1,6 @@
 # YuaNav v0.1.0-alpha.7｜Task B（T03/T04/T05）實作摘要報告
 
-- **分支 / Worktree**：`alpha7/guidance`（`/home/mikeyuan/.paseo/worktrees/0utk5mao/alpha7-guidance`）
+- **分支 / Worktree**：`alpha7/guidance`（`~/.paseo/worktrees/0utk5mao/alpha7-guidance`）
 - **對齊審查基準**：`/data/Antigravity/YuaNav/docs/research/alpha.7/agents/task-b-guidance-codex.md`
 - **建置／模擬器狀態**：依工作規範未於本 worktree 執行 Gradle 建置或模擬器，待主控整合後統一建置與驗證；已執行 XML 良構檢查、Kotlin 括號平衡檢查、SPDX 檔頭檢查、禁止檔案邊界核對與靜態型別人工覆核。
 

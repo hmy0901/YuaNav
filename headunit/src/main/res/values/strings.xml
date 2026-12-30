@@ -297,7 +297,7 @@
     <string name="ocr_disclosure_body">依 Android 14–17 規範，MediaProjection 擷取畫面須於每次連線手動點擊系統同意，且受 FLAG_SECURE 保護，無法作為無操作主流程。\n\n此外，本機 OCR 不得單獨產生未驗證轉向或覆蓋原生來源，亦不重繪 Google Maps 地圖。本版維持預設關閉，優先使用低延遲零錯字之「導航通知＋可選被動無障礙」。</string>
     <string name="pref_map_readability_guide">Google Maps 路名放大與可讀性說明</string>
     <string name="map_readability_title">原版 Google Maps 路名放大實測與限制</string>
-    <string name="map_readability_body" formatted="false">誠實揭露：原版 Google Maps 並未開放第三方 App 獨立調整地圖道路標籤字級（平台限制 BLOCKED），YuaNav 亦絕不會擅自修改全系統 DPI。\n\n可行改善方式：\n1. YuaNav 右側面板支援 100% / 125% / 150% / 200% 原生超大字轉彎與路名。\n2. 您可手動調整 Android「設定 → 顯示 → 顯示大小與文字」提高全系統縮放（注意：會同步放大其他 App，隨時可調回預設復原）。\n3. 拖曳系統分割線將左側 Google Maps 調寬至 60%–70%，並在地圖縮放至近距視角。</string>
+    <string name="map_readability_body" formatted="false">誠實揭露：原版 Google Maps 並未開放第三方 App 獨立調整地圖道路標籤字級（平台限制 BLOCKED），YuaNav 亦絕不會擅自修改全系統 DPI。\n\n可行改善方式：\n1. YuaNav 右側面板支援 100% / 125% / 150% / 200% 原生超大字轉彎與路名。\n2. 您可手動調整 Android「設定 → 顯示 → 顯示大小與文字」提高全系統縮放（注意：會同步放大其他 App）。\n3. 拖曳系統分割線將左側 Google Maps 調寬至 60%–70%，並在地圖縮放至近距視角。\n\n安全復原步驟：\n• 再次開啟「設定 → 顯示 → 顯示大小與文字」，將「顯示大小」調回預設位置（通常為中間檔位）並套用即可復原。</string>
     <string name="btn_open_display_settings">開啟系統顯示設定</string>
     <string name="settings_group_experimental_aa">進階／實驗模式（Android Auto 橋接與網頁預覽）</string>
     <string name="btn_toggle_experimental_aa">展開／收合 AA 實驗模式與 Open Headunit 設定</string>
@@ -307,4 +307,10 @@
     <string name="stage_maps_primary_badge">主線 · 原版 Google Maps 分割畫面（免 AA / 免 OHU）</string>
     <string name="msg_split_degraded_fullscreen">已以原版 Google Maps 全螢幕啟動（此裝置未啟用分割；建議開啟備援大字懸浮卡）</string>
     <string name="msg_maps_split_side_hint">提示：目前 YuaNav 位於左側，若偏好「左地圖／右路口」，可透過系統分割線切換左右位置。</string>
+    <string name="pref_display_name_title">YuaNav 藍牙顯示名稱</string>
+    <string name="pref_display_name_hint">例如：我的車、Tab S9（最多 24 字）</string>
+    <string name="pref_display_name_desc">僅變更 YuaNav 應用層顯示名稱（非 Android 系統藍牙名稱），改名後免重新配對，已連線或下次重連將自動同步至配對手機。</string>
+    <string name="btn_display_name_reset">重設預設</string>
+    <string name="msg_display_name_saved">已儲存 YuaNav 顯示名稱（免重新配對）</string>
+    <string name="msg_display_name_invalid">名稱無效（最多 24 個字元、UTF-8 ≤ 96 位元組，且不含控制字元或換行）</string>
 </resources>

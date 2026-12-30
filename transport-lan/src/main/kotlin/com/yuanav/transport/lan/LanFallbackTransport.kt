@@ -95,7 +95,14 @@ class LanHeadunitFallbackServer(
                 } catch (_: Exception) {
                     break
                 }
-                launch { handleClient(client) }
+                // Launch client handler as a supervised sibling so one disconnected socket
+                // NEVER cancels acceptJob via structured concurrency!
+                scope.launch {
+                    try {
+                        handleClient(client)
+                    } catch (_: Exception) {
+                    }
+                }
             }
         }
         return boundPort

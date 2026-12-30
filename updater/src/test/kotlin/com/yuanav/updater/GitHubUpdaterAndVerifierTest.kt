@@ -231,6 +231,70 @@ class GitHubUpdaterAndVerifierTest {
     }
 
     @Test
+    fun userAgentHeaderDefaultsToAlpha7AndIsForwardedByGitHubPrivateUpdater() {
+        // 預設 UA 版本常量必須與發布版本線對齊
+        assertEquals("0.1.0-alpha.7", OkHttpGitHubUpdaterTransport.DEFAULT_USER_AGENT_VERSION)
+        // Transport 層：預設與自訂 userAgentVersion 都正確反映在 User-Agent 標頭
+        assertEquals("YuaNav-Updater/0.1.0-alpha.7", OkHttpGitHubUpdaterTransport().buildUserAgentHeader())
+        assertEquals(
+            "YuaNav-Updater/9.9.9-rc.1",
+            OkHttpGitHubUpdaterTransport(userAgentVersion = "9.9.9-rc.1").buildUserAgentHeader()
+        )
+        // GitHubPrivateUpdater 預設建構的 transport 必須繼承相同預設 UA
+        val defaultUpdater = GitHubPrivateUpdater()
+        assertTrue(defaultUpdater.transport is OkHttpGitHubUpdaterTransport)
+        assertEquals(
+            "YuaNav-Updater/0.1.0-alpha.7",
+            (defaultUpdater.transport as OkHttpGitHubUpdaterTransport).buildUserAgentHeader()
+        )
+        // 自訂 userAgentVersion 必須正確傳遞至預設 transport（純單元驗證，無網路存取）
+        val customUpdater = GitHubPrivateUpdater(userAgentVersion = "7.7.7-test")
+        assertEquals(
+            "YuaNav-Updater/7.7.7-test",
+            (customUpdater.transport as OkHttpGitHubUpdaterTransport).buildUserAgentHeader()
+        )
+        // 顯式注入 transport 時必須原封不動使用注入實例（不被預設 transport 覆蓋）
+        val injectedTransport = object : UpdaterHttpTransport {
+            override suspend fun getJson(url: String, bearerToken: String?): HttpJsonResponse =
+                HttpJsonResponse(200, "[]")
+            override suspend fun downloadAssetToFile(
+                downloadUrl: String,
+                bearerToken: String?,
+                destFile: File,
+                onProgress: (Long, Long) -> Unit
+            ) = false
+        }
+        val injectedUpdater = GitHubPrivateUpdater(transport = injectedTransport)
+        assertTrue(injectedUpdater.transport === injectedTransport)
+    }
+
+    @Test
+    fun keystorePatStorePurePrefsBoundaryDefaultsV2ChannelPrecedenceAndBlankTokenRejection() {
+        val ctx = RuntimeEnvironment.getApplication()
+        val prefsName = "yuanav_updater_pat_boundary_test"
+        val store = KeystorePatStore(ctx, prefsName = prefsName)
+
+        // 公開匿名模式預設值：不自動啟用 PAT、無週期檢查、無已存 token（純 SharedPreferences 邊界，不觸碰 Android Keystore）
+        assertFalse("Public mode must default to anonymous (no auto PAT)", store.useOptionalPatForApi)
+        assertFalse(store.periodicCheckEnabled)
+        assertEquals(0L, store.lastCheckedEpochMs)
+        assertFalse(store.hasToken())
+
+        // 空白／純空白 token 必須在本機拒絕（走 clearToken 路徑），不進入 Keystore 加解密
+        assertTrue(store.saveToken("   "))
+        assertFalse(store.hasToken())
+
+        // V2 channel key 優先於 legacy key；移除 V2 後回落 legacy（遷移語義的純 prefs 邊界）
+        store.channel = UpdateChannel.BETA
+        assertEquals(UpdateChannel.BETA, store.channel)
+        val prefs = ctx.getSharedPreferences(prefsName, android.content.Context.MODE_PRIVATE)
+        prefs.edit().putString("update_channel", "STABLE").commit()
+        assertEquals("V2 channel key must win over the legacy key", UpdateChannel.BETA, store.channel)
+        prefs.edit().remove("update_channel_v2").commit()
+        assertEquals(UpdateChannel.STABLE, store.channel)
+    }
+
+    @Test
     fun apkIntegrityVerifierBlocksCorruptWrongPackageDowngradeAndSigningMismatch() {
         val releaseCert = setOf("E6:D5:86:E1:0A:6D:AE:95")
         val debugCert = setOf("5B:37:74:9F:E8:2B:9B:36")

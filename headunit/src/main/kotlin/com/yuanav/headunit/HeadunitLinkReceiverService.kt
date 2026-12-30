@@ -4,7 +4,6 @@
  */
 package com.yuanav.headunit
 
-import android.app.ActivityOptions
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -82,10 +81,16 @@ class HeadunitLinkReceiverService : Service() {
          * Posts a BAL-compliant notification allowing safe 1-tap return to YuaNav standby when
          * Android 10-17 restricts background Activity launch from external Google Maps / AA.
          */
-        fun postReturnToYuaNavNotification(context: Context, reason: NavigationCoordinator.ReturnReason) {
+        fun postReturnToYuaNavNotification(
+            context: Context,
+            reason: NavigationCoordinator.ReturnReason,
+            generation: Long = -1L,
+            returnEventId: Long = -1L
+        ) {
             val store = YuaNavAppearanceStore(context)
             val lctx = store.localizedContext(context)
             val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            if (!nm.areNotificationsEnabled()) return
             nm.createNotificationChannel(
                 NotificationChannel(
                     CHANNEL_LINKS,
@@ -95,17 +100,12 @@ class HeadunitLinkReceiverService : Service() {
             )
             val returnIntent = Intent(context, HeadunitMainActivity::class.java).apply {
                 action = ACTION_RETURN_HOME
+                if (generation >= 0L) putExtra(HeadunitMainActivity.EXTRA_RETURN_GENERATION, generation)
+                if (returnEventId >= 0L) putExtra(HeadunitMainActivity.EXTRA_RETURN_EVENT_ID, returnEventId)
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
             }
             val piFlags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-            val pendingIntent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-                val opts = ActivityOptions.makeBasic()
-                    .setPendingIntentBackgroundActivityStartMode(ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED)
-                    .toBundle()
-                PendingIntent.getActivity(context, 2003, returnIntent, piFlags, opts)
-            } else {
-                PendingIntent.getActivity(context, 2003, returnIntent, piFlags)
-            }
+            val pendingIntent = PendingIntent.getActivity(context, 2003, returnIntent, piFlags)
             val title = if (reason == NavigationCoordinator.ReturnReason.ARRIVED) {
                 lctx.getString(R.string.notif_arrived_title)
             } else {
@@ -135,6 +135,7 @@ class HeadunitLinkReceiverService : Service() {
             val store = YuaNavAppearanceStore(context)
             val lctx = store.localizedContext(context)
             val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            if (!nm.areNotificationsEnabled()) return
             nm.createNotificationChannel(
                 NotificationChannel(
                     CHANNEL_LINKS,
@@ -147,14 +148,7 @@ class HeadunitLinkReceiverService : Service() {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
             }
             val piFlags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-            val pendingIntent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-                val opts = ActivityOptions.makeBasic()
-                    .setPendingIntentBackgroundActivityStartMode(ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED)
-                    .toBundle()
-                PendingIntent.getActivity(context, 2005, openIntent, piFlags, opts)
-            } else {
-                PendingIntent.getActivity(context, 2005, openIntent, piFlags)
-            }
+            val pendingIntent = PendingIntent.getActivity(context, 2005, openIntent, piFlags)
             val notif = NotificationCompat.Builder(context, CHANNEL_LINKS)
                 .setSmallIcon(R.drawable.ic_yuanav_launcher)
                 .setContentTitle(lctx.getString(R.string.notif_launch_action_title_fmt, destinationLabel))
@@ -353,16 +347,10 @@ class HeadunitLinkReceiverService : Service() {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
         }
         val piFlags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        val pendingIntent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            val opts = ActivityOptions.makeBasic()
-                .setPendingIntentBackgroundActivityStartMode(ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED)
-                .toBundle()
-            PendingIntent.getActivity(this, 2001, openIntent, piFlags, opts)
-        } else {
-            PendingIntent.getActivity(this, 2001, openIntent, piFlags)
-        }
+        val pendingIntent = PendingIntent.getActivity(this, 2001, openIntent, piFlags)
 
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        if (!nm.areNotificationsEnabled()) return
         val notif = NotificationCompat.Builder(this, CHANNEL_LINKS)
             .setSmallIcon(R.drawable.ic_yuanav_launcher)
             .setContentTitle(lctx.getString(R.string.incoming_link_title))
