@@ -1,0 +1,51 @@
+YuaNav
+Copyright (C) 2026 YuaNav Contributors
+
+This program is free software: you can redistribute it and/or modify it under
+the terms of the GNU Affero General Public License, version 3 only
+(AGPL-3.0-only), as published by the Free Software Foundation. See the root
+LICENSE file for the full license text.
+
+================================================================================
+THIRD-PARTY NOTICES AND ATTRIBUTIONS
+================================================================================
+
+YuaNav includes or depends on the following open-source software components
+under permissive licenses compatible with AGPL-3.0-only. Full dependency
+versions and compatibility details are maintained in THIRD_PARTY_LICENSES.md.
+
+1. Kotlin Standard Library & Kotlinx Coroutines (Apache-2.0)
+   Copyright (c) JetBrains s.r.o. and Kotlin Programming Language contributors.
+
+2. AndroidX Libraries (Core KTX, AppCompat, Activity KTX, ConstraintLayout,
+   RecyclerView, Lifecycle Runtime KTX) (Apache-2.0)
+   Copyright (C) The Android Open Source Project.
+
+3. Material Components for Android (Apache-2.0)
+   Copyright (C) The Android Open Source Project.
+
+4. OkHttp (Apache-2.0)
+   Copyright (C) Square, Inc.
+   Includes Public Suffix List data under MPL-2.0 (see okhttp3/internal/publicsuffix/NOTICE
+   packaged inside release APKs).
+
+5. Build & Test Tooling Only (not packaged into release APKs)
+   - Gradle Build Tool & Android Gradle Plugin (Apache-2.0)
+   - JUnit 4 (EPL-1.0)
+   - Robolectric (MIT)
+   - AndroidX Test (Apache-2.0)
+
+================================================================================
+EXTERNAL SERVICES & TRADEMARKS NOTICE
+================================================================================
+
+YuaNav is an independent open-source project and is not affiliated with,
+endorsed by, or sponsored by Google LLC or Samsung Electronics.
+
+- YuaNav does NOT bundle any proprietary Google Play Services, Google Maps SDK,
+  Google Navigation SDK, play-services-nearby, FFmpeg binaries, Open Headunit
+  source code/APK, or Google Reference Headunit TLS private keys.
+- Google Maps and Android Auto are trademarks of Google LLC. Any optional
+  interoperability via public Android Intents, user-authorized notification
+  access, or user-installed external software remains subject to the respective
+  third-party terms of service and licenses.

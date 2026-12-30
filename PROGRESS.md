@@ -61,3 +61,18 @@
   - 倉庫公開化仍待使用者明確拍板選項 A 或選項 B；
   - 實體 Tab S9 + S25 Ultra 與實體 Android 10 車機道路實測待使用者依短版清單執行。
 - **下一步**：已產出最終自包含 `YuaNav_alpha.6_Handoff.md`，執行 Git commit + annotated tag `v0.1.0-alpha.6` 並發布 GitHub Private Prerelease，移交使用者進行實體裝置驗收與公開閘門 A/B 拍板。
+
+---
+
+## Post-alpha.6：公開化安全終檢與正式轉為 Public（選項 A，完成）
+
+- **時間**：2026-12-30 16:52–16:58 +08:00
+- **授權**：使用者明確授權採**選項 A**（將 `hmy0901/YuaNav` 由 Private 轉為 Public，保留完整 Git 歷史、不執行 `git filter-repo`、不強制推送，接受舊歷史 `c239e67`/`5b066fc` 已揭露之 4 行非秘密家目錄路徑文字）。
+- **最終安全與授權審查（0 筆未揭露敏感資訊）**：
+  - 掃描全部 6 個 commits / 385 個 Git blobs、35 張非建置 PNG（`meta_chunks=[]`）、14 支歷代 APK（ZIP 條目＋二進位載荷 0 異常）、6 個 Release（22 / 22 資產 SHA-256 吻合、Release notes 0 命中）、GitHub Actions/Secrets/Vars/Environments/Issues/PRs/Webhooks/Deploy Keys 皆為 `0`、Wiki 未初始化、Collaborators 僅 `hmy0901`。
+  - 核實 `LICENSE`（`AGPL-3.0-only`）、`THIRD_PARTY_LICENSES.md` 完整，並補齊根目錄 `NOTICE` 檔（純文件補件，未更動任何 App 程式碼、`versionCode`、簽章或 `alpha.6` Release）。
+- **公開化與嚴格匿名驗證（`env -i`，零 PAT／Cookie／Authorization Header）**：
+  - `gh repo edit hmy0901/YuaNav --visibility public` → 確認 `visibility: PUBLIC`、`isPrivate: false`。
+  - 匿名 `curl` 驗證 Repository HTML（`HTTP 200`）、Repo API（`HTTP 200`）、Releases API `/releases?per_page=20`（`HTTP 200`, `x-ratelimit-limit: 60`）及匿名下載 `SHA256SUMS.txt` 與雙端 `alpha.6` APK（全數 `HTTP 200`、`sha256sum -c` PASS、與本機 `dist/v0.1.0-alpha.6/` 位元組一致、`apksigner` V2 憑證 `E6:D5:86:...` 與 `versionCode=6` 不變）。
+  - 原始碼與 `./gradlew :updater:test`（6/6 PASS）確認雙端更新器支援匿名優先更新（誠實註記：匿名 API 驗證不等同實機 OTA 驗證）。
+- **產出報告**：新增 [YuaNav_Public_Release_Report.md](YuaNav_Public_Release_Report.md) 與 [NOTICE](NOTICE)。
