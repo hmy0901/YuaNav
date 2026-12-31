@@ -5,7 +5,6 @@
 package com.yuanav.headunit
 
 import android.os.SystemClock
-import com.yuanav.backend.GoogleMapsNotificationParser
 import com.yuanav.backend.HeadunitEnvironmentPolicy
 import com.yuanav.backend.OpenHeadunitNavContract
 import com.yuanav.backend.OpenHeadunitSettingsContract
@@ -44,7 +43,13 @@ data class GuidanceSessionToken(
     val startedMonotonicMs: Long,
     val startedWallClockMs: Long,
     val activeProvider: NavigationCoordinator.ActiveProvider,
-    val accepting: Boolean
+    val accepting: Boolean,
+    val routeEpoch: Long = 0L
+)
+
+data class GuidanceIngestionResult(
+    val fused: FusedGuidanceState,
+    val accepted: Boolean
 )
 
 /**
@@ -102,9 +107,6 @@ object HeadunitSessionStateHolder {
 
     @Volatile
     var aaBridgeSessionState: String = "IDLE"
-
-    @Volatile
-    var latestCompanionGuidance: GoogleMapsNotificationParser.ParsedNotificationGuidance? = null
 
     @Volatile
     var lastEnvSnapshot: HeadunitEnvironmentPolicy.EnvironmentSnapshot? = null
@@ -187,7 +189,20 @@ object HeadunitSessionStateHolder {
     fun removePendingLaunchDestination(generation: Long): ResolvedDestination? =
         synchronized(stateLock) { pendingLaunchDestinations.remove(generation) }
 
-    fun captureSessionToken(): GuidanceSessionToken = synchronized(stateLock) { currentSessionToken }
+    fun captureSessionToken(): GuidanceSessionToken = synchronized(stateLock) {
+        currentSessionToken.copy(routeEpoch = fusionEngine.currentRouteEpoch())
+    }
+
+    fun captureRouteEpoch(): Long = synchronized(stateLock) { fusionEngine.currentRouteEpoch() }
+
+    fun isCurrentToken(token: GuidanceSessionToken): Boolean = synchronized(stateLock) {
+        val current = currentSessionToken
+        token.accepting && current.accepting &&
+            token.sessionId == current.sessionId &&
+            token.coordinatorGeneration == current.coordinatorGeneration &&
+            token.telemetryEpoch == current.telemetryEpoch &&
+            token.activeProvider == current.activeProvider
+    }
 
     fun startNewSession(
         generation: Long,
@@ -215,7 +230,6 @@ object HeadunitSessionStateHolder {
             fused = fusionEngine.evaluate()
             latestFusedGuidance = fused
             latestAaTelemetry = null
-            latestCompanionGuidance = null
         }
         LargeFontNavigationOverlayService.pushFusedGuidance(fused)
     }
@@ -249,8 +263,14 @@ object HeadunitSessionStateHolder {
     fun ingestGuidanceObservation(
         observation: GuidanceObservation,
         capturedToken: GuidanceSessionToken? = null
-    ): FusedGuidanceState {
+    ): FusedGuidanceState = ingestGuidanceObservationWithResult(observation, capturedToken).fused
+
+    fun ingestGuidanceObservationWithResult(
+        observation: GuidanceObservation,
+        capturedToken: GuidanceSessionToken? = null
+    ): GuidanceIngestionResult {
         val fused: FusedGuidanceState
+        val accepted: Boolean
         val listener: ((FusedGuidanceState) -> Unit)?
         synchronized(stateLock) {
             if (capturedToken != null) {
@@ -260,16 +280,38 @@ object HeadunitSessionStateHolder {
                     capturedToken.sessionId != cur.sessionId ||
                     capturedToken.telemetryEpoch != cur.telemetryEpoch
                 ) {
-                    return latestFusedGuidance ?: fusionEngine.evaluate()
+                    return GuidanceIngestionResult(
+                        latestFusedGuidance ?: fusionEngine.evaluate(),
+                        accepted = false
+                    )
                 }
             }
             fused = fusionEngine.ingest(observation)
+            accepted = fusionEngine.wasAccepted(observation)
             latestFusedGuidance = fused
             listener = onFusedGuidanceChanged
+            if (accepted && NotificationDiagnosticsStore.isEnabled()) {
+                val etaAvailable = fused.etaText != null || fused.etaEpochMs != null ||
+                    fused.remainingDurationSeconds != null
+                val arrowAvailable = fused.firstManeuver?.let {
+                    it.maneuver != com.yuanav.navigation.ManeuverType.UNKNOWN
+                } == true && !fused.isRerouting
+                NotificationDiagnosticsStore.recordDisplayState(
+                    etaVisible = etaAvailable,
+                    firstArrowVisible = arrowAvailable,
+                    messageCode = when {
+                        fused.isRerouting -> "REROUTING"
+                        fused.firstTurnUnavailable -> "TURN_UNAVAILABLE"
+                        fused.conflictNote != null -> "CONFLICT"
+                        fused.primarySource == null -> "WAITING"
+                        else -> "NONE"
+                    }
+                )
+            }
         }
         LargeFontNavigationOverlayService.pushFusedGuidance(fused)
         listener?.invoke(fused)
-        return fused
+        return GuidanceIngestionResult(fused, accepted)
     }
 
     fun evaluateFreshGuidance(): FusedGuidanceState = synchronized(stateLock) {
@@ -283,7 +325,6 @@ object HeadunitSessionStateHolder {
         val listener: ((FusedGuidanceState) -> Unit)?
         synchronized(stateLock) {
             when (source) {
-                GuidanceSourceKind.GOOGLE_MAPS_NOTIFICATION -> latestCompanionGuidance = null
                 GuidanceSourceKind.ANDROID_AUTO_CHANNEL_10 -> latestAaTelemetry = null
                 else -> {}
             }
@@ -306,7 +347,6 @@ object HeadunitSessionStateHolder {
             fused = fusionEngine.evaluate()
             latestFusedGuidance = fused
             latestAaTelemetry = null
-            latestCompanionGuidance = null
             listener = onFusedGuidanceChanged
         }
         LargeFontNavigationOverlayService.pushFusedGuidance(fused)
@@ -338,7 +378,6 @@ object HeadunitSessionStateHolder {
             fused = fusionEngine.evaluate()
             latestFusedGuidance = fused
             latestAaTelemetry = null
-            latestCompanionGuidance = null
             aaBridgeSessionState = "IDLE"
             userPausedSimulation = false
         }

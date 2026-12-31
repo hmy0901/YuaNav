@@ -14,10 +14,9 @@ import kotlin.math.abs
  *    and retired `routeRevision` tracking so stale cross-session or delayed old-revision events can NEVER leak.
  * 2. Uses monotonic clock (`elapsedRealtime` / injected test clock) for per-source TTL, out-of-order rejection,
  *    and reroute boundary enforcement.
- * 3. Unified route invalidation (`invalidateRouteSequence`) increments local `routeEpoch`, clears all cached
- *    2nd/3rd turns and per-source maneuvers, and prevents pre-reroute accessibility re-reads from resurrecting
- *    old turns after off-route rerouting.
- * 4. When `routeRevision == null` (native Maps notification & accessibility), cross-source borrowing and
+ * 3. Unified route invalidation (`invalidateRouteSequence`) increments local `routeEpoch` and clears cached
+ *    2nd/3rd turns and per-source maneuvers.
+ * 4. When `routeRevision == null` (native Maps notification), cross-source borrowing and
  *    detached cached 2nd/3rd turns are DISABLED; only a single consistent observation's own sequence is used.
  * 5. Simultaneous directional conflict detection covers ALL fresh trusted sources (not only the top two),
  *    and `enrichFirstManeuver()` verifies same-step identity before filling missing fields.
@@ -30,6 +29,8 @@ class NavigationGuidanceFusionEngine(
     companion object {
         const val SIMULTANEOUS_CONFLICT_WINDOW_MS = 3_000L
         const val SOURCE_FUSION_OVERLAP_WINDOW_MS = 10_000L
+        const val RETIRED_REVISION_TTL_MS = 120_000L
+        const val MAX_RETIRED_REVISIONS = 32
         private const val SAME_STEP_DISTANCE_TOLERANCE_METERS = 80
     }
 
@@ -44,12 +45,13 @@ class NavigationGuidanceFusionEngine(
 
     private var routeEpoch: Long = 0L
     private var activeRouteRevision: String? = null
-    private val retiredRevisions = LinkedHashSet<String>()
+    private val retiredRevisions = LinkedHashMap<String, Long>(MAX_RETIRED_REVISIONS, 0.75f, true)
 
     private var reroutingActive: Boolean = false
     private var rerouteBoundaryMonotonicMs: Long = Long.MIN_VALUE
-    private val preRerouteSequenceSignatures = HashSet<String>()
-    private val preReroutePrimarySignatures = HashSet<String>()
+    private var rerouteBoundaryLiveSequence: Long? = null
+    private var rerouteBoundaryNotificationVersion: String? = null
+    private var lastRouteTransitionLiveSequence: Long? = null
 
     private val latestBySource = LinkedHashMap<GuidanceSourceKind, StoredObservation>()
     private val lastObservedMonotonicBySource = HashMap<GuidanceSourceKind, Long>()
@@ -63,7 +65,7 @@ class NavigationGuidanceFusionEngine(
     private var cachedAnchorStepId: String? = null
     private var cachedFollowingTurns: List<UpcomingManeuver> = emptyList()
     private var cachedFollowingObservedMs: Long = 0L
-    private var cachedFollowingTtlMs: Long = GuidanceCapabilityMatrix.ACCESSIBILITY_TTL_MS
+    private var cachedFollowingTtlMs: Long = GuidanceCapabilityMatrix.NOTIFICATION_TTL_MS
 
     @Synchronized
     fun activeSessionId(): String = activeSessionId
@@ -73,6 +75,15 @@ class NavigationGuidanceFusionEngine(
 
     @Synchronized
     fun currentRouteEpoch(): Long = routeEpoch
+
+    @Synchronized
+    fun wasAccepted(observation: GuidanceObservation): Boolean {
+        val stored = latestBySource[observation.source]?.observation ?: return false
+        return sessionAccepting &&
+            observation.sessionId == activeSessionId &&
+            stored.observedMonotonicMs == observation.observedMonotonicMs &&
+            stored.notificationVersion == observation.notificationVersion
+    }
 
     /**
      * Starts a new navigation session, atomically clearing all prior observations, cached turns,
@@ -87,8 +98,9 @@ class NavigationGuidanceFusionEngine(
         retiredRevisions.clear()
         reroutingActive = false
         rerouteBoundaryMonotonicMs = Long.MIN_VALUE
-        preRerouteSequenceSignatures.clear()
-        preReroutePrimarySignatures.clear()
+        rerouteBoundaryLiveSequence = null
+        rerouteBoundaryNotificationVersion = null
+        lastRouteTransitionLiveSequence = null
         latestBySource.clear()
         lastObservedMonotonicBySource.clear()
         hadFreshTrustedInSession = false
@@ -108,8 +120,9 @@ class NavigationGuidanceFusionEngine(
         retiredRevisions.clear()
         reroutingActive = false
         rerouteBoundaryMonotonicMs = Long.MIN_VALUE
-        preRerouteSequenceSignatures.clear()
-        preReroutePrimarySignatures.clear()
+        rerouteBoundaryLiveSequence = null
+        rerouteBoundaryNotificationVersion = null
+        lastRouteTransitionLiveSequence = null
         latestBySource.clear()
         lastObservedMonotonicBySource.clear()
         hadFreshTrustedInSession = false
@@ -127,8 +140,9 @@ class NavigationGuidanceFusionEngine(
         retiredRevisions.clear()
         reroutingActive = false
         rerouteBoundaryMonotonicMs = Long.MIN_VALUE
-        preRerouteSequenceSignatures.clear()
-        preReroutePrimarySignatures.clear()
+        rerouteBoundaryLiveSequence = null
+        rerouteBoundaryNotificationVersion = null
+        lastRouteTransitionLiveSequence = null
         latestBySource.clear()
         hadFreshTrustedInSession = false
         clearCachedFollowingSequence()
@@ -153,18 +167,18 @@ class NavigationGuidanceFusionEngine(
     @Synchronized
     fun invalidateRouteSequence(
         markRerouting: Boolean,
-        boundaryMonotonicMs: Long = nowMonotonicMs()
+        boundaryMonotonicMs: Long = nowMonotonicMs(),
+        boundaryLiveSequence: Long? = null,
+        boundaryNotificationVersion: String? = null
     ) {
         if (markRerouting) {
-            for (stored in latestBySource.values) {
-                val ms = stored.observation.maneuvers
-                if (ms.isNotEmpty()) {
-                    preRerouteSequenceSignatures.add(sequenceSignature(ms))
-                    preReroutePrimarySignatures.add(maneuverSignature(ms.first()))
-                }
-            }
+            activeRouteRevision?.let { retiredRevisions[it] = boundaryMonotonicMs }
+            trimRetiredRevisions()
             reroutingActive = true
             rerouteBoundaryMonotonicMs = maxOf(rerouteBoundaryMonotonicMs, boundaryMonotonicMs)
+            rerouteBoundaryLiveSequence = boundaryLiveSequence
+            rerouteBoundaryNotificationVersion = boundaryNotificationVersion
+            lastRouteTransitionLiveSequence = boundaryLiveSequence
         }
         routeEpoch++
         activeRouteRevision = null
@@ -188,7 +202,12 @@ class NavigationGuidanceFusionEngine(
     @Synchronized
     fun onReroutingDetected(sessionId: String) {
         if (!sessionAccepting || sessionId != activeSessionId) return
-        invalidateRouteSequence(markRerouting = true, boundaryMonotonicMs = nowMonotonicMs())
+        val now = nowMonotonicMs()
+        if (reroutingActive) {
+            rerouteBoundaryMonotonicMs = maxOf(rerouteBoundaryMonotonicMs, now)
+        } else {
+            invalidateRouteSequence(markRerouting = true, boundaryMonotonicMs = now)
+        }
     }
 
     @Synchronized
@@ -199,6 +218,13 @@ class NavigationGuidanceFusionEngine(
         if (!sessionAccepting || observation.sessionId != activeSessionId) {
             return evaluate(evalNow)
         }
+
+        if (observation.isReplayedOnReconnect) return evaluate(evalNow)
+        val age = evalNow - observation.observedMonotonicMs
+        if (age < 0L || age > observation.ttlMs || observation.ttlMs < 0L) {
+            return evaluate(evalNow)
+        }
+        purgeRetiredRevisions(evalNow)
 
         // Reject observations explicitly bound to an older routeEpoch
         if (observation.routeEpoch != null && observation.routeEpoch < routeEpoch) {
@@ -212,7 +238,15 @@ class NavigationGuidanceFusionEngine(
         }
 
         // Reject delayed observations carrying a retired routeRevision (e.g. A -> B -> delayed A)
-        if (observation.routeRevision != null && observation.routeRevision in retiredRevisions) {
+        if (observation.routeRevision != null && retiredRevisions[observation.routeRevision] != null) {
+            return evaluate(evalNow)
+        }
+        val revisionTransition = activeRouteRevision?.let { it != observation.routeRevision } == true
+        if (revisionTransition &&
+            (observation.routeEpoch != routeEpoch ||
+                (lastRouteTransitionLiveSequence != null &&
+                    (observation.liveSequence == null || observation.liveSequence <= lastRouteTransitionLiveSequence!!)))
+        ) {
             return evaluate(evalNow)
         }
 
@@ -241,10 +275,18 @@ class NavigationGuidanceFusionEngine(
             if (isTrustedNativeSource(observation.source)) {
                 hadFreshTrustedInSession = true
             }
-            invalidateRouteSequence(
-                markRerouting = true,
-                boundaryMonotonicMs = observation.observedMonotonicMs
-            )
+            if (reroutingActive) {
+                rerouteBoundaryMonotonicMs = maxOf(rerouteBoundaryMonotonicMs, observation.observedMonotonicMs)
+                rerouteBoundaryLiveSequence = observation.liveSequence
+                rerouteBoundaryNotificationVersion = observation.notificationVersion
+            } else {
+                invalidateRouteSequence(
+                    markRerouting = true,
+                    boundaryMonotonicMs = observation.observedMonotonicMs,
+                    boundaryLiveSequence = observation.liveSequence,
+                    boundaryNotificationVersion = observation.notificationVersion
+                )
+            }
             latestBySource[observation.source] = StoredObservation(
                 observation = observation.copy(
                     maneuvers = emptyList(),
@@ -270,26 +312,25 @@ class NavigationGuidanceFusionEngine(
 
         // Guard against stale events arriving during active rerouting
         if (reroutingActive) {
-            // 1. Reject any observation captured strictly before the reroute boundary
-            if (observation.observedMonotonicMs < rerouteBoundaryMonotonicMs) {
-                return evaluate(evalNow)
-            }
-            // 2. When routeRevision == null, reject exact replays of pre-reroute sequences (e.g. a11y re-reading
-            //    the previous UI frame right after a notification reported rerouting)
-            if (observation.routeRevision == null && sanitizedManeuvers.isNotEmpty()) {
-                val seqSig = sequenceSignature(sanitizedManeuvers)
-                val primSig = maneuverSignature(sanitizedManeuvers.first())
-                val isPreRerouteReplay = seqSig in preRerouteSequenceSignatures ||
-                    (sanitizedManeuvers.size >= 2 && primSig in preReroutePrimarySignatures)
-                if (isPreRerouteReplay) {
-                    return evaluate(evalNow)
-                }
-            }
-            // Verifiable post-reroute update -> exit rerouting cleanly
-            if (sanitizedManeuvers.isNotEmpty() || observation.isExplicitArrival) {
+            val sequenceAfterBoundary = rerouteBoundaryLiveSequence?.let { boundary ->
+                observation.liveSequence != null && observation.liveSequence > boundary
+            } ?: (observation.observedMonotonicMs > rerouteBoundaryMonotonicMs)
+            val afterBoundary = sequenceAfterBoundary &&
+                (observation.observedMonotonicMs > rerouteBoundaryMonotonicMs ||
+                (observation.observedMonotonicMs == rerouteBoundaryMonotonicMs &&
+                    observation.liveSequence != null &&
+                    rerouteBoundaryLiveSequence != null &&
+                    observation.liveSequence > rerouteBoundaryLiveSequence!!))
+            val newNotificationVersion = observation.source != GuidanceSourceKind.GOOGLE_MAPS_NOTIFICATION ||
+                (observation.notificationVersion != null &&
+                    observation.notificationVersion != rerouteBoundaryNotificationVersion)
+            if (!afterBoundary || !newNotificationVersion) return evaluate(evalNow)
+            // A fresh ETA-only update does not establish a new route or clear the reroute state.
+            if (sanitizedManeuvers.firstOrNull()?.let(::isDisplayableFirstStep) == true) {
                 reroutingActive = false
-                preRerouteSequenceSignatures.clear()
-                preReroutePrimarySignatures.clear()
+                rerouteBoundaryLiveSequence = null
+                rerouteBoundaryNotificationVersion = null
+                lastRouteTransitionLiveSequence = observation.liveSequence
             }
         }
 
@@ -297,11 +338,13 @@ class NavigationGuidanceFusionEngine(
         if (observation.routeRevision != null) {
             val prevRev = activeRouteRevision
             if (prevRev != null && observation.routeRevision != prevRev) {
-                retiredRevisions.add(prevRev)
+                retiredRevisions[prevRev] = observation.observedMonotonicMs
+                trimRetiredRevisions()
                 invalidateRouteSequence(
                     markRerouting = false,
                     boundaryMonotonicMs = observation.observedMonotonicMs
                 )
+                lastRouteTransitionLiveSequence = observation.liveSequence
             }
             activeRouteRevision = observation.routeRevision
         }
@@ -367,6 +410,7 @@ class NavigationGuidanceFusionEngine(
 
     @Synchronized
     fun evaluate(nowMs: Long = nowMonotonicMs()): FusedGuidanceState {
+        purgeRetiredRevisions(nowMs)
         var expiredAny = false
         val freshTrusted = mutableListOf<StoredObservation>()
 
@@ -466,14 +510,18 @@ class NavigationGuidanceFusionEngine(
                 maneuvers = emptyList(),
                 currentRoad = selectFreshestField(freshObsList) { it.currentRoad },
                 destinationName = selectFreshestField(freshObsList) { it.destinationName },
-                etaText = null,
-                etaEpochMs = null,
-                remainingDistanceMeters = null,
-                remainingDurationSeconds = null,
+                etaText = selectFreshestField(freshObsList) { it.etaText },
+                etaEpochMs = selectFreshestField(freshObsList) { it.etaEpochMs },
+                remainingDistanceMeters = selectFreshestField(freshObsList) { it.remainingDistanceMeters },
+                remainingDurationSeconds = selectFreshestField(freshObsList) { it.remainingDurationSeconds },
                 conflictNote = null,
                 staleCleared = expiredAny,
                 routeEpoch = routeEpoch,
-                allTrustedExpired = false
+                allTrustedExpired = false,
+                firstTurnUnavailable = selectFreshestField(freshObsList) { it.etaText } != null ||
+                    selectFreshestField(freshObsList) { it.etaEpochMs } != null ||
+                    selectFreshestField(freshObsList) { it.remainingDurationSeconds } != null ||
+                    selectFreshestField(freshObsList) { it.remainingDistanceMeters } != null
             )
         }
 
@@ -560,7 +608,15 @@ class NavigationGuidanceFusionEngine(
             conflictNote = conflictNote,
             staleCleared = expiredAny,
             routeEpoch = routeEpoch,
-            allTrustedExpired = false
+            allTrustedExpired = false,
+            firstTurnUnavailable = resolvedManeuvers.firstOrNull()?.let(::isDisplayableFirstStep) != true &&
+                (selectFreshestField(freshObsList) { it.etaText } != null ||
+                    selectFreshestField(freshObsList) { it.etaEpochMs } != null ||
+                    selectFreshestField(freshObsList) { it.remainingDurationSeconds } != null ||
+                    selectFreshestField(freshObsList) { it.remainingDistanceMeters } != null),
+            firstStepIsTextOnly = resolvedManeuvers.firstOrNull()?.let {
+                it.maneuver == ManeuverType.UNKNOWN && !it.instructionText.isNullOrBlank()
+            } == true
         )
     }
 
@@ -569,7 +625,10 @@ class NavigationGuidanceFusionEngine(
      * NEVER fabricates `GpsStatus.Locked` or `NetworkStatus.ONLINE` when unmeasured.
      */
     fun toNavigationSnapshot(fused: FusedGuidanceState, nowEpochMs: Long = System.currentTimeMillis()): NavigationSnapshot? {
-        if (fused.primarySource == null || (fused.maneuvers.isEmpty() && !fused.isRerouting && !fused.isExplicitArrival)) {
+        if (fused.primarySource == null ||
+            (fused.maneuvers.isEmpty() && fused.etaText == null && fused.etaEpochMs == null &&
+                fused.remainingDurationSeconds == null && !fused.isRerouting && !fused.isExplicitArrival)
+        ) {
             return null
         }
         val first = fused.firstManeuver
@@ -581,7 +640,6 @@ class NavigationGuidanceFusionEngine(
         }
         val providerLabel = when (fused.primarySource) {
             GuidanceSourceKind.GOOGLE_MAPS_NOTIFICATION -> "Google Maps 導航通知"
-            GuidanceSourceKind.GOOGLE_MAPS_ACCESSIBILITY -> "Google Maps 無障礙輔助"
             GuidanceSourceKind.ANDROID_AUTO_CHANNEL_10 -> "AA Channel 10（實驗）"
             else -> "Google Maps 分割輔助"
         }
@@ -784,11 +842,27 @@ class NavigationGuidanceFusionEngine(
 
     private fun isTrustedNativeSource(source: GuidanceSourceKind): Boolean = when (source) {
         GuidanceSourceKind.GOOGLE_MAPS_NOTIFICATION,
-        GuidanceSourceKind.GOOGLE_MAPS_ACCESSIBILITY,
         GuidanceSourceKind.ANDROID_AUTO_CHANNEL_10,
         GuidanceSourceKind.SIMULATION_DEV_ONLY -> true
         GuidanceSourceKind.LOCAL_OCR_EXPERIMENTAL,
         GuidanceSourceKind.OFFICIAL_GOOGLE_NAV_SDK_UNAVAILABLE -> false
+    }
+
+    private fun isDisplayableFirstStep(maneuver: UpcomingManeuver): Boolean =
+        maneuver.maneuver != ManeuverType.UNKNOWN || !maneuver.instructionText.isNullOrBlank()
+
+    private fun purgeRetiredRevisions(nowMs: Long) {
+        val iterator = retiredRevisions.entries.iterator()
+        while (iterator.hasNext()) {
+            if (nowMs - iterator.next().value >= RETIRED_REVISION_TTL_MS) iterator.remove()
+        }
+    }
+
+    private fun trimRetiredRevisions() {
+        while (retiredRevisions.size > MAX_RETIRED_REVISIONS) {
+            val eldest = retiredRevisions.keys.firstOrNull() ?: break
+            retiredRevisions.remove(eldest)
+        }
     }
 
     private fun normalizeRoad(road: String?): String =
@@ -796,9 +870,6 @@ class NavigationGuidanceFusionEngine(
 
     private fun maneuverSignature(m: UpcomingManeuver): String =
         "${m.maneuver.name}|${normalizeRoad(m.roadName)}"
-
-    private fun sequenceSignature(maneuvers: List<UpcomingManeuver>): String =
-        maneuvers.joinToString(">>") { m -> "${m.maneuver.name}|${normalizeRoad(m.roadName)}" }
 
     private fun isSameStepAnchor(
         sigA: String?,

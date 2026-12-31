@@ -9,7 +9,7 @@ import android.os.SystemClock
 import android.view.View
 import android.view.ViewGroup
 import android.widget.TextView
-import com.yuanav.backend.GoogleMapsNotificationParser
+import androidx.test.core.app.ApplicationProvider
 import com.yuanav.navigation.GuidanceCapabilityMatrix
 import com.yuanav.navigation.GuidanceObservation
 import com.yuanav.navigation.GuidanceSourceKind
@@ -45,31 +45,17 @@ class HeadunitGuidanceReliabilityTest {
 
     @Test
     @Config(sdk = [29], qualifiers = "zh-rTW-w512dp-h800dp-port-mdpi")
-    fun sessionTokenIsolationAndPreSessionNotificationGuardPreventCrossSessionLeak() {
+    fun sessionTokenIsolationRejectsStaleTelemetryAfterReset() {
         HeadunitSessionStateHolder.resetToIdle()
         HeadunitSessionStateHolder.startNewSession(10L)
         val tokenA = HeadunitSessionStateHolder.captureSessionToken()
         assertTrue(tokenA.accepting)
         assertEquals("gen-10", tokenA.sessionId)
 
-        // Pre-session notification posted 5s BEFORE session started is flagged as pre-session
-        assertTrue(
-            GoogleMapsNotificationCompanionService.isPreSessionNotification(
-                postTimeMs = tokenA.startedWallClockMs - 5_000L,
-                token = tokenA
-            )
-        )
-        assertFalse(
-            GoogleMapsNotificationCompanionService.isPreSessionNotification(
-                postTimeMs = tokenA.startedWallClockMs + 500L,
-                token = tokenA
-            )
-        )
+        assertTrue(tokenA.routeEpoch >= 0L)
 
-        // clearSessionTelemetry() advances telemetryEpoch and clears latestCompanionGuidance -> late callback with tokenA rejected!
-        HeadunitSessionStateHolder.latestCompanionGuidance = GoogleMapsNotificationParser.parse("前方 200 公尺左轉", "忠孝東路", null)
+        // clearSessionTelemetry() advances telemetryEpoch, so a late callback with tokenA is rejected.
         HeadunitSessionStateHolder.clearSessionTelemetry()
-        assertNull(HeadunitSessionStateHolder.latestCompanionGuidance)
 
         val nowMono = SystemClock.elapsedRealtime()
         val staleObs = GuidanceObservation(
@@ -79,7 +65,7 @@ class HeadunitGuidanceReliabilityTest {
             ttlMs = GuidanceCapabilityMatrix.NOTIFICATION_TTL_MS,
             trustState = GuidanceTrustState.VERIFIED_LIVE,
             maneuvers = listOf(
-                UpcomingManeuver(0, ManeuverType.LEFT, "舊路", null, 200, ManeuverDistanceBasis.FROM_CURRENT_POSITION, source = GuidanceSourceKind.GOOGLE_MAPS_NOTIFICATION, observedMonotonicMs = nowMono)
+                UpcomingManeuver(0, ManeuverType.LEFT, "測試甲路", null, 200, ManeuverDistanceBasis.FROM_CURRENT_POSITION, source = GuidanceSourceKind.GOOGLE_MAPS_NOTIFICATION, observedMonotonicMs = nowMono)
             )
         )
         val afterStaleIngest = HeadunitSessionStateHolder.ingestGuidanceObservation(staleObs, capturedToken = tokenA)
@@ -89,6 +75,42 @@ class HeadunitGuidanceReliabilityTest {
         HeadunitSessionStateHolder.resetToIdle()
         assertFalse(HeadunitSessionStateHolder.captureSessionToken().accepting)
         assertFalse(HeadunitSessionStateHolder.fusionEngine.isSessionAccepting())
+    }
+
+    @Test
+    @Config(sdk = [29])
+    fun notificationDiagnosticsAreOptInBoundedAndClearable() {
+        NotificationDiagnosticsStore.clearAndStop()
+        assertFalse(NotificationDiagnosticsStore.isEnabled())
+        NotificationDiagnosticsStore.recordDisplayState(
+            etaVisible = true,
+            firstArrowVisible = false,
+            messageCode = "TURN_UNAVAILABLE"
+        )
+        assertEquals(0, NotificationDiagnosticsStore.getEventCount())
+
+        NotificationDiagnosticsStore.startCapture()
+        assertTrue(NotificationDiagnosticsStore.isEnabled())
+        NotificationDiagnosticsStore.recordDisplayState(
+            etaVisible = true,
+            firstArrowVisible = false,
+            messageCode = "TURN_UNAVAILABLE"
+        )
+        assertEquals(1, NotificationDiagnosticsStore.getEventCount())
+        val export = NotificationDiagnosticsStore.buildAnonymousExportJson(
+            ApplicationProvider.getApplicationContext()
+        )
+        assertTrue(export.contains("\"schema\":1"))
+        assertFalse(export.contains("測試甲路"))
+        NotificationDiagnosticsStore.clearAndStop()
+        assertFalse(NotificationDiagnosticsStore.isEnabled())
+        assertEquals(0, NotificationDiagnosticsStore.getEventCount())
+
+        NotificationDiagnosticsStore.startCapture(
+            SystemClock.elapsedRealtime() - NotificationDiagnosticsStore.MAX_CAPTURE_DURATION_MS
+        )
+        assertFalse(NotificationDiagnosticsStore.isEnabled())
+        NotificationDiagnosticsStore.clearAndStop()
     }
 
     @Test
@@ -111,8 +133,8 @@ class HeadunitGuidanceReliabilityTest {
             isInMultiWindowMode = false
         )
         val fgCaps = bgCaps.copy(yuaNavInForeground = true, isInMultiWindowMode = true)
-        val destA = NavigationCoordinator.DestinationContext("台北 101", "Taipei 101", 25.03, 121.56)
-        val destB = NavigationCoordinator.DestinationContext("桃園機場", "Taoyuan Airport", 25.08, 121.23)
+        val destA = NavigationCoordinator.DestinationContext("測試目的地甲", "Test Destination", 25.03, 121.56)
+        val destB = NavigationCoordinator.DestinationContext("測試目的地乙", "Test Destination Two", 25.08, 121.23)
 
         // Session A arrives while backgrounded -> generates return notification bound to (genA, eventIdA)
         val sA = coord.onIncomingBleShare(NavigationCoordinator.IncomingShare("sess-a-${System.nanoTime()}", "101", null, "p1"))
@@ -140,12 +162,12 @@ class HeadunitGuidanceReliabilityTest {
                 ttlMs = GuidanceCapabilityMatrix.NOTIFICATION_TTL_MS,
                 trustState = GuidanceTrustState.VERIFIED_LIVE,
                 maneuvers = listOf(
-                    UpcomingManeuver(0, ManeuverType.RIGHT, "航站南路", null, 500, ManeuverDistanceBasis.FROM_CURRENT_POSITION, source = GuidanceSourceKind.GOOGLE_MAPS_NOTIFICATION, observedMonotonicMs = nowMono)
+                    UpcomingManeuver(0, ManeuverType.RIGHT, "測試乙路", null, 500, ManeuverDistanceBasis.FROM_CURRENT_POSITION, source = GuidanceSourceKind.GOOGLE_MAPS_NOTIFICATION, observedMonotonicMs = nowMono)
                 )
             )
         )
         ShadowLooper.idleMainLooper()
-        assertEquals("航站南路", activity.findViewById<TextView>(R.id.tvNextTurnRoad).text.toString())
+        assertEquals("測試乙路", activity.findViewById<TextView>(R.id.tvNextTurnRoad).text.toString())
 
         // User taps STALE Session A return notification -> Session B MUST remain intact!
         val staleReturnIntent = Intent(activity, HeadunitMainActivity::class.java).apply {
@@ -158,7 +180,7 @@ class HeadunitGuidanceReliabilityTest {
 
         assertEquals(HeadunitDisplayMode.COMPANION_SPLIT_OR_ASSIST, HeadunitSessionStateHolder.displayMode)
         assertEquals(NavigationCoordinator.State.NAVIGATING, coord.snapshot().state)
-        assertEquals("航站南路", activity.findViewById<TextView>(R.id.tvNextTurnRoad).text.toString())
+        assertEquals("測試乙路", activity.findViewById<TextView>(R.id.tvNextTurnRoad).text.toString())
 
         controller.pause().stop().destroy()
     }
@@ -180,26 +202,19 @@ class HeadunitGuidanceReliabilityTest {
         )
         root.layout(0, 0, 512, 800)
 
-        // Populate legacy raw companion guidance too, to verify it can NEVER bypass fused/limit rules
-        HeadunitSessionStateHolder.latestCompanionGuidance = GoogleMapsNotificationParser.parse(
-            title = "前方 200 公尺左轉",
-            text = "舊路 · 接著右轉舊二路",
-            subText = "5 分鐘 · 2 公里"
-        )
-
         val nowMono = SystemClock.elapsedRealtime()
         fun pushThreeTurns() {
             HeadunitSessionStateHolder.ingestGuidanceObservation(
                 GuidanceObservation(
                     sessionId = "gen-42",
-                    source = GuidanceSourceKind.GOOGLE_MAPS_ACCESSIBILITY,
+                    source = GuidanceSourceKind.ANDROID_AUTO_CHANNEL_10,
                     observedMonotonicMs = SystemClock.elapsedRealtime(),
-                    ttlMs = GuidanceCapabilityMatrix.ACCESSIBILITY_TTL_MS,
+                    ttlMs = GuidanceCapabilityMatrix.AA_CHANNEL10_TTL_MS,
                     trustState = GuidanceTrustState.VERIFIED_LIVE,
                     maneuvers = listOf(
-                        UpcomingManeuver(0, ManeuverType.LEFT, "忠孝東路", null, 300, ManeuverDistanceBasis.FROM_CURRENT_POSITION, source = GuidanceSourceKind.GOOGLE_MAPS_ACCESSIBILITY, observedMonotonicMs = nowMono),
-                        UpcomingManeuver(1, ManeuverType.RIGHT, "光復南路", null, 450, ManeuverDistanceBasis.FROM_PREVIOUS_TURN, source = GuidanceSourceKind.GOOGLE_MAPS_ACCESSIBILITY, observedMonotonicMs = nowMono),
-                        UpcomingManeuver(2, ManeuverType.SLIGHT_LEFT, "信義路", null, 600, ManeuverDistanceBasis.FROM_PREVIOUS_TURN, source = GuidanceSourceKind.GOOGLE_MAPS_ACCESSIBILITY, observedMonotonicMs = nowMono)
+                        UpcomingManeuver(0, ManeuverType.LEFT, "測試甲路", null, 300, ManeuverDistanceBasis.FROM_CURRENT_POSITION, source = GuidanceSourceKind.ANDROID_AUTO_CHANNEL_10, observedMonotonicMs = nowMono),
+                        UpcomingManeuver(1, ManeuverType.RIGHT, "測試乙路", null, 450, ManeuverDistanceBasis.FROM_PREVIOUS_TURN, source = GuidanceSourceKind.ANDROID_AUTO_CHANNEL_10, observedMonotonicMs = nowMono),
+                        UpcomingManeuver(2, ManeuverType.SLIGHT_LEFT, "測試丙路", null, 600, ManeuverDistanceBasis.FROM_PREVIOUS_TURN, source = GuidanceSourceKind.ANDROID_AUTO_CHANNEL_10, observedMonotonicMs = nowMono)
                     )
                 )
             )
@@ -227,7 +242,7 @@ class HeadunitGuidanceReliabilityTest {
         assertEquals(View.VISIBLE, activity.findViewById<View>(R.id.cardFollowingTurn).visibility)
         assertEquals(View.VISIBLE, activity.findViewById<View>(R.id.cardThirdTurn).visibility)
 
-        // Clear fused engine -> MUST show waiting card and NEVER fall back to legacy latestCompanionGuidance!
+        // Clear fused engine -> MUST show the waiting card with no stale maneuvers.
         HeadunitSessionStateHolder.clearSessionTelemetry()
         ShadowLooper.idleMainLooper()
         assertEquals(View.VISIBLE, activity.findViewById<View>(R.id.cardTelemetryWaiting).visibility)
@@ -257,7 +272,7 @@ class HeadunitGuidanceReliabilityTest {
             multiWindowSupported = true,
             isInMultiWindowMode = true
         )
-        val dest = NavigationCoordinator.DestinationContext("台北 101", "Taipei 101", 25.03, 121.56)
+        val dest = NavigationCoordinator.DestinationContext("測試目的地甲", "Test Destination", 25.03, 121.56)
 
         val s = coord.onIncomingBleShare(NavigationCoordinator.IncomingShare("recreate-${System.nanoTime()}", "101", null, "p1"))
         val gen = (s.single() as NavigationCoordinator.Action.StartResolve).generation
