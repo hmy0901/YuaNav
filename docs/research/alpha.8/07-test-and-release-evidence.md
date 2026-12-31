@@ -42,4 +42,8 @@ JAVA_HOME=/data/tools/jdk17 ANDROID_HOME=/data/tools/android-sdk \
 - **API 29 / Android 17 模擬器**：本輪受限於本機無 KVM ACL 與可用 RAM（~3.2 GiB），未重開 TCG 模擬器（避免重演 `alpha.7` 2048MB `system_server` OOM 重啟）；`alpha.8` 模擬器原地升級與截圖誠實標記 **`NOT TESTED`**。
 - **Robolectric 多解析度驗證（PASS）**：已實測 `320×480`、`448×720`、`512×800`、`800×480`、`1024×600`、`1280×720`、`1920×720`、`1920×1080` × `100/150/200%` 字級、日夜色票、繁中/簡中/英文、`firstTurnUnavailable` ETA-only、`firstStepIsTextOnly`、≥48dp 觸控目標與 `UNKNOWN` 無假箭頭。
 - **使用者實體裝置與道路驗收**：V01–V13 與 HU01–HU03 維持空白 **`NOT TESTED`**。
-- **公開 GitHub Prerelease 匿名下載驗證**：待發布後於本章補齊 `env -i curl` 驗證結果（見 `PROGRESS.md` 與 `YuaNav_alpha.8_Handoff.md`）。
+- **公開 GitHub Prerelease 匿名下載驗證（PASS）**：
+  - Release commit：`31ed22fe9d5200dbd08d8cb4a191a0693cf32b02`｜Tag：`v0.1.0-alpha.8`
+  - URL：`https://github.com/hmy0901/YuaNav/releases/tag/v0.1.0-alpha.8`（`prerelease=true`, `draft=false`）
+  - `env -i curl`（`x-ratelimit-limit: 60`）：Repo API `HTTP 200`、Release API `HTTP 200`、3 資產下載皆 `HTTP 200`、`BYTE_IDENTICAL=YES`、`sha256sum -c` 通過、雙 APK V2 憑證 SHA-256 `e6d586e10a6dae95638c57bddbcb3a61b53b310dec77da238d9bace30128e9bd`。
+  - 註：匿名 API/下載驗證不等同實機 App 內 OTA。

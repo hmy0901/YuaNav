@@ -51,7 +51,7 @@
 | **T08** | **BLOCKED（程式化控序／比例／獨立路名） / PARTIAL（App Pair 指引）** | 詳 [06-split-and-readability.md](docs/research/alpha.8/06-split-and-readability.md)。 |
 | **T09** | **PASS（回歸測試 99/99） / NOT TESTED（實機混版／OTA）** | 保留 BLE Wire v2、名稱同步、匿名更新器與 `mobile` `alpha.7` UI；`User-Agent` 對齊 `0.1.0-alpha.8`。 |
 | **Safety** | **PASS** | 雙 APK 憑證 V2 指紋一致、ZIP 條目 `bad=[]`、`PRIVATE_STREET_HITS=0`、零真實秘密。 |
-| **Release** | **發布中／待匿名核驗** | 實際公開 Release 與 `env -i curl` 核驗結果寫入 `PROGRESS.md`。 |
+| **Release** | **PASS（已公開發布＋匿名核驗）** | `31ed22f` / `v0.1.0-alpha.8` → `https://github.com/hmy0901/YuaNav/releases/tag/v0.1.0-alpha.8`（`env -i curl` 3/3 資產 `HTTP 200`、`BYTE_IDENTICAL=YES`、`sha256sum -c` PASS）。 |
 
 ---
 

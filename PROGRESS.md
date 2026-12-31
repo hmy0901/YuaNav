@@ -157,3 +157,9 @@
   - 14 處功能性版本號與 `User-Agent` 對齊 `0.1.0-alpha.8`（`versionCode=8`）。
   - `./gradlew test :headunit:lintVitalRelease :mobile:lintVitalRelease :headunit:assembleRelease :mobile:assembleRelease --no-daemon` → **`BUILD SUCCESSFUL`（`99 / 99` PASS，25 套件，0 失敗）**。
   - 正式簽章產物：`dist/v0.1.0-alpha.8/`（V2 SHA-256 `E6:D5:86:...`、`minSdk=29`、`targetSdk=37`、零 `AccessibilityService`、零 `mediaProjection`、ZIP `bad=[]`、`PRIVATE_STREET_HITS=0`）。
+- **公開 GitHub Prerelease 發布與嚴格匿名驗證（完成）**：
+  - Release commit：`31ed22fe9d5200dbd08d8cb4a191a0693cf32b02`（`31ed22f`），annotated tag `v0.1.0-alpha.8` 已推送至 `origin/main`。
+  - Public GitHub Prerelease：`https://github.com/hmy0901/YuaNav/releases/tag/v0.1.0-alpha.8`（`prerelease: true`, `draft: false`, 3 資產）。
+  - 嚴格匿名 `env -i curl`（零 PAT/Cookie/Authorization Header，`x-ratelimit-limit: 60`）：Repo API `HTTP 200`、Release API `HTTP 200`、3 資產下載皆 `HTTP 200` 且 **`BYTE_IDENTICAL=YES`**、`sha256sum -c` 通過、雙 APK V2 憑證 `e6d586e1...e9bd` 一致。
+  - **誠實邊界**：匿名下載驗證不等同 App 內實機 OTA；`V01–V13` / `HU01–HU03` 仍待實體裝置與道路驗收。
+  - 已乾淨歸檔移除本輪兩個已合併 worktree（`alpha8/core-no-a11y`、`alpha8/headunit-ui`，無 `--force`）。
