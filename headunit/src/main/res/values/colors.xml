@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="hu_bg">#ECE9E1</color>
+    <color name="hu_surface">#E2DED4</color>
+    <color name="hu_line">#C8C2B6</color>
+    <color name="hu_text">#182024</color>
+    <color name="hu_secondary">#556164</color>
+    <color name="hu_accent">#1E5B58</color>
+    <color name="hu_warning">#7A4E0E</color>
+    <color name="hu_action">#1E5B58</color>
+    <color name="hu_on_action">#F6F4EE</color>
+    <color name="hu_feedback">#261E5B58</color>
+</resources>
