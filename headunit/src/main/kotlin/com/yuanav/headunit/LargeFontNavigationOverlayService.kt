@@ -11,6 +11,7 @@ import android.app.Service
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.res.Configuration
 import android.content.pm.ServiceInfo
 import android.graphics.PixelFormat
 import android.hardware.display.DisplayManager
@@ -32,31 +33,21 @@ import android.view.WindowManager
 import android.widget.TextView
 import android.widget.Toast
 import androidx.core.app.NotificationCompat
+import androidx.core.view.isVisible
 import com.yuanav.backend.GoogleMapsNotificationParser
 import com.yuanav.backend.OpenHeadunitNavContract
 import com.yuanav.navigation.FusedGuidanceState
 import com.yuanav.navigation.GuidanceSourceKind
 import com.yuanav.navigation.ManeuverDistanceBasis
 import com.yuanav.navigation.ManeuverType
-import com.yuanav.ui.FollowTurnDisplayLimit
+import com.yuanav.navigation.NavigationCoordinator
+import com.yuanav.ui.AppThemeOption
 import com.yuanav.ui.YuaNavAppearanceStore
 import java.text.SimpleDateFormat
-import java.util.Date
 import java.util.Locale
 import kotlin.math.abs
 
-/**
- * Backup Optional Large-Font Companion Overlay Service (user-consented SYSTEM_ALERT_WINDOW).
- * NOT a substitute for native Google Maps split-screen; retained as a reliable backup when a device
- * does not support multi-window or when Google Maps runs fullscreen.
- *
- * v0.1.0-alpha.7 upgrades:
- * - Renders STRICTLY from authoritative [FusedGuidanceState] (ZERO legacy raw snapshot fallbacks that
- *   could bypass reroute clearing, conflict suppression, or turn-limit settings).
- * - Respects [FollowTurnDisplayLimit] (hides 2nd turn when limit is ONE).
- * - Avoids duplicating AA broadcast ingestion when `HeadunitMainActivity` already owns the AA receiver.
- * - Tags user-tapped return button with manual-user flag & active session generation.
- */
+/** Floating native guidance for fullscreen Maps and other layouts. */
 class LargeFontNavigationOverlayService : Service() {
     companion object {
         private const val TAG = "YuaNavOverlay"
@@ -87,6 +78,8 @@ class LargeFontNavigationOverlayService : Service() {
         }
     }
 
+    private var overlayTheme: AppThemeOption? = null
+    private var lastDiagnosticDisplay: Triple<Boolean, Boolean, String>? = null
     private var windowManager: WindowManager? = null
     private var overlayView: View? = null
     private var overlayParams: WindowManager.LayoutParams? = null
@@ -103,6 +96,7 @@ class LargeFontNavigationOverlayService : Service() {
                 stopSelf()
                 return
             }
+            if (overlayTheme != appearanceStore.theme) recreateVisualOverlay()
             val evaluated = HeadunitSessionStateHolder.evaluateFreshGuidance()
             renderFusedGuidanceNow(evaluated)
             mainHandler.postDelayed(this, WATCHDOG_INTERVAL_MS)
@@ -113,6 +107,7 @@ class LargeFontNavigationOverlayService : Service() {
         super.onCreate()
         instance = this
         appearanceStore = YuaNavAppearanceStore(this)
+        appearanceStore.runAlpha6UpgradeMigrationIfNeeded()
         ensureOverlayForeground()
         // Register passive AA listener ONLY if user selected experimental AA mode AND MainActivity doesn't own it
         if (!HeadunitSessionStateHolder.isAaReceiverOwnedByMainActivity &&
@@ -226,11 +221,35 @@ class LargeFontNavigationOverlayService : Service() {
             this
         }
         val localized = appearanceStore.localizedContext(base)
-        return ContextThemeWrapper(localized, R.style.Theme_YuaNav_Headunit)
+        return ContextThemeWrapper(localized, R.style.Theme_YuaNav_Headunit).apply {
+            val nightMode = when (appearanceStore.theme) {
+                AppThemeOption.FOLLOW_SYSTEM -> null
+                AppThemeOption.LIGHT -> Configuration.UI_MODE_NIGHT_NO
+                AppThemeOption.DARK -> Configuration.UI_MODE_NIGHT_YES
+            }
+            if (nightMode != null) {
+                val config = Configuration(localized.resources.configuration)
+                config.uiMode = (config.uiMode and Configuration.UI_MODE_NIGHT_MASK.inv()) or nightMode
+                applyOverrideConfiguration(config)
+            }
+        }
     }
 
     private fun dpToPx(dp: Float): Int =
         TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, dp, resources.displayMetrics).toInt()
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        recreateVisualOverlay()
+        renderFusedGuidanceNow(HeadunitSessionStateHolder.evaluateFreshGuidance())
+    }
+
+    private fun recreateVisualOverlay() {
+        if (overlayView != null && Settings.canDrawOverlays(this)) {
+            removeOverlay()
+            showOverlayIfNeeded()
+        }
+    }
 
     private fun showOverlayIfNeeded() {
         if (overlayView != null) return
@@ -263,7 +282,13 @@ class LargeFontNavigationOverlayService : Service() {
             }
         }
 
-        val maxCardWidthPx = minOf(dpToPx(340f), (resources.displayMetrics.widthPixels * 0.42f).toInt().coerceAtLeast(dpToPx(240f)))
+        val availableWidth = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            wm.currentWindowMetrics.bounds.width()
+        } else {
+            themedCtx.resources.displayMetrics.widthPixels
+        }
+        val maxCardWidthPx = (availableWidth * 0.42f).toInt().coerceIn(dpToPx(240f), dpToPx(420f))
+            .coerceAtMost((availableWidth - dpToPx(24f)).coerceAtLeast(dpToPx(48f)))
         val params = WindowManager.LayoutParams(
             maxCardWidthPx,
             WindowManager.LayoutParams.WRAP_CONTENT,
@@ -281,6 +306,7 @@ class LargeFontNavigationOverlayService : Service() {
         try {
             wm.addView(view, params)
             overlayView = view
+            overlayTheme = appearanceStore.theme
             overlayParams = params
             HeadunitSessionStateHolder.overlayActive = true
             HeadunitSessionStateHolder.lastOverlayError = null
@@ -330,85 +356,89 @@ class LargeFontNavigationOverlayService : Service() {
 
     private fun renderFusedGuidanceNow(fused: FusedGuidanceState?) {
         val root = overlayView ?: return
-        val lctx = appearanceStore.localizedContext(this)
-        val scale = appearanceStore.headunitPanelFontScale.multiplier.coerceAtMost(1.75f)
-        val turnLimit = appearanceStore.followTurnDisplayLimit
+        val context = root.context
+        val scale = appearanceStore.headunitPanelFontScale.multiplier
+        val display = fused.toGuidanceDisplay(
+            etaFormatter, HeadunitSessionStateHolder.coordinator.snapshot().state == NavigationCoordinator.State.ARRIVED
+        )
+        val badge = root.findViewById<TextView>(R.id.tvOverlayModeBadge)
+        val arrow = root.findViewById<ManeuverArrowView>(R.id.ivOverlayArrow)
+        val direction = root.findViewById<TextView>(R.id.tvOverlayDirection)
+        val distance = root.findViewById<HeadunitFittingTextView>(R.id.tvOverlayDistance)
+        val road = root.findViewById<HeadunitFittingTextView>(R.id.tvOverlayRoad)
+        val next = root.findViewById<TextView>(R.id.tvOverlayNextStep)
+        val eta = root.findViewById<TextView>(R.id.tvOverlayEta)
+        val meta = root.findViewById<TextView>(R.id.tvOverlayMeta)
 
-        val tvBadge = root.findViewById<TextView>(R.id.tvOverlayModeBadge)
-        val ivArrow = root.findViewById<ManeuverArrowView?>(R.id.ivOverlayArrow)
-        val tvDistance = root.findViewById<TextView>(R.id.tvOverlayDistance)
-        val tvRoad = root.findViewById<TextView>(R.id.tvOverlayRoad)
-        val tvNextStep = root.findViewById<TextView?>(R.id.tvOverlayNextStep)
-        val tvMeta = root.findViewById<TextView>(R.id.tvOverlayMeta)
-
-        tvDistance.setTextSize(TypedValue.COMPLEX_UNIT_SP, 22f * scale)
-        tvRoad.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f * scale)
-        tvMeta.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f * scale.coerceAtMost(1.35f))
-
-        // Strictly read authoritative FusedGuidanceState (NO legacy raw snapshot fallback!)
-        if (fused != null && (fused.isRerouting || (fused.primarySource != null && fused.firstManeuver != null))) {
-            tvBadge.text = when (fused.primarySource) {
-                GuidanceSourceKind.GOOGLE_MAPS_NOTIFICATION -> lctx.getString(R.string.telemetry_source_notif)
-                GuidanceSourceKind.GOOGLE_MAPS_ACCESSIBILITY -> lctx.getString(R.string.telemetry_source_a11y)
-                GuidanceSourceKind.ANDROID_AUTO_CHANNEL_10 -> lctx.getString(R.string.telemetry_source_aa)
-                else -> lctx.getString(R.string.mode_companion_short)
-            }
-            if (fused.isRerouting) {
-                ivArrow?.maneuver = ManeuverType.UNKNOWN
-                tvDistance.text = lctx.getString(R.string.state_rerouting_short)
-                tvRoad.text = lctx.getString(R.string.state_rerouting_body)
-                tvNextStep?.visibility = View.GONE
-                tvMeta.text = lctx.getString(R.string.companion_waiting_meta)
-                return
-            }
-            val first = fused.firstManeuver
-            if (first != null) {
-                ivArrow?.maneuver = first.maneuver
-                tvDistance.text = first.distanceMeters?.let { formatMeters(it, lctx) }
-                    ?: lctx.getString(R.string.value_unknown)
-                tvRoad.text = first.roadName ?: first.instructionText ?: lctx.getString(R.string.value_unknown)
-
-                val second = fused.secondManeuver
-                if (turnLimit != FollowTurnDisplayLimit.ONE &&
-                    second != null &&
-                    (!second.roadName.isNullOrBlank() || second.maneuver != ManeuverType.UNKNOWN)
-                ) {
-                    tvNextStep?.visibility = View.VISIBLE
-                    val distPart = second.distanceMeters?.let { m ->
-                        val basis = if (second.distanceBasis == ManeuverDistanceBasis.FROM_PREVIOUS_TURN) {
-                            lctx.getString(R.string.basis_from_next_turn)
-                        } else ""
-                        "$basis ${formatMeters(m, lctx)}".trim()
-                    }
-                    tvNextStep?.text = listOfNotNull(
-                        lctx.getString(R.string.label_then_prefix),
-                        distPart,
-                        second.roadName ?: second.instructionText
-                    ).joinToString(" ")
-                } else {
-                    tvNextStep?.visibility = View.GONE
-                }
-
-                val etaDisplay = fused.etaText?.value
-                    ?: fused.etaEpochMs?.value?.let { etaFormatter.format(Date(it)) }
-                val metaParts = listOfNotNull(
-                    etaDisplay?.let { "ETA $it" },
-                    fused.remainingDistanceMeters?.value?.let { formatMeters(it, lctx) },
-                    fused.remainingDurationSeconds?.value?.let { "${(it / 60).coerceAtLeast(1)} ${lctx.getString(R.string.unit_min)}" },
-                    fused.currentRoad?.value
-                )
-                tvMeta.text = metaParts.joinToString(" · ").ifBlank { lctx.getString(R.string.companion_waiting_meta) }
-                return
-            }
+        val source = when (fused?.primarySource) {
+            GuidanceSourceKind.GOOGLE_MAPS_NOTIFICATION -> R.string.telemetry_source_notif
+            GuidanceSourceKind.ANDROID_AUTO_CHANNEL_10 -> R.string.telemetry_source_aa
+            else -> null
         }
+        val largeText = scale * context.resources.configuration.fontScale >= 1.5f
+        badge.text = source?.let(context::getString)
+        badge.isVisible = display.first != null && !largeText && source != null
 
-        // Waiting / Cleared / Conflicted without verified turn
-        tvBadge.text = lctx.getString(R.string.mode_companion_short)
-        ivArrow?.maneuver = ManeuverType.UNKNOWN
-        tvDistance.text = lctx.getString(R.string.value_unknown)
-        tvRoad.text = lctx.getString(R.string.companion_waiting_short)
-        tvNextStep?.visibility = View.GONE
-        tvMeta.text = lctx.getString(R.string.companion_stale_note)
+        arrow.maneuver = display.maneuver ?: ManeuverType.UNKNOWN
+        arrow.isVisible = display.maneuver != null
+        direction.text = display.maneuver?.displayDirection(context, display.first?.roundaboutExitNumber)
+        direction.isVisible = !direction.text.isNullOrBlank()
+        distance.setPreferredSizeSp(26f * scale)
+        distance.text = display.distanceMeters?.let { formatMeters(it, context) }
+        distance.isVisible = !distance.text.isNullOrBlank()
+        road.text = display.message?.let(context::getString) ?: display.road
+            ?: if (display.waiting) context.getString(R.string.companion_waiting_short) else null
+        road.isVisible = !road.text.isNullOrBlank()
+        road.maxLines = if (display.road == null) Int.MAX_VALUE else 2
+        road.setPreferredSizeSp(17f * scale)
+
+        val second = fused?.secondManeuver?.takeIf {
+            display.first != null && !largeText && appearanceStore.followTurnDisplayLimit.maxManeuvers >= 2 &&
+                it.isDisplayable()
+        }
+        next.text = second?.let { step ->
+            val distanceLabel = step.distanceMeters?.let { meters ->
+                val basis = when (step.distanceBasis) {
+                    ManeuverDistanceBasis.FROM_PREVIOUS_TURN -> R.string.basis_from_next_turn
+                    ManeuverDistanceBasis.FROM_CURRENT_POSITION -> R.string.basis_from_vehicle
+                    ManeuverDistanceBasis.UNKNOWN -> null
+                }
+                basis?.let { "${context.getString(it)} ${formatMeters(meters, context)}" }
+            }
+            listOfNotNull(
+                context.getString(R.string.label_then_prefix),
+                step.maneuver.displayDirection(context, step.roundaboutExitNumber),
+                step.displayRoad(), distanceLabel
+            ).joinToString(" · ")
+        }
+        next.isVisible = second != null
+        eta.text = display.eta?.let { context.getString(R.string.guidance_eta_value, it) }
+        eta.isVisible = display.eta != null
+        eta.setTextSize(TypedValue.COMPLEX_UNIT_SP, 23f * scale)
+        meta.text = listOfNotNull(
+            display.remainingSeconds?.let { "${(it / 60).coerceAtLeast(1)} ${context.getString(R.string.unit_min)}" },
+            display.remainingMeters?.let { formatMeters(it, context) }
+        ).joinToString(" · ")
+        meta.isVisible = !meta.text.isNullOrBlank()
+        meta.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f * scale)
+
+        if (NotificationDiagnosticsStore.isEnabled() &&
+            HeadunitSessionStateHolder.displayMode == HeadunitDisplayMode.COMPANION_SPLIT_OR_ASSIST
+        ) {
+            val diagnostic = Triple(eta.isVisible, arrow.isVisible && arrow.maneuver != ManeuverType.ARRIVE, display.messageCode)
+            if (lastDiagnosticDisplay != diagnostic) {
+                lastDiagnosticDisplay = diagnostic
+                root.post {
+                    if (overlayView === root && root.isShown && lastDiagnosticDisplay == diagnostic) {
+                        NotificationDiagnosticsStore.recordDisplayState(
+                            diagnostic.first && eta.isShown, diagnostic.second && arrow.isShown, diagnostic.third
+                        )
+                    }
+                }
+            }
+        } else {
+            lastDiagnosticDisplay = null
+        }
     }
 
     private fun formatMeters(m: Int, lctx: Context): String = when {
@@ -419,6 +449,7 @@ class LargeFontNavigationOverlayService : Service() {
     private fun removeOverlay() {
         val v = overlayView ?: return
         overlayView = null
+        lastDiagnosticDisplay = null
         overlayParams = null
         try {
             windowManager?.removeViewImmediate(v)

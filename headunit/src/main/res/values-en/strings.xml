@@ -28,12 +28,12 @@
     <string name="pill_bt_off">Bluetooth Off</string>
     <string name="pill_bt_recovering">Recovering BT…</string>
     <string name="pill_ble_ready">BLE v2 Ready</string>
-    <string name="pill_ble_connected">Verified Session</string>
+    <string name="pill_ble_connected">BLE connected</string>
     <string name="pill_perm_needed">BT Permission Needed</string>
     <string name="pill_ble_error">BLE Issue (LAN)</string>
 
-    <string name="idle_hero_title">Ready for Destination</string>
-    <string name="idle_hero_desc">Share a Google Maps link from your phone; this headunit navigates independently with its own GPS and network.</string>
+    <string name="idle_hero_title">Waiting for phone share</string>
+    <string name="idle_hero_desc">Share a Google Maps destination from your phone to open it in your default navigation mode.</string>
     <string name="idle_last_dest_fmt">Recent Destination: %1$s</string>
     <string name="btn_idle_aa_self_mode">Launch Local AA Car Nav (Self-Mode)</string>
     <string name="btn_idle_split_maps">Split-Screen Google Maps</string>
@@ -43,7 +43,6 @@
     <string name="btn_open_sim_dev">Sim PoC</string>
     <string name="idle_connection_title">Link &amp; Pairing</string>
     <string name="idle_paired_count_fmt">%1$d permanently paired phone(s)</string>
-    <string name="idle_identity_fmt">Wire v2 ID: %1$s…</string>
     <string name="idle_env_title">Car Navigation Environment</string>
     <string name="env_gms_ok_fmt">GMS / Maps: %1$s</string>
     <string name="env_gms_missing">GMS / Maps: Not installed</string>
@@ -236,10 +235,6 @@
     <string name="updater_blocked_title">Update Blocked by Integrity Check</string>
 
     <!-- v0.1.0-alpha.6 Maps-First Split-Screen, Multi-Turn Panel & Data Sources -->
-    <string name="a11y_service_label">YuaNav Maps Guidance Reader (Optional, Read-Only)</string>
-    <string name="a11y_service_description">Only after explicit user opt-in, passively reads turn cues and route steps displayed inside Google Maps navigation windows. Never clicks, scrolls, changes routes, or uploads data.</string>
-    <string name="telemetry_source_a11y">Google Maps Passive Accessibility</string>
-    <string name="telemetry_source_fused_maps">Google Maps Fused (Notif + Assist)</string>
     <string name="state_rerouting_short">Rerouting…</string>
     <string name="state_rerouting_body">Cleared old upcoming turns; waiting for Google Maps new route</string>
     <string name="label_then_prefix">Then</string>
@@ -250,9 +245,7 @@
     <string name="btn_migration_dismiss">Got It</string>
     <string name="btn_migration_switch_aa">Switch Back to AA</string>
     <string name="env_notif_access_ok">Nav Notification Access: Granted (Primary)</string>
-    <string name="env_notif_access_missing">Nav Notification Access: Not granted (Tap to enable)</string>
-    <string name="env_a11y_ok">Passive Accessibility: Enabled (Read-Only)</string>
-    <string name="env_a11y_off">Passive Accessibility: Off (Optional)</string>
+    <string name="env_notif_access_missing">Navigation notification access is off</string>
     <string name="btn_idle_maps_split_primary">Launch Google Maps Split Navigation</string>
     <string name="btn_panel_split_maps">Split Maps</string>
     <string name="btn_panel_overlay">Overlay</string>
@@ -266,11 +259,6 @@
     <string name="maps_pres_fullscreen">Fullscreen Native Maps + Backup Overlay Card</string>
     <string name="settings_group_data_sources">Live Guidance Sources &amp; Road Readability</string>
     <string name="pref_notif_access_source">Navigation Notification Access (Primary · Maps Only)</string>
-    <string name="pref_a11y_source">Google Maps Passive Accessibility (Optional · Default OFF)</string>
-    <string name="pref_a11y_source_desc">Passively reads "Then" next turns, current road, or user-opened step lists inside Google Maps only. Never interacts with UI.</string>
-    <string name="a11y_consent_title">Prominent Disclosure: Optional Passive Accessibility</string>
-    <string name="a11y_consent_body">Purpose: During native Google Maps navigation, passively reads visible secondary ("Then") turn cues, current road badge, or route steps if you open them while parked.\n\nScope &amp; Guarantees:\n• Strictly limited to com.google.android.apps.maps windows\n• Passive read-only: NEVER clicks, scrolls, steals focus, or edits routes\n• Zero upload or persistent storage of trip/location data\n• Declares isAccessibilityTool=false (sideload/personal use optional add-on); revoke anytime to fall back to notifications.\n\nConsent and open Android Accessibility Settings?</string>
-    <string name="btn_a11y_consent_agree">Consent &amp; Open Settings</string>
     <string name="pref_multi_maneuvers">Right Panel Turn Limit (Auto / 1 / 2 / 3)</string>
     <string name="turn_limit_auto">Auto (Dynamically 1–3 by space &amp; live data)</string>
     <string name="turn_limit_1">Up to 1 Turn (Next turn only)</string>
@@ -283,23 +271,69 @@
     <string name="pref_ocr_experimental">Local Offline OCR Research (Default OFF)</string>
     <string name="pref_ocr_experimental_status">Disabled by default (Android 14–17 MediaProjection requires per-session consent)</string>
     <string name="ocr_disclosure_title">Local Offline OCR Research &amp; Platform Limits</string>
-    <string name="ocr_disclosure_body">Android 14–17 enforces single-use per-session consent for MediaProjection and honors FLAG_SECURE, making OCR unsuitable as a hands-free primary workflow.\n\nOCR never overrides trusted native sources or redraws Google Maps. Kept OFF by default in favor of zero-typo Notification + optional Passive Accessibility.</string>
+    <string name="ocr_disclosure_body">Android screen capture requires consent for each session and cannot read protected content. OCR is experimental and off by default. Native Maps guidance primarily uses navigation notifications.</string>
     <string name="pref_map_readability_guide">Google Maps Road-Label Readability Guide</string>
     <string name="map_readability_title">Native Google Maps Road-Label Scaling Limits</string>
-    <string name="map_readability_body" formatted="false">Honest Disclosure: Google Maps offers no public API for third-party apps to independently scale map road names (BLOCKED by platform), and YuaNav never alters system DPI automatically.\n\nPractical Options:\n1. YuaNav right panel scales turn arrows, distances, and road names up to 100% / 125% / 150% / 200%.\n2. Optionally raise Android Settings → Display → Display Size &amp; Text (affects all apps).\n3. Drag the system split divider so Google Maps occupies 60%–70% width at closer map zoom.\n\nHow to Revert:\n• Return to Settings → Display → Display Size &amp; Text, move Display Size back to Default (usually middle), and apply.</string>
+    <string name="map_readability_body">Google Maps draws its own road labels. The YuaNav font setting enlarges your YuaNav guidance panel.\n\nWhile parked, adjust Android Display size if Maps labels are too small. This affects other apps as well. You can also widen the Maps pane or zoom in. Restore your previous Android Display size to undo the change.</string>
     <string name="btn_open_display_settings">Open System Display Settings</string>
     <string name="settings_group_experimental_aa">Advanced / Experimental (Android Auto Bridge &amp; Web Preview)</string>
     <string name="btn_toggle_experimental_aa">Expand / Collapse Experimental AA &amp; Open Headunit Settings</string>
     <string name="experimental_aa_note">Disabled by default: Native Google Maps primary path NEVER starts AA, Open Headunit, or requires Headunit Server. Retained strictly for optional advanced testing.</string>
-    <string name="btn_enable_a11y_assist">Accessibility (Optional)</string>
     <string name="btn_map_readability">Road-Label Guide</string>
     <string name="stage_maps_primary_badge">Primary · Original Google Maps Split-Screen (No AA / No OHU)</string>
     <string name="msg_split_degraded_fullscreen">Launched Original Google Maps fullscreen (multi-window unavailable; backup overlay recommended)</string>
-    <string name="msg_maps_split_side_hint">Tip: YuaNav is currently on the left pane. Drag the system split divider to swap Google Maps Left / YuaNav Right.</string>
+    <string name="msg_maps_split_side_hint">Use the system divider to swap Maps and YuaNav while parked.</string>
     <string name="pref_display_name_title">YuaNav Bluetooth Display Name</string>
     <string name="pref_display_name_hint">e.g. My Car, Tab S9 (max 24 chars)</string>
     <string name="pref_display_name_desc">Changes only YuaNav\'s app-layer display name (NOT the OS Bluetooth device name). No re-pairing required; syncs live or on next reconnect.</string>
     <string name="btn_display_name_reset">Reset Default</string>
     <string name="msg_display_name_saved">YuaNav display name saved (no re-pairing required)</string>
     <string name="msg_display_name_invalid">Invalid name (max 24 graphemes, UTF-8 ≤ 96 bytes, no control chars or line breaks)</string>
+    <string name="guidance_turn_unavailable">Turn guidance unavailable</string>
+    <string name="guidance_segment_distance_legend">* Segment distance (not a live countdown)</string>
+    <string name="guidance_step_with_direction">%1$s · %2$s</string>
+    <string name="guidance_eta_value">ETA %1$s</string>
+    <string name="guidance_arrived">Arrived</string>
+    <string name="guidance_straight">Continue straight</string>
+    <string name="guidance_left">Turn left</string>
+    <string name="guidance_right">Turn right</string>
+    <string name="guidance_slight_left">Keep left</string>
+    <string name="guidance_slight_right">Keep right</string>
+    <string name="guidance_sharp_left">Sharp left</string>
+    <string name="guidance_sharp_right">Sharp right</string>
+    <string name="guidance_u_turn_left">Left U-turn</string>
+    <string name="guidance_u_turn_right">Right U-turn</string>
+    <string name="guidance_ramp_left">Left ramp</string>
+    <string name="guidance_ramp_right">Right ramp</string>
+    <string name="guidance_merge">Merge</string>
+    <string name="guidance_roundabout">Enter roundabout</string>
+    <string name="guidance_roundabout_exit">Exit %1$d</string>
+    <string name="cd_guidance_options">Navigation options</string>
+    <string name="status_connected_symbol">✓ %1$s</string>
+    <string name="status_waiting_symbol">○ %1$s</string>
+    <string name="status_warning_symbol">△ %1$s</string>
+    <string name="status_ble_disconnected">BLE disconnected</string>
+    <string name="idle_lan_active">LAN fallback enabled</string>
+    <string name="idle_default_mode">Default mode: %1$s</string>
+    <string name="pref_app_pair_guide">Set up One UI App Pair while parked</string>
+    <string name="app_pair_body" formatted="false">Set this up once while parked. When YuaNav opens Maps beside it, One UI usually places YuaNav on the left in an even split.\n\n1. Tap the system divider and use the swap arrows to put Maps on the left and YuaNav on the right.\n2. Drag the divider to about 60% Maps on the left and 40% YuaNav on the right.\n3. Open the divider menu and tap the star to save the App Pair to your Home screen or Edge panel. Use that shortcut next time.\n\nOne UI controls placement and the split ratio. Restoring the ratio depends on your system version.</string>
+    <string name="pref_overlay_settings">Floating guidance backup</string>
+    <string name="overlay_settings_body">Turn on floating guidance during navigation to keep live directions above the map. Grant YuaNav permission to appear over other apps while parked.</string>
+    <string name="notif_diagnostics_title">Anonymous notification diagnostics</string>
+    <string name="notif_diagnostics_disclosure">Use only while parked. Capture is off by default and lasts up to 5 minutes. Only anonymous field types and decisions are kept in local memory. Notification text and trip details are excluded. Manage exported copies separately.</string>
+    <string name="notif_diagnostics_start">Start capture (5 min)</string>
+    <string name="notif_diagnostics_stop">Stop capture</string>
+    <string name="notif_diagnostics_clear">Clear and stop</string>
+    <string name="notif_diagnostics_export">Export anonymous JSON</string>
+    <string name="notif_diagnostics_status">%1$s · %2$d events</string>
+    <string name="notif_diagnostics_on">Capturing</string>
+    <string name="notif_diagnostics_off">Capture off</string>
+    <string name="notif_diagnostics_parked">I am parked</string>
+    <string name="notif_diagnostics_confirm">Confirm the vehicle is parked before using anonymous notification diagnostics.</string>
+    <string name="notif_diagnostics_export_preview">The export contains platform versions, notification access status, known field types and presence, and parsing, fusion, and display results. Choose where to save it.</string>
+    <string name="notif_diagnostics_export_done">Anonymous notification diagnostics saved</string>
+    <string name="notif_diagnostics_export_failed">Could not save anonymous notification diagnostics</string>
+    <string name="env_notif_access_paused">Notification access granted, waiting for connection</string>
+    <string name="btn_hu_open_overlay_settings">Open overlay permission settings</string>
+    <string name="settings_version_about">YuaNav Headunit %1$s (version code %2$d)\nAGPL-3.0-only · com.yuanav.headunit</string>
 </resources>

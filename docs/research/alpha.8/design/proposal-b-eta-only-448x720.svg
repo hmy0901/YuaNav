@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="448" height="720" viewBox="0 0 448 720" role="img" aria-labelledby="title desc">
+  <title id="title">方案 B｜448 × 720 夜間 ETA-only</title>
+  <desc id="desc">匿名測試情境。來源僅提供預計抵達時間 13:18，主區顯示尚未取得轉彎資訊，下方保留預計抵達時間和導航操作。</desc>
+
+  <rect width="448" height="720" fill="#0E1519"/>
+  <g font-family="Noto Sans TC, PingFang TC, Microsoft JhengHei, sans-serif">
+    <rect width="448" height="56" fill="#141E24"/>
+    <path d="M0 55.5H448" stroke="#25323A"/>
+    <text x="20" y="24" font-size="15" font-weight="700" fill="#F1EDE3">YuaNav</text>
+    <path d="m20 39 4 4 7-8" fill="none" stroke="#5AA8A4" stroke-width="2"/>
+    <text x="40" y="45" font-size="13" fill="#5AA8A4">BLE 已連線</text>
+
+    <g stroke="#25323A" fill="none">
+      <rect x="228.5" y="4.5" width="48" height="48"/>
+      <rect x="280.5" y="4.5" width="48" height="48"/>
+      <rect x="332.5" y="4.5" width="48" height="48"/>
+      <rect x="384.5" y="4.5" width="48" height="48"/>
+    </g>
+    <path d="M252 22v-4m0 20v-4m-6-6h-4m20 0h-4m-6-5 5 5-5 5-5-5z"
+          fill="none" stroke="#F1EDE3" stroke-width="1.5"/>
+    <text x="304" y="33" text-anchor="middle" font-size="14" fill="#F1EDE3">100%</text>
+    <path d="M347 22h18m-18 6h18m-18 6h18" fill="none" stroke="#F1EDE3" stroke-width="2"/>
+    <g aria-label="設定" transform="translate(408 28)" fill="none" stroke="#F1EDE3" stroke-width="2">
+      <path d="M-8-5h16M-8 0h16M-8 5h16"/>
+      <path d="M-3-8v6m6-5v6m-8 3v6"/>
+    </g>
+
+    <text x="20" y="137" font-size="24" font-weight="600" fill="#F1EDE3">尚未取得轉彎資訊</text>
+
+    <rect y="536" width="448" height="106" fill="#141E24"/>
+    <path d="M0 536.5H448M0 642.5H448" stroke="#25323A"/>
+    <text x="20" y="566" font-size="15" fill="#98A5A5">預計抵達</text>
+    <text x="20" y="621" font-size="47" font-weight="700" fill="#5AA8A4">13:18</text>
+
+    <g fill="none" stroke="#25323A">
+      <rect x="12.5" y="654.5" width="139" height="48"/>
+      <rect x="154.5" y="654.5" width="139" height="48"/>
+      <rect x="296.5" y="654.5" width="139" height="48"/>
+    </g>
+    <g font-size="15" font-weight="600" text-anchor="middle">
+      <text x="82" y="683" fill="#F1EDE3">並排 Maps</text>
+      <text x="224" y="683" fill="#F1EDE3">懸浮卡</text>
+      <text x="366" y="683" fill="#D4A15C">結束並回待命</text>
+    </g>
+  </g>
+</svg>

@@ -28,12 +28,12 @@
     <string name="pill_bt_off">蓝牙已关闭</string>
     <string name="pill_bt_recovering">蓝牙恢复中…</string>
     <string name="pill_ble_ready">BLE v2 就绪</string>
-    <string name="pill_ble_connected">已静默验证</string>
+    <string name="pill_ble_connected">BLE 已连接</string>
     <string name="pill_perm_needed">需蓝牙权限</string>
     <string name="pill_ble_error">BLE 异常（可用 LAN）</string>
 
-    <string name="idle_hero_title">准备接收目的地</string>
-    <string name="idle_hero_desc">手机 Google Maps 分享链接后，由车机本地 GPS 与网络独立导航。</string>
+    <string name="idle_hero_title">等待手机分享</string>
+    <string name="idle_hero_desc">在手机分享 Google Maps 目的地，即可按车机默认模式打开导航。</string>
     <string name="idle_last_dest_fmt">最近目的地：%1$s</string>
     <string name="btn_idle_aa_self_mode">启动本地 AA 车用导航（Self-Mode）</string>
     <string name="btn_idle_split_maps">分屏 Google Maps</string>
@@ -43,7 +43,6 @@
     <string name="btn_open_sim_dev">模拟导航 PoC</string>
     <string name="idle_connection_title">连接与配对</string>
     <string name="idle_paired_count_fmt">已永久配对 %1$d 部手机</string>
-    <string name="idle_identity_fmt">Wire v2 ID：%1$s…</string>
     <string name="idle_env_title">车机导航环境</string>
     <string name="env_gms_ok_fmt">GMS / Maps：%1$s</string>
     <string name="env_gms_missing">GMS / Maps：未安装</string>
@@ -236,10 +235,6 @@
     <string name="updater_blocked_title">更新被安全校验拦截</string>
 
     <!-- v0.1.0-alpha.6 Maps-First Split-Screen, Multi-Turn Panel & Data Sources -->
-    <string name="a11y_service_label">YuaNav Maps 导航文字辅助（可选・被动只读）</string>
-    <string name="a11y_service_description">仅在用户明确开启后，被动只读 Google Maps 导航界面的转弯提示与路线步骤文字；绝不自动点击、滚动、修改路线或上传任何数据。</string>
-    <string name="telemetry_source_a11y">Google Maps 无障碍被动辅助</string>
-    <string name="telemetry_source_fused_maps">Google Maps 实时融合（通知＋辅助）</string>
     <string name="state_rerouting_short">重新规划中…</string>
     <string name="state_rerouting_body">已清除旧路线后续路口，等待 Google Maps 新路线</string>
     <string name="label_then_prefix">接着</string>
@@ -250,9 +245,7 @@
     <string name="btn_migration_dismiss">知道了</string>
     <string name="btn_migration_switch_aa">切回 AA 实验</string>
     <string name="env_notif_access_ok">导航通知读取：已授权（优先来源）</string>
-    <string name="env_notif_access_missing">导航通知读取：尚未授权（点击设置开启）</string>
-    <string name="env_a11y_ok">无障碍辅助读取：已启用（被动只读）</string>
-    <string name="env_a11y_off">无障碍辅助读取：关闭（可选）</string>
+    <string name="env_notif_access_missing">导航通知访问尚未开启</string>
     <string name="btn_idle_maps_split_primary">启动原版 Google Maps 分屏导航</string>
     <string name="btn_panel_split_maps">并排 Maps</string>
     <string name="btn_panel_overlay">悬浮卡</string>
@@ -266,11 +259,6 @@
     <string name="maps_pres_fullscreen">全屏原版 Maps + 备用大字悬浮卡</string>
     <string name="settings_group_data_sources">实时导航数据来源与路名可读性</string>
     <string name="pref_notif_access_source">导航通知访问（优先来源 · 仅读 Maps）</string>
-    <string name="pref_a11y_source">Google Maps 无障碍被动读取（可选・默认关闭）</string>
-    <string name="pref_a11y_source_desc">仅在授权后被动读取 Maps 导航界面的“接着转弯”、当前道路与停车展开的步骤，绝不自动操作界面。</string>
-    <string name="a11y_consent_title">开启可选无障碍被动读取前的明确告知</string>
-    <string name="a11y_consent_body">用途：在原版 Google Maps 导航时，补充读取界面上的“接着转弯”、当前道路或用户停车手动展开的路线步骤。\n\n范围与承诺：\n• 仅限定 com.google.android.apps.maps 导航窗口\n• 严格被动只读，绝不点击、滚动、抢焦点或更改路线\n• 不上传、不长期存储任何行程或个人数据\n• 本服务声明 isAccessibilityTool=false（非无障碍辅具，供侧载／自用选配）；随时可撤回并自动退回通知来源。\n\n是否同意启用并前往系统无障碍设置？</string>
-    <string name="btn_a11y_consent_agree">同意并前往设置</string>
     <string name="pref_multi_maneuvers">右侧面板转弯显示上限（自动／1／2／3）</string>
     <string name="turn_limit_auto">自动（依空间与真实数据动态显示 1–3 个）</string>
     <string name="turn_limit_1">最多 1 个路口（仅下一个转弯）</string>
@@ -283,23 +271,69 @@
     <string name="pref_ocr_experimental">本地离线 OCR 实验研究（默认关闭）</string>
     <string name="pref_ocr_experimental_status">默认停用（Android 14–17 MediaProjection 须每次手动授权，不作主流程）</string>
     <string name="ocr_disclosure_title">本地 OCR 实验研究与平台限制</string>
-    <string name="ocr_disclosure_body">依 Android 14–17 规范，MediaProjection 屏幕捕获须在每次会话手动点击系统同意，且受 FLAG_SECURE 保护，无法作为无操作主流程。\n\n此外，本地 OCR 不得单独产生未验证转向或覆盖原生来源，亦不重绘 Google Maps 地图。本版维持默认关闭，优先使用低延迟零错字的“导航通知＋可选被动无障碍”。</string>
+    <string name="ocr_disclosure_body">Android 屏幕采集需要每次连接手动同意，受保护的内容无法采集。OCR 是默认关闭的实验功能。原版 Maps 导航以通知为主要数据来源。</string>
     <string name="pref_map_readability_guide">Google Maps 路名放大与可读性说明</string>
     <string name="map_readability_title">原版 Google Maps 路名放大实测与限制</string>
-    <string name="map_readability_body" formatted="false">诚实披露：原版 Google Maps 并未开放第三方 App 独立调整地图道路标签字号（平台限制 BLOCKED），YuaNav 亦绝不会擅自修改全系统 DPI。\n\n可行改善方式：\n1. YuaNav 右侧面板支持 100% / 125% / 150% / 200% 原生超大字转弯与路名。\n2. 您可手动调整 Android“设置 → 显示 → 显示大小和文字”提高全系统缩放（注意：会同步放大其他 App）。\n3. 拖动系统分隔线将左侧 Google Maps 调宽至 60%–70%，并在地图缩放至近距视角。\n\n安全恢复步骤：\n• 再次打开“设置 → 显示 → 显示大小和文字”，将“显示大小”调回默认位置（通常为中间档位）并应用即可恢复。</string>
+    <string name="map_readability_body">原版 Google Maps 自行绘制道路名称，YuaNav 字体设置只会放大自己的导航面板。\n\n如果 Maps 路名太小，可在停车后手动调整 Android「显示大小」，这也会影响其他应用。也可拉宽 Maps 窗格或放大地图。恢复时，将 Android 显示大小调回原来的设置。</string>
     <string name="btn_open_display_settings">打开系统显示设置</string>
     <string name="settings_group_experimental_aa">进阶／实验模式（Android Auto 桥接与网页预览）</string>
     <string name="btn_toggle_experimental_aa">展开／收起 AA 实验模式与 Open Headunit 设置</string>
     <string name="experimental_aa_note">默认停用：原版 Google Maps 主线绝不启动 AA、Open Headunit 或要求开发娱乐主机。仅供已自行安装 Open Headunit 的进阶测试者手动切换使用。</string>
-    <string name="btn_enable_a11y_assist">无障碍辅助（可选）</string>
     <string name="btn_map_readability">路名放大说明</string>
     <string name="stage_maps_primary_badge">主线 · 原版 Google Maps 分屏（免 AA / 免 OHU）</string>
     <string name="msg_split_degraded_fullscreen">已以原版 Google Maps 全屏启动（此设备未启用分屏；建议开启备用大字悬浮卡）</string>
-    <string name="msg_maps_split_side_hint">提示：当前 YuaNav 位于左侧，若偏好“左地图／右路口”，可通过系统分隔线切换左右位置。</string>
+    <string name="msg_maps_split_side_hint">停车后可用系统分隔线交换 Maps 与 YuaNav。</string>
     <string name="pref_display_name_title">YuaNav 蓝牙显示名称</string>
     <string name="pref_display_name_hint">例如：我的车、Tab S9（最多 24 字）</string>
     <string name="pref_display_name_desc">仅变更 YuaNav 应用层显示名称（非 Android 系统蓝牙名称），改名后免重新配对，已连接或下次重连将自动同步至配对手机。</string>
     <string name="btn_display_name_reset">重置默认</string>
     <string name="msg_display_name_saved">已保存 YuaNav 显示名称（免重新配对）</string>
     <string name="msg_display_name_invalid">名称无效（最多 24 个字符、UTF-8 ≤ 96 字节，且不含控制字符或换行）</string>
+    <string name="guidance_turn_unavailable">尚未获取转弯信息</string>
+    <string name="guidance_segment_distance_legend">* 路段距离（非实时倒数）</string>
+    <string name="guidance_step_with_direction">%1$s · %2$s</string>
+    <string name="guidance_eta_value">预计抵达 %1$s</string>
+    <string name="guidance_arrived">已抵达</string>
+    <string name="guidance_straight">直行</string>
+    <string name="guidance_left">左转</string>
+    <string name="guidance_right">右转</string>
+    <string name="guidance_slight_left">靠左</string>
+    <string name="guidance_slight_right">靠右</string>
+    <string name="guidance_sharp_left">急左转</string>
+    <string name="guidance_sharp_right">急右转</string>
+    <string name="guidance_u_turn_left">向左掉头</string>
+    <string name="guidance_u_turn_right">向右掉头</string>
+    <string name="guidance_ramp_left">左侧匝道</string>
+    <string name="guidance_ramp_right">右侧匝道</string>
+    <string name="guidance_merge">汇入车流</string>
+    <string name="guidance_roundabout">进入环岛</string>
+    <string name="guidance_roundabout_exit">第 %1$d 个出口</string>
+    <string name="cd_guidance_options">导航操作菜单</string>
+    <string name="status_connected_symbol">✓ %1$s</string>
+    <string name="status_waiting_symbol">○ %1$s</string>
+    <string name="status_warning_symbol">△ %1$s</string>
+    <string name="status_ble_disconnected">BLE 已断开</string>
+    <string name="idle_lan_active">LAN 备用已启用</string>
+    <string name="idle_default_mode">默认模式：%1$s</string>
+    <string name="pref_app_pair_guide">停车设置 One UI App Pair</string>
+    <string name="app_pair_body" formatted="false">首次请停车设置。从 YuaNav 打开并排 Maps 时，One UI 通常把 YuaNav 放在左侧并平均分割。\n\n1. 点击系统分隔线，用双向箭头交换位置，将 Maps 放左、YuaNav 放右。\n2. 拖动分隔线，使左侧 Maps 约占 60%，右侧 YuaNav 约占 40%。\n3. 点击分隔线菜单，再点星号将 App Pair 保存到主屏幕或侧屏面板。以后使用这个快捷方式。\n\n左右与分割比例由 One UI 控制，能否保留比例取决于系统版本。</string>
+    <string name="pref_overlay_settings">悬浮卡备用</string>
+    <string name="overlay_settings_body">可在导航中打开悬浮卡，让真实导航提示浮在地图上。请在停车时授予 YuaNav 显示在其他应用上层的权限。</string>
+    <string name="notif_diagnostics_title">匿名通知诊断</string>
+    <string name="notif_diagnostics_disclosure">仅在停车时操作。采集默认关闭，每次最多 5 分钟。仅在本机内存保留去标识的字段类型和判断结果，不保留通知原文或行程信息。请自行管理已导出的副本。</string>
+    <string name="notif_diagnostics_start">开始采集（5 分钟）</string>
+    <string name="notif_diagnostics_stop">停止采集</string>
+    <string name="notif_diagnostics_clear">清除并停止</string>
+    <string name="notif_diagnostics_export">导出匿名 JSON</string>
+    <string name="notif_diagnostics_status">%1$s · %2$d 条事件</string>
+    <string name="notif_diagnostics_on">采集中</string>
+    <string name="notif_diagnostics_off">采集已关闭</string>
+    <string name="notif_diagnostics_parked">我已停车</string>
+    <string name="notif_diagnostics_confirm">请确认车辆已停妥，再操作匿名通知诊断。</string>
+    <string name="notif_diagnostics_export_preview">导出内容包括平台版本、通知访问状态、已知字段的类型和是否存在，以及解析、融合与显示结果。请选择保存位置。</string>
+    <string name="notif_diagnostics_export_done">已保存匿名通知诊断</string>
+    <string name="notif_diagnostics_export_failed">无法保存匿名通知诊断</string>
+    <string name="env_notif_access_paused">通知访问已授权，等待连接</string>
+    <string name="btn_hu_open_overlay_settings">打开悬浮卡权限设置</string>
+    <string name="settings_version_about">YuaNav 车机端 %1$s（版本代码 %2$d）\nAGPL-3.0-only · com.yuanav.headunit</string>
 </resources>

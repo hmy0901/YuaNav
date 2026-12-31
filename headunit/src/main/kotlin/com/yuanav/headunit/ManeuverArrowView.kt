@@ -6,16 +6,14 @@ package com.yuanav.headunit
 
 import android.content.Context
 import android.graphics.Canvas
-import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Path
 import android.util.AttributeSet
 import android.view.View
+import androidx.annotation.StringRes
 import com.yuanav.navigation.ManeuverType
 
-/**
- * High-contrast native vector maneuver arrow drawn directly on Canvas.
- */
+/** Square-spined, chamfered maneuvers on a centered 48-unit grid. */
 class ManeuverArrowView @JvmOverloads constructor(
     context: Context,
     attrs: AttributeSet? = null,
@@ -24,127 +22,168 @@ class ManeuverArrowView @JvmOverloads constructor(
 
     var maneuver: ManeuverType = ManeuverType.UNKNOWN
         set(value) {
+            if (field == value) return
             field = value
             invalidate()
         }
 
-    var arrowColor: Int = Color.parseColor("#38BDF8")
+    var arrowColor: Int = context.getColor(R.color.hu_text)
         set(value) {
             field = value
-            paint.color = value
-            fillPaint.color = value
+            spine.color = value
+            fill.color = value
             invalidate()
         }
 
-    private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    private val spine = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = arrowColor
         style = Paint.Style.STROKE
-        strokeCap = Paint.Cap.ROUND
-        strokeJoin = Paint.Join.ROUND
+        strokeWidth = 6f
+        strokeCap = Paint.Cap.BUTT
+        strokeJoin = Paint.Join.MITER
     }
-    private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = arrowColor
-        style = Paint.Style.FILL
-    }
+    private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = arrowColor }
     private val path = Path()
+    private val head = Path().apply {
+        moveTo(0f, 0f)
+        lineTo(-11f, 13f)
+        lineTo(11f, 13f)
+        close()
+    }
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
-        val w = width.toFloat()
-        val h = height.toFloat()
-        if (w <= 0f || h <= 0f) return
+        if (maneuver == ManeuverType.UNKNOWN || width == 0 || height == 0) return
 
-        val s = minOf(w, h)
-        val cx = w * 0.5f
-        val cy = h * 0.5f
-        paint.strokeWidth = (s * 0.13f).coerceAtLeast(4f)
-        path.reset()
+        val size = minOf(width, height).toFloat()
+        canvas.save()
+        canvas.translate((width - size) / 2f, (height - size) / 2f)
+        canvas.scale(size / 48f, size / 48f)
+        if (maneuver in rightHandManeuvers) {
+            canvas.translate(48f, 0f)
+            canvas.scale(-1f, 1f)
+        }
 
+        path.rewind()
         when (maneuver) {
             ManeuverType.STRAIGHT, ManeuverType.MERGE -> {
-                path.moveTo(cx, h * 0.85f)
-                path.lineTo(cx, h * 0.22f)
-                canvas.drawPath(path, paint)
-                drawHead(canvas, cx, h * 0.14f, 0f, s * 0.24f)
+                path.moveTo(24f, 44f)
+                path.lineTo(24f, 15f)
+                if (maneuver == ManeuverType.MERGE) {
+                    path.moveTo(8f, 41f)
+                    path.lineTo(24f, 25f)
+                    path.lineTo(40f, 41f)
+                }
+                drawArrow(canvas, 24f, 3f, 0f)
             }
-            ManeuverType.LEFT -> {
-                path.moveTo(w * 0.65f, h * 0.85f)
-                path.lineTo(w * 0.65f, h * 0.42f)
-                path.lineTo(w * 0.26f, h * 0.42f)
-                canvas.drawPath(path, paint)
-                drawHead(canvas, w * 0.16f, h * 0.42f, -90f, s * 0.22f)
+            ManeuverType.LEFT, ManeuverType.RIGHT -> {
+                path.moveTo(33f, 44f)
+                path.lineTo(33f, 29f)
+                path.lineTo(27f, 23f)
+                path.lineTo(15f, 23f)
+                drawArrow(canvas, 3f, 23f, -90f)
             }
-            ManeuverType.RIGHT -> {
-                path.moveTo(w * 0.35f, h * 0.85f)
-                path.lineTo(w * 0.35f, h * 0.42f)
-                path.lineTo(w * 0.74f, h * 0.42f)
-                canvas.drawPath(path, paint)
-                drawHead(canvas, w * 0.84f, h * 0.42f, 90f, s * 0.22f)
+            ManeuverType.SLIGHT_LEFT, ManeuverType.SLIGHT_RIGHT -> {
+                path.moveTo(33f, 44f)
+                path.lineTo(33f, 30f)
+                path.lineTo(15f, 12f)
+                drawArrow(canvas, 7f, 4f, -45f)
             }
-            ManeuverType.SLIGHT_LEFT, ManeuverType.RAMP_LEFT -> {
-                path.moveTo(w * 0.62f, h * 0.85f)
-                path.lineTo(w * 0.62f, h * 0.52f)
-                path.lineTo(w * 0.30f, h * 0.24f)
-                canvas.drawPath(path, paint)
-                drawHead(canvas, w * 0.24f, h * 0.19f, -45f, s * 0.22f)
-            }
-            ManeuverType.SLIGHT_RIGHT, ManeuverType.RAMP_RIGHT -> {
-                path.moveTo(w * 0.38f, h * 0.85f)
-                path.lineTo(w * 0.38f, h * 0.52f)
-                path.lineTo(w * 0.70f, h * 0.24f)
-                canvas.drawPath(path, paint)
-                drawHead(canvas, w * 0.76f, h * 0.19f, 45f, s * 0.22f)
-            }
-            ManeuverType.SHARP_LEFT -> {
-                path.moveTo(w * 0.68f, h * 0.82f)
-                path.lineTo(w * 0.68f, h * 0.30f)
-                path.lineTo(w * 0.28f, h * 0.60f)
-                canvas.drawPath(path, paint)
-                drawHead(canvas, w * 0.22f, h * 0.65f, -135f, s * 0.21f)
-            }
-            ManeuverType.SHARP_RIGHT -> {
-                path.moveTo(w * 0.32f, h * 0.82f)
-                path.lineTo(w * 0.32f, h * 0.30f)
-                path.lineTo(w * 0.72f, h * 0.60f)
-                canvas.drawPath(path, paint)
-                drawHead(canvas, w * 0.78f, h * 0.65f, 135f, s * 0.21f)
+            ManeuverType.SHARP_LEFT, ManeuverType.SHARP_RIGHT -> {
+                path.moveTo(37f, 44f)
+                path.lineTo(37f, 15f)
+                path.lineTo(32f, 10f)
+                path.lineTo(25f, 10f)
+                path.lineTo(15f, 20f)
+                drawArrow(canvas, 6f, 29f, -135f)
             }
             ManeuverType.U_TURN_LEFT, ManeuverType.U_TURN_RIGHT -> {
-                path.moveTo(w * 0.70f, h * 0.84f)
-                path.lineTo(w * 0.70f, h * 0.36f)
-                path.quadTo(w * 0.70f, h * 0.18f, w * 0.50f, h * 0.18f)
-                path.quadTo(w * 0.30f, h * 0.18f, w * 0.30f, h * 0.36f)
-                path.lineTo(w * 0.30f, h * 0.66f)
-                canvas.drawPath(path, paint)
-                drawHead(canvas, w * 0.30f, h * 0.76f, 180f, s * 0.21f)
+                path.moveTo(36f, 44f)
+                path.lineTo(36f, 17f)
+                path.lineTo(29f, 10f)
+                path.lineTo(19f, 10f)
+                path.lineTo(12f, 17f)
+                path.lineTo(12f, 31f)
+                drawArrow(canvas, 12f, 43f, 180f)
+            }
+            ManeuverType.RAMP_LEFT, ManeuverType.RAMP_RIGHT -> {
+                path.moveTo(34f, 44f)
+                path.lineTo(34f, 32f)
+                path.lineTo(13f, 11f)
+                path.moveTo(34f, 32f)
+                path.lineTo(34f, 13f)
+                drawArrow(canvas, 5f, 3f, -45f)
             }
             ManeuverType.ROUNDABOUT -> {
-                canvas.drawCircle(cx, cy, s * 0.24f, paint)
-                drawHead(canvas, cx, h * 0.15f, 0f, s * 0.18f)
+                path.moveTo(24f, 46f)
+                path.lineTo(24f, 36f)
+                path.lineTo(14f, 36f)
+                path.lineTo(8f, 30f)
+                path.lineTo(8f, 18f)
+                path.lineTo(15f, 11f)
+                path.lineTo(29f, 11f)
+                path.lineTo(37f, 19f)
+                path.lineTo(37f, 25f)
+                drawArrow(canvas, 37f, 37f, 180f)
             }
             ManeuverType.ARRIVE -> {
-                canvas.drawCircle(cx, cy * 0.85f, s * 0.22f, fillPaint)
-                path.moveTo(cx, cy * 0.85f + s * 0.22f)
-                path.lineTo(cx, h * 0.86f)
-                canvas.drawPath(path, paint)
+                path.moveTo(24f, 43f)
+                path.lineTo(11f, 29f)
+                path.lineTo(11f, 13f)
+                path.lineTo(18f, 6f)
+                path.lineTo(30f, 6f)
+                path.lineTo(37f, 13f)
+                path.lineTo(37f, 29f)
+                path.close()
+                canvas.drawPath(path, spine)
+                canvas.drawRect(20f, 16f, 28f, 24f, fill)
             }
-            ManeuverType.UNKNOWN -> {
-                canvas.drawCircle(cx, cy, s * 0.16f, paint)
-            }
+            ManeuverType.UNKNOWN -> Unit
         }
-    }
-
-    private fun drawHead(canvas: Canvas, tipX: Float, tipY: Float, rotationDeg: Float, size: Float) {
-        canvas.save()
-        canvas.translate(tipX, tipY)
-        canvas.rotate(rotationDeg)
-        val tri = Path().apply {
-            moveTo(0f, 0f)
-            lineTo(-size * 0.65f, size)
-            lineTo(size * 0.65f, size)
-            close()
-        }
-        canvas.drawPath(tri, fillPaint)
         canvas.restore()
     }
+
+    private fun drawArrow(canvas: Canvas, tipX: Float, tipY: Float, rotation: Float) {
+        canvas.drawPath(path, spine)
+        canvas.save()
+        canvas.translate(tipX, tipY)
+        canvas.rotate(rotation)
+        canvas.drawPath(head, fill)
+        canvas.restore()
+    }
+
+    private companion object {
+        val rightHandManeuvers = setOf(
+            ManeuverType.RIGHT, ManeuverType.SLIGHT_RIGHT, ManeuverType.SHARP_RIGHT,
+            ManeuverType.U_TURN_RIGHT, ManeuverType.RAMP_RIGHT
+        )
+    }
+}
+
+@StringRes
+internal fun ManeuverType.directionLabel(): Int? = when (this) {
+    ManeuverType.STRAIGHT -> R.string.guidance_straight
+    ManeuverType.LEFT -> R.string.guidance_left
+    ManeuverType.RIGHT -> R.string.guidance_right
+    ManeuverType.SLIGHT_LEFT -> R.string.guidance_slight_left
+    ManeuverType.SLIGHT_RIGHT -> R.string.guidance_slight_right
+    ManeuverType.SHARP_LEFT -> R.string.guidance_sharp_left
+    ManeuverType.SHARP_RIGHT -> R.string.guidance_sharp_right
+    ManeuverType.U_TURN_LEFT -> R.string.guidance_u_turn_left
+    ManeuverType.U_TURN_RIGHT -> R.string.guidance_u_turn_right
+    ManeuverType.RAMP_LEFT -> R.string.guidance_ramp_left
+    ManeuverType.RAMP_RIGHT -> R.string.guidance_ramp_right
+    ManeuverType.MERGE -> R.string.guidance_merge
+    ManeuverType.ROUNDABOUT -> R.string.guidance_roundabout
+    ManeuverType.ARRIVE -> R.string.guidance_arrived
+    ManeuverType.UNKNOWN -> null
+}
+
+internal fun ManeuverType.displayDirection(context: Context, roundaboutExitNumber: Int? = null): String? {
+    val direction = directionLabel()?.let(context::getString) ?: return null
+    if (this != ManeuverType.ROUNDABOUT || roundaboutExitNumber == null || roundaboutExitNumber <= 0) {
+        return direction
+    }
+    return context.getString(R.string.guidance_step_with_direction,
+        direction, context.getString(R.string.guidance_roundabout_exit, roundaboutExitNumber))
 }
