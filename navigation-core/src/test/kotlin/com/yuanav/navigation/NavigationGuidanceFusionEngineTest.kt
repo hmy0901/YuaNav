@@ -261,7 +261,7 @@ class NavigationGuidanceFusionEngineTest {
         engine.ingest(aaLeft)
 
         mono += 200L
-        val aaLeft = GuidanceObservation(
+        val aaLeftSingle = GuidanceObservation(
             sessionId = "gen-2",
             source = GuidanceSourceKind.ANDROID_AUTO_CHANNEL_10,
             observedMonotonicMs = mono,
@@ -271,7 +271,7 @@ class NavigationGuidanceFusionEngineTest {
                 UpcomingManeuver(0, ManeuverType.LEFT, "路B", null, 450, ManeuverDistanceBasis.FROM_CURRENT_POSITION, source = GuidanceSourceKind.ANDROID_AUTO_CHANNEL_10, observedMonotonicMs = mono)
             )
         )
-        val conflicted = engine.ingest(aaLeft)
+        val conflicted = engine.ingest(aaLeftSingle)
         assertEquals(GuidanceTrustState.CONFLICTED, conflicted.trustState)
         assertNotNull(conflicted.conflictNote)
         assertFalse("Conflicted state must never emit explicit arrival", conflicted.isExplicitArrival)
@@ -358,91 +358,6 @@ class NavigationGuidanceFusionEngineTest {
                 assertEquals("$name/$dataCount: showSecondTurn", expectSecond, plan.showSecondTurn)
                 assertEquals("$name/$dataCount: showThirdTurn", expectThird, plan.showThirdTurn)
             }
-
-            @Test
-            fun etaOnlyGuidanceProducesSnapshotWithoutTurnAndTextOnlyStepHasNoArrowSemantics() {
-                var mono = 90_000L
-                val engine = NavigationGuidanceFusionEngine(nowMonotonicMs = { mono })
-                engine.startNewSession("eta-only")
-                val etaObservation = GuidanceObservation(
-                    sessionId = "eta-only",
-                    source = GuidanceSourceKind.GOOGLE_MAPS_NOTIFICATION,
-                    observedMonotonicMs = mono,
-                    ttlMs = GuidanceCapabilityMatrix.NOTIFICATION_TTL_MS,
-                    trustState = GuidanceTrustState.PARTIAL_LIVE,
-                    etaText = "14:20"
-                )
-                val etaState = engine.ingest(etaObservation)
-                assertTrue(etaState.maneuvers.isEmpty())
-                assertTrue(etaState.firstTurnUnavailable)
-                val snapshot = engine.toNavigationSnapshot(etaState)
-                assertNotNull(snapshot)
-                assertNull(snapshot!!.nextTurn)
-                assertEquals("14:20", etaState.etaText?.value)
-
-                mono += 1_000L
-                val textOnlyState = engine.ingest(
-                    etaObservation.copy(
-                        observedMonotonicMs = mono,
-                        etaText = "14:21",
-                        maneuvers = listOf(
-                            UpcomingManeuver(
-                                sequenceIndex = 0,
-                                maneuver = ManeuverType.UNKNOWN,
-                                roadName = null,
-                                instructionText = "前往測試目的地甲",
-                                source = GuidanceSourceKind.GOOGLE_MAPS_NOTIFICATION,
-                                observedMonotonicMs = mono
-                            )
-                        )
-                    )
-                )
-                assertFalse(textOnlyState.firstTurnUnavailable)
-                assertTrue(textOnlyState.firstStepIsTextOnly)
-            }
-
-            @Test
-            fun oldRevisionRemainsRejectedAfterLruEvictionBecauseItsCapturedEpochIsStale() {
-                var mono = 120_000L
-                val engine = NavigationGuidanceFusionEngine(nowMonotonicMs = { mono })
-                engine.startNewSession("revision-lru")
-                val initial = GuidanceObservation(
-                    sessionId = "revision-lru",
-                    routeRevision = "revision-0",
-                    source = GuidanceSourceKind.ANDROID_AUTO_CHANNEL_10,
-                    observedMonotonicMs = mono,
-                    ttlMs = GuidanceCapabilityMatrix.AA_CHANNEL10_TTL_MS,
-                    routeEpoch = 0L,
-                    liveSequence = 1L,
-                    trustState = GuidanceTrustState.VERIFIED_LIVE,
-                    maneuvers = listOf(
-                        UpcomingManeuver(0, ManeuverType.LEFT, "測試甲路", source = GuidanceSourceKind.ANDROID_AUTO_CHANNEL_10, observedMonotonicMs = mono)
-                    )
-                )
-                engine.ingest(initial)
-                var sequence = 1L
-                for (index in 1..36) {
-                    mono += 1L
-                    sequence++
-                    val epoch = engine.currentRouteEpoch()
-                    engine.ingest(
-                        initial.copy(
-                            routeRevision = "revision-$index",
-                            observedMonotonicMs = mono,
-                            routeEpoch = epoch,
-                            liveSequence = sequence,
-                            maneuvers = listOf(
-                                UpcomingManeuver(0, ManeuverType.LEFT, "測試甲路", source = GuidanceSourceKind.ANDROID_AUTO_CHANNEL_10, observedMonotonicMs = mono)
-                            )
-                        )
-                    )
-                }
-                mono += 1L
-                val before = engine.evaluate(mono)
-                val delayed = engine.ingest(initial.copy(observedMonotonicMs = mono + 1L))
-                assertEquals(before.routeRevision, delayed.routeRevision)
-                assertEquals(1, delayed.maneuvers.size)
-            }
         }
 
         // Guard: 3rd turn present while 2nd turn missing -> NEVER displays 3rd turn
@@ -479,5 +394,90 @@ class NavigationGuidanceFusionEngineTest {
         assertFalse(cramped.showThirdTurn)
         assertTrue(cramped.effectivePanelFontScale <= 1.35f)
         assertEquals(2, cramped.nextTurnRoadMaxLines)
+    }
+
+    @Test
+    fun etaOnlyGuidanceProducesSnapshotWithoutTurnAndTextOnlyStepHasNoArrowSemantics() {
+        var mono = 90_000L
+        val engine = NavigationGuidanceFusionEngine(nowMonotonicMs = { mono })
+        engine.startNewSession("eta-only")
+        val etaObservation = GuidanceObservation(
+            sessionId = "eta-only",
+            source = GuidanceSourceKind.GOOGLE_MAPS_NOTIFICATION,
+            observedMonotonicMs = mono,
+            ttlMs = GuidanceCapabilityMatrix.NOTIFICATION_TTL_MS,
+            trustState = GuidanceTrustState.PARTIAL_LIVE,
+            etaText = "14:20"
+        )
+        val etaState = engine.ingest(etaObservation)
+        assertTrue(etaState.maneuvers.isEmpty())
+        assertTrue(etaState.firstTurnUnavailable)
+        val snapshot = engine.toNavigationSnapshot(etaState)
+        assertNotNull(snapshot)
+        assertNull(snapshot!!.nextTurn)
+        assertEquals("14:20", etaState.etaText?.value)
+
+        mono += 1_000L
+        val textOnlyState = engine.ingest(
+            etaObservation.copy(
+                observedMonotonicMs = mono,
+                etaText = "14:21",
+                maneuvers = listOf(
+                    UpcomingManeuver(
+                        sequenceIndex = 0,
+                        maneuver = ManeuverType.UNKNOWN,
+                        roadName = null,
+                        instructionText = "前往測試目的地甲",
+                        source = GuidanceSourceKind.GOOGLE_MAPS_NOTIFICATION,
+                        observedMonotonicMs = mono
+                    )
+                )
+            )
+        )
+        assertFalse(textOnlyState.firstTurnUnavailable)
+        assertTrue(textOnlyState.firstStepIsTextOnly)
+    }
+
+    @Test
+    fun oldRevisionRemainsRejectedAfterLruEvictionBecauseItsCapturedEpochIsStale() {
+        var mono = 120_000L
+        val engine = NavigationGuidanceFusionEngine(nowMonotonicMs = { mono })
+        engine.startNewSession("revision-lru")
+        val initial = GuidanceObservation(
+            sessionId = "revision-lru",
+            routeRevision = "revision-0",
+            source = GuidanceSourceKind.ANDROID_AUTO_CHANNEL_10,
+            observedMonotonicMs = mono,
+            ttlMs = GuidanceCapabilityMatrix.AA_CHANNEL10_TTL_MS,
+            routeEpoch = 0L,
+            liveSequence = 1L,
+            trustState = GuidanceTrustState.VERIFIED_LIVE,
+            maneuvers = listOf(
+                UpcomingManeuver(0, ManeuverType.LEFT, "測試甲路", source = GuidanceSourceKind.ANDROID_AUTO_CHANNEL_10, observedMonotonicMs = mono)
+            )
+        )
+        engine.ingest(initial)
+        var sequence = 1L
+        for (index in 1..36) {
+            mono += 1L
+            sequence++
+            val epoch = engine.currentRouteEpoch()
+            engine.ingest(
+                initial.copy(
+                    routeRevision = "revision-$index",
+                    observedMonotonicMs = mono,
+                    routeEpoch = epoch,
+                    liveSequence = sequence,
+                    maneuvers = listOf(
+                        UpcomingManeuver(0, ManeuverType.LEFT, "測試甲路", source = GuidanceSourceKind.ANDROID_AUTO_CHANNEL_10, observedMonotonicMs = mono)
+                    )
+                )
+            )
+        }
+        mono += 1L
+        val before = engine.evaluate(mono)
+        val delayed = engine.ingest(initial.copy(observedMonotonicMs = mono + 1L))
+        assertEquals(before.routeRevision, delayed.routeRevision)
+        assertEquals(1, delayed.maneuvers.size)
     }
 }

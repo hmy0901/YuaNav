@@ -1113,7 +1113,7 @@ class HeadunitSettingsActivity : AppCompatActivity() {
         val coordSnap = HeadunitSessionStateHolder.coordinator.snapshot()
         val fused = HeadunitSessionStateHolder.evaluateFreshGuidance()
         val msg = buildString {
-            appendLine("App: com.yuanav.headunit v0.1.0-alpha.7 (versionCode=7)")
+            appendLine("App: com.yuanav.headunit v0.1.0-alpha.8 (versionCode=8)")
             appendLine("License: AGPL-3.0-only (zero proprietary Google SDKs or private keys)")
             appendLine("Wire Protocol: v2 (Identity Prefix: ${identityStore.getOrCreateIdentityId().take(12)}…)")
             appendLine("Settings Schema: v${appearanceStore.settingsSchemaVersion}")
@@ -1153,7 +1153,7 @@ class HeadunitSettingsActivity : AppCompatActivity() {
             getString(R.string.updater_open_manual)
         )
         AlertDialog.Builder(this)
-            .setTitle(getString(R.string.updater_title_fmt, "v0.1.0-alpha.7"))
+            .setTitle(getString(R.string.updater_title_fmt, "v0.1.0-alpha.8"))
             .setItems(items) { _, which ->
                 when (which) {
                     0 -> runUpdateCheck()
@@ -1202,7 +1202,7 @@ class HeadunitSettingsActivity : AppCompatActivity() {
         lifecycleScope.launch {
             val result = updater.checkForUpdates(
                 bearerToken = patStore.loadActiveTokenOrNull(),
-                currentVersionName = "0.1.0-alpha.7",
+                currentVersionName = "0.1.0-alpha.8",
                 channel = patStore.channel,
                 target = AppVariantTarget.HEADUNIT
             )

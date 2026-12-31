@@ -1,0 +1,88 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg width="1280" height="720" viewBox="0 0 1280 720" xmlns="http://www.w3.org/2000/svg">
+  <title>YuaNav 方案 A — 待命主頁夜間模式</title>
+  <desc>匿名測試示意資料 · 儀表式單一平面設計 · 待命主頁 · 簡潔連線狀態 + 設定入口 · 無假導航</desc>
+  
+  <!-- 深石墨底 -->
+  <rect width="1280" height="720" fill="#1C1E22"/>
+  
+  <!-- 頂部狀態列 (48dp) -->
+  <rect width="1280" height="48" fill="#272A2F"/>
+  
+  <!-- BLE 狀態圖示 -->
+  <circle cx="20" cy="24" r="6" fill="#6BB37C"/>
+  <text x="34" y="29" font-family="Noto Sans TC, sans-serif" font-size="13" fill="#A8ACB2">BLE: 已連線</text>
+  
+  <!-- 導航模式 Badge -->
+  <rect x="140" y="14" width="100" height="20" rx="10" fill="#3D6B8F"/>
+  <text x="190" y="28" font-family="Noto Sans TC, sans-serif" font-size="11" font-weight="bold" fill="#E8E9EB" text-anchor="middle">Maps-first</text>
+  
+  <!-- 設定按鈕 -->
+  <circle cx="1250" cy="24" r="16" fill="#5A9FD4" opacity="0.3"/>
+  <text x="1250" y="30" font-family="sans-serif" font-size="18" font-weight="bold" fill="#E8E9EB" text-anchor="middle">⚙</text>
+  
+  <!-- 分隔線 -->
+  <line x1="0" y1="48" x2="1280" y2="48" stroke="#3A3D42" stroke-width="1"/>
+  
+  <!-- 待命主區域 (簡潔居中) -->
+  <g id="standby-hero" transform="translate(640, 240)">
+    <!-- 汽車圖示 (60dp, 簡潔線條風格) -->
+    <g id="car-icon" transform="translate(-30, -60)">
+      <rect x="10" y="30" width="40" height="20" rx="2" stroke="#5A9FD4" stroke-width="2.5" fill="none"/>
+      <circle cx="18" cy="52" r="5" stroke="#5A9FD4" stroke-width="2" fill="none"/>
+      <circle cx="42" cy="52" r="5" stroke="#5A9FD4" stroke-width="2" fill="none"/>
+      <path d="M 15 30 L 20 20 L 40 20 L 45 30" stroke="#5A9FD4" stroke-width="2.5" fill="none"/>
+      <line x1="30" y1="20" x2="30" y2="30" stroke="#5A9FD4" stroke-width="2"/>
+    </g>
+    
+    <!-- 主標題 -->
+    <text x="0" y="40" font-family="Noto Sans TC, sans-serif" font-size="36" font-weight="bold" fill="#E8E9EB" text-anchor="middle">等待手機分享目的地</text>
+    
+    <!-- 連線狀態 -->
+    <text x="0" y="85" font-family="Noto Sans TC, sans-serif" font-size="20" fill="#A8ACB2" text-anchor="middle">已連線：手機 測試裝置 S25U</text>
+    
+    <!-- 次要說明 -->
+    <text x="0" y="120" font-family="Noto Sans TC, sans-serif" font-size="16" fill="#70757D" text-anchor="middle">在手機端開啟 Google Maps 並分享目的地，車機將自動啟動分割畫面導航</text>
+  </g>
+  
+  <!-- 主要按鈕區域 -->
+  <g id="primary-actions" transform="translate(0, 440)">
+    <!-- 啟動分割畫面導航 (主按鈕, 居中) -->
+    <rect x="440" y="0" width="400" height="56" rx="8" fill="#5A9FD4"/>
+    <text x="640" y="36" font-family="Noto Sans TC, sans-serif" font-size="18" font-weight="bold" fill="#1C1E22" text-anchor="middle">啟動分割畫面導航</text>
+    
+    <!-- 設定 (次按鈕, 居中) -->
+    <rect x="490" y="70" width="300" height="48" rx="6" stroke="#5A9FD4" stroke-width="2" fill="none"/>
+    <text x="640" y="100" font-family="Noto Sans TC, sans-serif" font-size="16" fill="#E8E9EB" text-anchor="middle">設定</text>
+  </g>
+  
+  <!-- 分隔線 -->
+  <line x1="80" y1="600" x2="1200" y2="600" stroke="#3A3D42" stroke-width="1"/>
+  
+  <!-- 快速資訊卡片 (簡潔狀態) -->
+  <g id="quick-info" transform="translate(0, 620)">
+    <!-- 左側：藍牙配對資訊 -->
+    <g transform="translate(100, 0)">
+      <text x="0" y="20" font-family="Noto Sans TC, sans-serif" font-size="13" font-weight="bold" fill="#5A9FD4">連線資訊</text>
+      <text x="0" y="42" font-family="Noto Sans TC, sans-serif" font-size="14" fill="#E8E9EB">配對裝置：手機 測試裝置 S25U</text>
+      <text x="0" y="62" font-family="Noto Sans TC, sans-serif" font-size="13" fill="#A8ACB2">傳輸：BLE GATT v2 (加密連線)</text>
+    </g>
+    
+    <!-- 中央：當前設定摘要 -->
+    <g transform="translate(540, 0)">
+      <text x="0" y="20" font-family="Noto Sans TC, sans-serif" font-size="13" font-weight="bold" fill="#5A9FD4">當前設定</text>
+      <text x="0" y="42" font-family="Noto Sans TC, sans-serif" font-size="14" fill="#E8E9EB">語言：繁體中文 · 主題：深色 · 字級：150%</text>
+      <text x="0" y="62" font-family="Noto Sans TC, sans-serif" font-size="13" fill="#A8ACB2">分割比例：65 / 35 · 轉彎顯示：Auto</text>
+    </g>
+    
+    <!-- 右側：版本資訊 -->
+    <g transform="translate(980, 0)">
+      <text x="0" y="20" font-family="Noto Sans TC, sans-serif" font-size="13" font-weight="bold" fill="#5A9FD4">版本</text>
+      <text x="0" y="42" font-family="Noto Sans TC, sans-serif" font-size="14" fill="#E8E9EB">v0.1.0-alpha.8</text>
+      <text x="0" y="62" font-family="Noto Sans TC, sans-serif" font-size="13" fill="#A8ACB2">最後更新：2026-12-31</text>
+    </g>
+  </g>
+  
+  <!-- 頁尾標註 -->
+  <text x="640" y="712" font-family="Noto Sans TC, sans-serif" font-size="10" fill="#70757D" text-anchor="middle">匿名測試示意資料 · 方案 A 儀表式單一平面 · 待命主頁 · 無假導航</text>
+</svg>

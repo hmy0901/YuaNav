@@ -64,8 +64,10 @@ class LargeFontNavigationOverlayService : Service() {
         @Volatile
         private var instance: LargeFontNavigationOverlayService? = null
 
-        fun pushFusedGuidance(fused: FusedGuidanceState?) {
-            mainHandler.post { instance?.renderFusedGuidanceNow(fused ?: HeadunitSessionStateHolder.evaluateFreshGuidance()) }
+        fun pushFusedGuidance(@Suppress("UNUSED_PARAMETER") fused: FusedGuidanceState?) {
+            // Always evaluate the authoritative current state on the main thread so queued stale snapshots
+            // can never overwrite a newer navigation state (P2-8).
+            mainHandler.post { instance?.renderFusedGuidanceNow(HeadunitSessionStateHolder.evaluateFreshGuidance()) }
         }
 
         // Legacy entry points routed strictly through authoritative FusedGuidanceState (no raw snapshot replay!)

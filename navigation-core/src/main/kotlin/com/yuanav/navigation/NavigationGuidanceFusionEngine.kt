@@ -144,6 +144,7 @@ class NavigationGuidanceFusionEngine(
         rerouteBoundaryNotificationVersion = null
         lastRouteTransitionLiveSequence = null
         latestBySource.clear()
+        lastObservedMonotonicBySource.clear()
         hadFreshTrustedInSession = false
         clearCachedFollowingSequence()
     }
@@ -155,6 +156,7 @@ class NavigationGuidanceFusionEngine(
     @Synchronized
     fun onSourceDisconnectedOrRevoked(source: GuidanceSourceKind) {
         latestBySource.remove(source)
+        lastObservedMonotonicBySource.remove(source)
         if (cachedFollowingTurns.any { it.source == source }) {
             clearCachedFollowingSequence()
         }
@@ -276,9 +278,25 @@ class NavigationGuidanceFusionEngine(
                 hadFreshTrustedInSession = true
             }
             if (reroutingActive) {
+                // Ignore duplicate reroute with the exact same notificationVersion (P1-3)
+                val sameVersion = observation.notificationVersion != null &&
+                    observation.notificationVersion == rerouteBoundaryNotificationVersion
+                val regressedSeq = rerouteBoundaryLiveSequence != null &&
+                    observation.liveSequence != null &&
+                    observation.liveSequence <= rerouteBoundaryLiveSequence!!
+                if (sameVersion || regressedSeq) {
+                    return evaluate(evalNow)
+                }
                 rerouteBoundaryMonotonicMs = maxOf(rerouteBoundaryMonotonicMs, observation.observedMonotonicMs)
-                rerouteBoundaryLiveSequence = observation.liveSequence
-                rerouteBoundaryNotificationVersion = observation.notificationVersion
+                if (observation.liveSequence != null) {
+                    rerouteBoundaryLiveSequence = maxOf(
+                        rerouteBoundaryLiveSequence ?: observation.liveSequence,
+                        observation.liveSequence
+                    )
+                }
+                if (observation.notificationVersion != null) {
+                    rerouteBoundaryNotificationVersion = observation.notificationVersion
+                }
             } else {
                 invalidateRouteSequence(
                     markRerouting = true,
@@ -312,18 +330,21 @@ class NavigationGuidanceFusionEngine(
 
         // Guard against stale events arriving during active rerouting
         if (reroutingActive) {
-            val sequenceAfterBoundary = rerouteBoundaryLiveSequence?.let { boundary ->
-                observation.liveSequence != null && observation.liveSequence > boundary
-            } ?: (observation.observedMonotonicMs > rerouteBoundaryMonotonicMs)
-            val afterBoundary = sequenceAfterBoundary &&
-                (observation.observedMonotonicMs > rerouteBoundaryMonotonicMs ||
-                (observation.observedMonotonicMs == rerouteBoundaryMonotonicMs &&
-                    observation.liveSequence != null &&
-                    rerouteBoundaryLiveSequence != null &&
-                    observation.liveSequence > rerouteBoundaryLiveSequence!!))
-            val newNotificationVersion = observation.source != GuidanceSourceKind.GOOGLE_MAPS_NOTIFICATION ||
-                (observation.notificationVersion != null &&
-                    observation.notificationVersion != rerouteBoundaryNotificationVersion)
+            val sameSourceHasSeq = observation.liveSequence != null && rerouteBoundaryLiveSequence != null
+            val afterBoundary = when {
+                sameSourceHasSeq -> {
+                    observation.observedMonotonicMs >= rerouteBoundaryMonotonicMs &&
+                        observation.liveSequence!! > rerouteBoundaryLiveSequence!!
+                }
+                else -> observation.observedMonotonicMs > rerouteBoundaryMonotonicMs
+            }
+            val newNotificationVersion = if (observation.source == GuidanceSourceKind.GOOGLE_MAPS_NOTIFICATION) {
+                observation.notificationVersion != null &&
+                    observation.notificationVersion != rerouteBoundaryNotificationVersion
+            } else {
+                // Non-notification sources must also be strictly newer than the reroute boundary
+                observation.observedMonotonicMs > rerouteBoundaryMonotonicMs
+            }
             if (!afterBoundary || !newNotificationVersion) return evaluate(evalNow)
             // A fresh ETA-only update does not establish a new route or clear the reroute state.
             if (sanitizedManeuvers.firstOrNull()?.let(::isDisplayableFirstStep) == true) {
@@ -583,12 +604,14 @@ class NavigationGuidanceFusionEngine(
         }
 
         // Strict arrival determination: NEVER allow arrival during conflict, rerouting, reconnect replay,
-        // or when a strictly newer trusted source reports ongoing non-arrival navigation.
-        val newestTrustedObs = freshObsList.maxBy { it.observedMonotonicMs }
+        // or when a same-or-newer trusted source reports ongoing non-arrival navigation (deterministic tie-break, P2-7).
+        val maxTrustedMono = freshObsList.maxOf { it.observedMonotonicMs }
+        val newestTier = freshObsList.filter { it.observedMonotonicMs == maxTrustedMono }
+        val hasOngoingAtNewestTier = newestTier.any { !it.isExplicitArrival }
         val explicitArrival = conflictNote == null &&
             !reroutingActive &&
-            !newestTrustedObs.isReplayedOnReconnect &&
-            newestTrustedObs.isExplicitArrival
+            !hasOngoingAtNewestTier &&
+            newestTier.any { it.isExplicitArrival && !it.isReplayedOnReconnect }
 
         return FusedGuidanceState(
             sessionId = activeSessionId,

@@ -241,7 +241,7 @@ object NotificationDiagnosticsStore {
         "EXPLICIT_ARRIVAL", "REROUTING"
     )
     private val ALLOWED_KINDS = setOf("POSTED", "SCAN", "REMOVED", "DISPLAY")
-    private val ALLOWED_CATEGORIES = setOf("NAVIGATION", "STATUS", "PROGRESS", "CALL", "SOCIAL", "OTHER")
+    private val ALLOWED_CATEGORIES = setOf("NAVIGATION", "STATUS", "PROGRESS", "SOCIAL", "OTHER")
     private val ALLOWED_FUSION_DECISIONS = setOf(
         "ACCEPTED", "ACCEPTED_PARTIAL", "REJECTED", "SCANNED", "REMOVED", "UNKNOWN"
     )

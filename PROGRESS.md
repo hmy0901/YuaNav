@@ -112,3 +112,48 @@
   - 嚴格匿名驗證（`env -i curl`，零 PAT／Cookie／Authorization Header，`x-ratelimit-limit: 60`）：Repo API `HTTP 200`（`public`, `AGPL-3.0`）、Releases API `HTTP 200`（共 7 個 Release）、3 資產匿名下載皆 `HTTP 200` 且與本機 `dist/v0.1.0-alpha.7/` 位元組一致（`BYTE_IDENTICAL=YES`）、`sha256sum -c` PASS、`apksigner` V2 憑證 `E6:D5:86:...` 與 `versionCode=7` / `minSdk=29` / `targetSdk=37` 全數核對通過。
   - **誠實邊界**：匿名 API／下載驗證不等同實體裝置 OTA；`alpha.6` 與 `alpha.7` 之 V01–V13 / HU01–HU03 實機／道路項目維持 `NOT TESTED`。
   - 已歸檔兩個已合併且乾淨的 Paseo worktree（`alpha7/ble-name`、`alpha7/guidance`）；`alpha7/maps-ui` 因含已套用至 `main` 之未提交原始工作差異，依規則未強行 `--force` 刪除。
+
+
+---
+
+## `v0.1.0-alpha.8` 啟動（全面禁用無障礙服務＋非 AGY 主導車機 UI 重製）
+
+- **時間**：2026-12-31 13:08 +08:00
+- **基準核實**：
+  - `main` / `origin/main`：`d52e49d`（Tag `v0.1.0-alpha.7` → `788d7a8adcf6a1e50a50ca1bb9948136571e6314`，維持不變）。
+  - GitHub：`https://github.com/hmy0901/YuaNav`，`PUBLIC`，`AGPL-3.0-only`；倉外簽章設定 `~/.yuanav-signing/signing.properties` 存在（不讀取內容）。
+  - 資源：4 CPU、11 GiB RAM（可用 ~3.2 GiB，Swap 12 GiB）→ Gradle/模擬器嚴格序列，輕量 AI 研究／提案平行 5 個。
+  - AVD：`yuanav_api29_gms`、`yuanav_api29_aosp`、`yuadl_api35_test` 等（另有 Android 35 system image 可用）。
+  - `alpha7/maps-ui` 殘留 worktree 安全處置：比對全部 3 個已修改檔（`WindowMetricsAndSplitHelper.kt`、`GitHubPrivateUpdater.kt`、`GitHubUpdaterAndVerifierTest.kt`）與 `main` SHA-256 **100% 相同**、無未追蹤／staged 檔案；已備份原始 patch 至非公開 scratch（SHA-256 `f1c2d86c54005ca66a0121d46e78b6cdee30a8daae306474a4cd9071b64defe4`），隨後乾淨還原並透過 Paseo `archive_workspace` 移除（未使用 `--force`）。
+- **新增 `alpha.7` Tab S9 實測證據（使用者提供 3 張照片並明示）**：
+  - 分割畫面顯示：`PASS`（僅 Tab S9 分割顯示，非全自動分割／Android 10 PASS）。
+  - 窗格順序：**`FAIL`**（YuaNav 在左、Maps 在右，約 50:50；產品期望左 Maps 60% / 右 YuaNav 40%）。
+  - 通知存取：使用者明確已開啟；無障礙服務：使用者明確未開啟且**拒絕使用**（本版完全禁用無障礙服務）。
+  - ETA：曾顯示 `13:15`（部分資料可讀）；第一導航步驟：**YuaNav 顯示未知**（Maps 畫面有提示）；第 2/3 步：未顯示／未驗證。
+  - 原生 Maps「路線」選單：使用者手動可展開看到依序步驟、路段距離與部分匝道／車道資訊（結構參考已去敏化，公開檔一律使用假名路名）。
+  - UI：使用者要求全新、簡潔、高密度、低眩光、適合車載的車機介面（**非 AGY Provider 主導設計與實作**）。
+  - 地圖道路字體：無確認放大成功證據；其餘（BLE 改名、升級、OTA、偏航、抵達、通話、FYT）維持 `NOT TESTED`。
+- **Wave 1 跨 Provider 平行派工（5 個不同 Provider）**：
+  - Task A（`antigravity/gemini-4-neon`, `xhigh`）：T02 公開 Google Maps 路線資料／分享／官方 SDK／路線選單研究。
+  - Task B（`codex/gpt-6.2-sol`, `xhigh`）：T03/T01/T05/T06 通知公開欄位、首步未知根因、匿名診斷匯出、P2-1..P2-4 修復規格與無障礙移除清單。
+  - Task C（`mistral-vibe/mistral-5-0-nano`, `high`）：T04 Android 10–17 MediaProjection、本機 OCR 隱私／AGPL 授權合規獨立研究。
+  - Task D1（`kiro/claude-sonnet-4.5`, `kiro_default`）：**非 AGY 獨立提案 A**（儀表式單一平面＋SVG 原型）。
+  - Task D2（`opencode/opencode/deepseek-v4.1-flash-free`, `high`）：**非 AGY 獨立提案 B**（自適應方向圖示＋大字排版＋SVG 原型）。
+
+- **Wave 1 研究＋兩獨立非 AGY 提案＋交叉評審（6/6 Provider 全部真實參與，全部完成）**：
+  - Task A（`antigravity/gemini-4-neon`, `xhigh`）→ [task-a-public-route-data-neon.md](docs/research/alpha.8/agents/task-a-public-route-data-neon.md)：T02 原版 Maps 即時 `active route`/完整清單 `BLOCKED`；確認 Tab S9 左右相反係因 YuaNav 主動發起 `LAUNCH_ADJACENT` 時系統預設放左側（建議 One UI App Pair）；獨立路名放大維持 `BLOCKED`。
+  - Task B（`codex/gpt-6.2-sol`, `xhigh`）→ [task-b-notifications-and-core-codex.md](docs/research/alpha.8/agents/task-b-notifications-and-core-codex.md)：定位兩項可重現缺口（`EXTRA_TEXT_LINES` 未供首步來源；無首步時有效 ETA 被 UI 隱藏），產出 T01 無障礙移除清單、T03 匿名診斷白名單規格、P2-1..P2-4 修復與 `TURN_UNAVAILABLE` 呈現契約。
+  - Task C（`mistral-vibe/mistral-5-0-nano`, `high`）→ [task-c-ocr-consent-license-mistral.md](docs/research/alpha.8/agents/task-c-ocr-consent-license-mistral.md)：T04 建議 `RESEARCH ONLY`（能力 b/c `BLOCKED`，僅靜態截圖 a 可評估 Apache-2.0 Tesseract PoC，拒用專有 ML Kit），列出 14 處升版同步點與 Manifest 殘留。
+  - Task D1（`kiro/claude-sonnet-4.5`, `kiro_default`）→ [proposal-a-kiro.md](docs/research/alpha.8/design/proposal-a-kiro.md)＋4 張 SVG：儀表式單一平面提案。
+  - Task D2（`opencode/opencode/deepseek-v4.1-flash-free`, `high`）→ [proposal-b-opencode.md](docs/research/alpha.8/design/proposal-b-opencode.md)＋4 張 SVG：自適應非對稱排版提案（8 張 SVG 皆通過 XML 檢核且零真實私密路名）。
+  - Task D-Review（`copilot/auto`）→ [task-d-ui-review-copilot.md](docs/research/alpha.8/agents/task-d-ui-review-copilot.md)：評審決議以**方案 B 為主體**＋方案 A「尚未取得轉彎資訊」明確文案；拒絕方案 A 保留可選無障礙之錯誤假設、清除方案 B 保留舊偏好欄位建議。
+- **Wave 2 隔離 Git worktree 平行實作啟動（零檔案重疊）**：
+  - `alpha8/core-no-a11y`（`copilot/auto`）：T01 無障礙徹底移除（Manifest/Service/Parser/Store/Core）＋T03 通知公開欄位與匿名診斷 Store＋P2-1..P2-4＋單元測試。
+  - `alpha8/headunit-ui`（`codex/gpt-6.2-sol`, `high` — **非 AGY 主導**）：T07 車機端原創 UI 全面重製（方案 B 為主體＋方案 A 未知轉彎文案＋`NotificationDiagnosticsStore` 停車診斷匯出 UI＋T08 One UI App Pair 指引＋≥48dp 觸控＋零無障礙）。
+- **Wave 2 整合、審查修復與全量驗證（完成）**：
+  - `alpha8/core-no-a11y`（`a420cc9`，Copilot，17 檔）與 `alpha8/headunit-ui`（`dab5337`，Codex `gpt-6.2-sol` 非 AGY 主導，19 檔）零衝突合併至 `main`。
+  - 獨立審查：`opencode/deepseek-v4.1-flash-free` 審查 `a420cc9` 揭露真實 3 P1 + 10 P2（主控已全數修復：P1-1..P1-3、P2-1..P2-4、P2-6..P2-9、`CallStyle` 排除）；`kiro/claude-sonnet-4.5` 審查 `dab5337` 誤查 `main`，主控已直接以 `git grep` 核實 `dab5337` UI/XML/strings 為 0 筆 Maps 無障礙殘留。
+  - 測試與真實 bug 修復：`NavigationGuidanceFusionEngineTest` 巢狀 `@Test` 與重複 `aaLeft`、`GoogleMapsNotificationParser` 的 `bestInstructionLine`/`nextDistM`、`HeadunitGuidanceScroll.onMeasure` 寬高判定與 `<520dp` 防裁切壓縮 pass、`HeadunitMainActivity.renderFusedGuidance()` 驗證 `sessionGeneration` 防前行程 `ARRIVED` 劫持新行程。
+  - 14 處功能性版本號與 `User-Agent` 對齊 `0.1.0-alpha.8`（`versionCode=8`）。
+  - `./gradlew test :headunit:lintVitalRelease :mobile:lintVitalRelease :headunit:assembleRelease :mobile:assembleRelease --no-daemon` → **`BUILD SUCCESSFUL`（`99 / 99` PASS，25 套件，0 失敗）**。
+  - 正式簽章產物：`dist/v0.1.0-alpha.8/`（V2 SHA-256 `E6:D5:86:...`、`minSdk=29`、`targetSdk=37`、零 `AccessibilityService`、零 `mediaProjection`、ZIP `bad=[]`、`PRIVATE_STREET_HITS=0`）。

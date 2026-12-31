@@ -1518,7 +1518,7 @@ class HeadunitMainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         mapContainer.isVisible = hasLegacyStage
         panelDivider.isVisible = hasLegacyStage && !hidePanel
         guidanceScroll.isVisible = !hidePanel
-        guidanceScroll.useWideMaster = isRealGuidance && isWide
+        guidanceScroll.useWideMaster = isRealGuidance
         guidanceScroll.panelScale = appearanceStore.headunitPanelFontScale.multiplier
         guidanceScroll.requestLayout()
 
@@ -1791,9 +1791,11 @@ class HeadunitMainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     }
 
     internal fun renderFusedGuidance(fused: FusedGuidanceState) {
-        val display = fused.toGuidanceDisplay(
-            etaFormatter, coordinator.snapshot().state == NavigationCoordinator.State.ARRIVED
-        )
+        val snap = coordinator.snapshot()
+        val token = HeadunitSessionStateHolder.captureSessionToken()
+        val confirmedArrival = snap.state == NavigationCoordinator.State.ARRIVED &&
+            snap.sessionGeneration == token.coordinatorGeneration
+        val display = fused.toGuidanceDisplay(etaFormatter, confirmedArrival)
         panelMessageCode = display.messageCode
         val isMaps = HeadunitSessionStateHolder.displayMode == HeadunitDisplayMode.COMPANION_SPLIT_OR_ASSIST
         val grantNotificationAccess = isMaps &&
@@ -2591,15 +2593,17 @@ class HeadunitGuidanceScroll(context: Context, attrs: AttributeSet?) : ScrollVie
         val density = resources.displayMetrics.density
         val viewportWidth = MeasureSpec.getSize(widthMeasureSpec)
         val viewportHeight = MeasureSpec.getSize(heightMeasureSpec)
-        val wide = useWideMaster && viewportWidth >= 600 * density
+        val wide = useWideMaster && viewportWidth >= viewportHeight && viewportWidth >= 600 * density
         val primaryWidth = (viewportWidth / density * if (wide) 0.6f else 1f).toInt()
         val supportWidth = (viewportWidth / density * if (wide) 0.4f else 1f).toInt()
         val height = (viewportHeight / density).toInt()
         val effectiveScale = panelScale * resources.configuration.fontScale
-        val compact = height < 460
-        val primaryPadding = ((primaryWidth - 280) / 14 + 12).coerceIn(10, 38)
-        val arrowSize = (primaryWidth * 0.32f).toInt().coerceIn(56, if (compact) 164 else 300)
-            .coerceAtMost((height * 0.57f).toInt().coerceAtLeast(44))
+        val compact = height < 520
+        val veryCompact = height < 460
+        val primaryPadding = ((primaryWidth - 280) / 14 + 12).coerceIn(8, 34)
+        val arrowSize = (primaryWidth * (if (wide) 0.30f else 0.25f)).toInt()
+            .coerceIn(if (compact) 48 else 56, if (compact) 112 else 260)
+            .coerceAtMost((height * (if (compact) 0.26f else 0.22f)).toInt().coerceAtLeast(48))
 
         body.orientation = if (wide) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
         body.resize(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, 1f)
@@ -2610,8 +2614,8 @@ class HeadunitGuidanceScroll(context: Context, attrs: AttributeSet?) : ScrollVie
         support.resize(if (wide) 0 else match, if (wide) match else wrap, if (wide) 2f else 0f)
         divider.isVisible = wide
         divider.resize(dp(1), match)
-        primary.setPadding(dp(primaryPadding), dp(8), dp(primaryPadding), dp(8))
-        support.setPadding(dp(if (wide) 14 else 12), dp(4), dp(if (wide) 14 else 12), dp(4))
+        primary.setPadding(dp(primaryPadding), dp(if (compact) 4 else 6), dp(primaryPadding), dp(if (compact) 4 else 6))
+        support.setPadding(dp(if (wide) 14 else 12), dp(if (compact) 2 else 4), dp(if (wide) 14 else 12), dp(if (compact) 2 else 4))
         direction.resize(dp(arrowSize + 8), wrap)
         arrow.resize(match, dp(arrowSize))
         val tripTextWidth = (supportWidth - if (wide) 44 else 40) / effectiveScale
@@ -2621,35 +2625,51 @@ class HeadunitGuidanceScroll(context: Context, attrs: AttributeSet?) : ScrollVie
         tripRemaining.resize(if (twoTripRows) match else 0, wrap, if (twoTripRows) 0f else 2f)
         tripEta.resize(if (twoTripRows) match else 0, wrap, if (twoTripRows) 0f else 1f)
 
-        val distanceCap = (height * 0.21f).coerceAtLeast(36f)
-        val roadCap = (height * 0.10f).coerceAtLeast(20f)
-        val distanceBase = ((primaryWidth - 320) * 0.14f + 48).coerceIn(32f, 148f)
-        val roadBase = ((primaryWidth - 320) * 0.051f + 24).coerceIn(17f, 55f)
+        val distanceCap = (height * if (compact) 0.12f else 0.15f).coerceAtLeast(28f)
+        val roadCap = (height * if (compact) 0.07f else 0.09f).coerceAtLeast(18f)
+        val distanceBase = ((primaryWidth - 320) * 0.14f + 46).coerceIn(30f, 136f)
+        val roadBase = ((primaryWidth - 320) * 0.051f + 22).coerceIn(16f, 52f)
         resizeText(R.id.tvNextTurnDistance, distanceBase, distanceCap)
         resizeText(R.id.tvNextTurnRoad, roadBase, roadCap)
-        resizeText(R.id.tvNextTurnDirection, 16f, if (compact) 27f else 44f)
-        resizeText(R.id.tvPrimaryMessage, 20f, if (compact) 29f else 48f)
-        resizeText(R.id.tvWaitingTitle, 24f, if (compact) 34f else 58f)
-        resizeText(R.id.tvEta, if (supportWidth > 450) 30f else 23f, if (compact) 34f else 64f)
-        resizeText(R.id.tvRemainingTime, 19f, if (compact) 28f else 40f)
-        resizeText(R.id.tvRemainingDistance, 19f, if (compact) 28f else 40f)
+        resizeText(R.id.tvNextTurnDirection, if (compact) 14f else 16f, if (veryCompact) 22f else if (compact) 24f else 38f)
+        resizeText(R.id.tvPrimaryMessage, if (compact) 16f else 20f, if (veryCompact) 24f else if (compact) 26f else 44f)
+        resizeText(R.id.tvWaitingTitle, if (compact) 20f else 24f, if (veryCompact) 30f else if (compact) 32f else 54f)
+        resizeText(R.id.tvEta, if (supportWidth > 450) 28f else if (compact) 20f else 22f, if (compact) 28f else 56f)
+        resizeText(R.id.tvRemainingTime, if (compact) 16f else 18f, if (compact) 22f else 36f)
+        resizeText(R.id.tvRemainingDistance, if (compact) 16f else 18f, if (compact) 22f else 36f)
 
         val showOptions = findViewById<View>(R.id.companionHostContainer).isVisible
         primary.gravity = if (wide && !showOptions) Gravity.CENTER_VERTICAL else Gravity.TOP
         applyOptionalVisibility()
         super.onMeasure(widthMeasureSpec, heightMeasureSpec)
 
-        // Each pass frees a lower-priority row while preserving the first step and trip values.
-        for (id in optionalIds) {
-            if (getChildAt(0).measuredHeight <= measuredHeight) break
-            val optional = findViewById<View>(id)
-            if (optional.isVisible) {
-                optional.isVisible = false
-                updateLegend()
+        if (measuredHeight > 0) {
+            // Each pass frees a lower-priority row while preserving the first step and trip values.
+            for (id in optionalIds) {
+                if (getChildAt(0).measuredHeight <= measuredHeight) break
+                val optional = findViewById<View>(id)
+                if (optional.isVisible) {
+                    optional.isVisible = false
+                    updateLegend()
+                    super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+                }
+            }
+            // Final compact squeeze pass for ultra-tight viewports (e.g. 320x480 @ 200% font scale)
+            // so the primary arrow, ETA, and >=48dp end-navigation button never clip vertically.
+            if (getChildAt(0).measuredHeight > measuredHeight) {
+                primary.gravity = Gravity.TOP
+                val tightArrow = dp(44)
+                arrow.resize(match, tightArrow)
+                direction.resize(dp(52), wrap)
+                primary.setPadding(dp(8), dp(2), dp(8), dp(2))
+                support.setPadding(dp(8), dp(2), dp(8), dp(2))
+                resizeText(R.id.tvNextTurnDistance, 26f, 28f)
+                resizeText(R.id.tvNextTurnRoad, 15f, 17f)
+                resizeText(R.id.tvNextTurnDirection, 12f, 14f)
+                resizeText(R.id.tvEta, 18f, 22f)
                 super.onMeasure(widthMeasureSpec, heightMeasureSpec)
             }
         }
-        if (getChildAt(0).measuredHeight > measuredHeight) primary.gravity = Gravity.TOP
     }
 
     private fun applyOptionalVisibility() {

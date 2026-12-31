@@ -117,6 +117,11 @@ class GoogleMapsNotificationCompanionService : NotificationListenerService() {
 
     override fun onListenerConnected() {
         super.onListenerConnected()
+        try {
+            com.yuanav.ui.YuaNavAppearanceStore(this).runAlpha8UpgradeMigrationIfNeeded()
+        } catch (_: RuntimeException) {
+            // Best-effort service-only preference cleanup; Activity startup also retries.
+        }
         isConnected = true
         recordListenerState()
         val now = SystemClock.elapsedRealtime()
@@ -206,6 +211,17 @@ class GoogleMapsNotificationCompanionService : NotificationListenerService() {
         if (sbn.packageName != GoogleMapsIntentHandoffProvider.GOOGLE_MAPS_PACKAGE) return
         val notif = sbn.notification ?: return
         val extras = notif.extras
+        // Explicitly exclude CallStyle notifications (never inspect or diagnose call metadata, P2-3).
+        val templateName = try {
+            extras?.getString(Notification.EXTRA_TEMPLATE)
+        } catch (_: RuntimeException) {
+            null
+        }
+        if (notif.category == Notification.CATEGORY_CALL ||
+            templateName == "android.app.Notification\$CallStyle"
+        ) {
+            return
+        }
         val diagnosticsEnabled = NotificationDiagnosticsStore.isEnabled()
         val fieldStatuses = if (diagnosticsEnabled) {
             LinkedHashMap<String, NotificationDiagnosticsStore.FieldMetadata>()
@@ -248,21 +264,25 @@ class GoogleMapsNotificationCompanionService : NotificationListenerService() {
                 if (diagnosticsEnabled) hintsFor(raw) else emptySet()
             ))
             var fieldTruncated = false
+            var fieldLineCount = 0
             val lines = raw.split('\n', '\r').filter { it.isNotBlank() }
             lines.forEachIndexed { index, text ->
-                if (parsedLines.size >= MAX_EXTRA_LINES) {
+                if (fieldLineCount >= MAX_EXTRA_LINES) {
                     truncated = true
                     fieldTruncated = true
                     return@forEachIndexed
                 }
-                if (text.length > MAX_FIELD_CHARS) {
+                val cleanRaw = text.trim()
+                val clean = if (cleanRaw.length > MAX_FIELD_CHARS) {
                     truncated = true
                     fieldTruncated = true
-                    return@forEachIndexed
+                    cleanRaw.take(MAX_FIELD_CHARS)
+                } else {
+                    cleanRaw
                 }
-                val clean = text.trim()
                 if (clean.isNotEmpty()) {
                     parsedLines += GoogleMapsNotificationParser.NotificationTextLine(fieldName, index, clean)
+                    fieldLineCount++
                 }
             }
             if (fieldTruncated) {
@@ -315,21 +335,26 @@ class GoogleMapsNotificationCompanionService : NotificationListenerService() {
                     lineCountBucket(usable.size),
                     if (diagnosticsEnabled) usable.joinToString(" ") { it.toString() }.let(::hintsFor) else emptySet()
                 ))
+                var textLinesTruncated = false
+                var textLinesAccepted = 0
                 usable.forEachIndexed { index, line ->
-                    if (parsedLines.size >= MAX_EXTRA_LINES) {
-                        truncated = true
+                    if (textLinesAccepted >= MAX_EXTRA_LINES) {
+                        textLinesTruncated = true
                         return@forEachIndexed
                     }
-                    val content = line.toString().trim()
-                    if (content.length > MAX_FIELD_CHARS) {
-                        truncated = true
-                        return@forEachIndexed
+                    val contentRaw = line.toString().trim()
+                    val content = if (contentRaw.length > MAX_FIELD_CHARS) {
+                        textLinesTruncated = true
+                        contentRaw.take(MAX_FIELD_CHARS)
+                    } else {
+                        contentRaw
                     }
                     if (content.isNotEmpty()) {
                         parsedLines += GoogleMapsNotificationParser.NotificationTextLine("android.textLines", index, content)
+                        textLinesAccepted++
                     }
                 }
-                if (truncated) {
+                if (textLinesTruncated) {
                     fieldStatuses?.get("android.textLines")?.let {
                         setFieldStatus("android.textLines", it.copy(state = "truncated"))
                     }
@@ -480,7 +505,14 @@ class GoogleMapsNotificationCompanionService : NotificationListenerService() {
         }
         if (!parsed.isExplicitFinalArrival && !parsed.isRerouting) {
             synchronized(versionIndex) {
-                acceptedNavigationByKey.clear()
+                // Keep per-key continuity entries (do NOT clear other active keys, P2-4)
+                val expireIterator = acceptedNavigationByKey.entries.iterator()
+                while (expireIterator.hasNext()) {
+                    val entry = expireIterator.next()
+                    if (receivedAtMs - entry.value.observedAtMs > GoogleMapsNotificationParser.DEFAULT_STALE_TIMEOUT_MS) {
+                        expireIterator.remove()
+                    }
+                }
                 acceptedNavigationByKey[continuityKey] = AcceptedNavigation(
                     sessionId = token.sessionId,
                     telemetryEpoch = token.telemetryEpoch,

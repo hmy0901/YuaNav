@@ -60,7 +60,7 @@ class OkHttpGitHubUpdaterTransport(
 ) : UpdaterHttpTransport {
     companion object {
         /** Default `YuaNav-Updater/<version>` identifier; kept aligned with the app release line. */
-        const val DEFAULT_USER_AGENT_VERSION = "0.1.0-alpha.7"
+        const val DEFAULT_USER_AGENT_VERSION = "0.1.0-alpha.8"
 
         private val ALLOWED_HOSTS = setOf(
             "api.github.com",
@@ -183,7 +183,7 @@ class OkHttpGitHubUpdaterTransport(
 }
 
 /**
- * Shared GitHub Release updater for `mobile` and `headunit` (v0.1.0-alpha.7).
+ * Shared GitHub Release updater for `mobile` and `headunit` (v0.1.0-alpha.8).
  *
  * - Supports anonymous public GitHub Releases without requiring any PAT (`allowAnonymousPublic = true`).
  * - Queries `/repos/{owner}/{repo}/releases?per_page=20` (NEVER `/releases/latest`, which omits prereleases).

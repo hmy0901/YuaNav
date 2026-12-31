@@ -4,6 +4,34 @@ All notable changes to YuaNav will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.0-alpha.8] - 2026-12-31 (Prerelease — 完全移除無障礙服務、非 AGY 主導車機 UI 全面重製、通知完整公開欄位與匿名診斷、P2-1..P2-4 修復)
+
+### Removed (Policy Change — [ADR-015](docs/research/adr/ADR-015-no-accessibility-and-headunit-ui-redesign.md))
+- **T01 徹底移除 Google Maps `AccessibilityService` 依賴**：刪除 `GoogleMapsAccessibilityDataSourceService`、`GoogleMapsAccessibilityParser`、`yuanav_maps_accessibility_config.xml`、Manifest `<service>`（`BIND_ACCESSIBILITY_SERVICE`）、`GuidanceSourceKind.GOOGLE_MAPS_ACCESSIBILITY`、`ACCESSIBILITY_TTL_MS`、`EnvironmentCapabilities.accessibilityAssistEnabled`、`hasOtherLiveSource`、舊偏好公開存取器及三語 UI/字串入口。雙端發布 APK 已驗證零無障礙服務元件；**保留 YuaNav 自身 UI 之 TalkBack `android:contentDescription`**。
+- 新增 `schema v6 → v8` 單次原子升級遷移（及 service-only 啟動清理），僅移除 `pref_a11y_source_consented` / `pref_a11y_source_enabled`，完整保留 BLE 配對、顯示名稱、語言、主題、字級、導航模式與回家設定。
+
+### Added & Redesigned
+- **T07 車機端原創 UI 全面重製（嚴格由非 AGY Provider 主導）**：經 Kiro（方案 A）與 OpenCode DeepSeek（方案 B）獨立提案及 Copilot 封存評審後，由 **Codex（`gpt-6.2-sol`, `high`）** 主導實作方案 B 為主體＋方案 A 未知轉彎文案：
+  - 平面低眩光語彙（夜間深石板灰 `#0E1519`／暖米白 `#F1EDE3`、日間暖灰 `#ECE9E1`／深青 `#1E5B58`），消除大圓角卡片堆疊、巨大 Logo 與重複「導航中」。
+  - 依視窗尺寸自動切換寬橫向 60/40 與窄直式分割母版（涵蓋 `320×480`～`1920×1080`）；原創「方脊切角」`ManeuverArrowView`（`UNKNOWN` 絕不畫圓點或假箭頭）；所有互動按鈕 ≥48×48dp；極窄視窗 200% 字級防裁切壓縮 pass。
+  - 保留手機端 `mobile` `alpha.7` 既有 UI。
+- **T03.4 本機匿名通知診斷（`NotificationDiagnosticsStore`）**：預設關閉、僅停車手動啟動（最長 5 分鐘）、純 RAM ring buffer（64 筆／32 KiB／15 分鐘留存）、嚴格白名單 JSON（零其他 App／原始文字／路名／精確時間或距離），支援一鍵清除與 SAF `ACTION_CREATE_DOCUMENT` 匯出。
+- **T08 One UI App Pair 一次性短指引**：說明 Tab S9 左右相反 50:50 係因 YuaNav 主動發起 `LAUNCH_ADJACENT`，並引導停車時一次性建立「左 Maps 60% / 右 YuaNav 40%」App Pair。
+
+### Fixed & Hardened
+- **T03 通知公開欄位與首步解析**：讀取並保留 base/expanded provenance（`EXTRA_TITLE`、`EXTRA_TITLE_BIG`、`EXTRA_TEXT`、`EXTRA_BIG_TEXT`、`EXTRA_TEXT_LINES`、`EXTRA_SUB_TEXT`、`EXTRA_INFO_TEXT`、`EXTRA_SUMMARY_TEXT`、`tickerText`、API 36+ `shortCriticalText`），修復 `EXTRA_TEXT_LINES` 可供給首步與 `Then`、逐欄 8 行／200 字截斷與獨立 `textLinesTruncated`；排除 `CallStyle` 通知與診斷類別；強化繁簡英「朝…前進」「前往…（文字性操作無假方向）」「隨後」「第二個／二号出口」`.5 km`、`0.5 千米`、嚴格 `ETA` 標籤詞界；修復 `bestInstructionLine` 誤選「導航中」及 `nextDistM` 同組回退。
+- **T05/T06 呈現契約與 P2-1..P2-4 修復**：
+  - `firstTurnUnavailable`：有新鮮 ETA 但缺首步時顯示真實 ETA＋「尚未取得轉彎資訊」（無假箭頭與推測文案）；`firstStepIsTextOnly`：顯示文字性操作＋ETA、無箭頭。
+  - P2-1 移除 wall-clock 預檢改單調時序＋有界版本索引；P2-2 重連掃描僅供診斷不寫 live；P2-3 `retiredRevisions` 有界 LRU(32)＋TTL(120s)；P2-4 `reroutingActive` 允許同簽章新 live 版本恢復；多 key arrival 連續性保留；同毫秒 arrival tie-break；overlay 執行當下重算；修復前行程 `ARRIVED` 狀態未比對 `sessionGeneration` 劫持新行程之 bug。
+- 雙端升版至 `0.1.0-alpha.8`（`versionCode=8`），`OkHttpGitHubUpdaterTransport` `User-Agent` 對齊 `0.1.0-alpha.8`。
+
+### Verified & Honest Limitations
+- 全 14 模組 **`99 / 99` 自動化測試 PASS（25 套件）**、雙端 `lintVitalRelease` PASS、0 新增運行期依賴、正式簽章 V2 指紋一致（`E6:D5:86:...`）。
+- T02 原版 Maps 即時 `active route` 與完整「路線」選單在零無障礙條件下仍為 **`BLOCKED`**；T04 本機 OCR 維持 **`RESEARCH ONLY`**；獨立放大 Maps 路名維持 **`BLOCKED`**。
+- 本輪未重啟 API 29 TCG 模擬器（`NOT TESTED`）；實體 S25 Ultra / Tab S9 / FYT Android 10 車機 V01–V13 與 HU01–HU03 維持 **`NOT TESTED`**。
+
+---
+
 ## [0.1.0-alpha.7] - 2026-12-31 (Prerelease — 雙端自訂 YuaNav 藍牙顯示名稱同步免重配、T03–T05 導航可信度／偏航防回灌／抵達防誤判硬化、Auto/1/2/3 上限設定、BAL 與公開更新器政策修正)
 
 ### Added

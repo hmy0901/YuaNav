@@ -296,7 +296,6 @@ class HeadunitGuidanceReliabilityTest {
         ctrl1.pause().stop().destroy()
         assertTrue(HeadunitSessionStateHolder.onFusedGuidanceChanged != null)
         assertTrue(GoogleMapsNotificationCompanionService.onCompanionGuidanceWithSession != null)
-        assertTrue(GoogleMapsAccessibilityDataSourceService.onAccessibilityObservationWithSession != null)
 
         ctrl2.pause().stop().destroy()
         assertNull(HeadunitSessionStateHolder.onFusedGuidanceChanged)

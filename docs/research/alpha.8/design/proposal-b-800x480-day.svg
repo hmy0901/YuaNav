@@ -1,0 +1,136 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="800" height="480" viewBox="0 0 800 480" role="img" aria-labelledby="title desc">
+  <title id="title">方案 B：寬橫向日間導航（800×480）</title>
+  <desc id="desc">匿名測試示意資料。左區主方向與巨幅距離佔約 60% 寬度，右區垂直後續路口與行程資訊。</desc>
+  <rect width="800" height="480" fill="#ECE9E1"/>
+
+  <g font-family="'Noto Sans TC','Noto Sans CJK TC','PingFang TC','Microsoft JhengHei','Source Han Sans TC',sans-serif" font-variant-numeric="tabular-nums">
+
+    <!-- 頂部狀態條 -->
+    <rect x="0" y="0" width="800" height="48" fill="#F6F4EE"/>
+    <line x1="0" y1="48" x2="800" y2="48" stroke="#C6C1B5" stroke-width="1"/>
+
+    <g transform="translate(18,13)">
+      <path d="M5 21 V11 L10 6 H20" fill="none" stroke="#1E5B58" stroke-width="2.8" stroke-linecap="butt" stroke-linejoin="miter"/>
+      <polygon points="26,6 18.5,1.3 18.5,10.7" fill="#1E5B58"/>
+    </g>
+    <text x="50" y="32" font-size="16" font-weight="700" fill="#1B2325">YuaNav</text>
+
+    <line x1="122" y1="12" x2="122" y2="36" stroke="#C6C1B5" stroke-width="1"/>
+    <rect x="134" y="15" width="3" height="18" fill="#1E5B58"/>
+    <text x="144" y="32" font-size="12.5" font-weight="600" fill="#1E5B58">導航中</text>
+
+    <circle cx="198" cy="29" r="3.2" fill="#1E5B58"/>
+    <text x="207" y="33" font-size="11.5" fill="#3E4A4E">BLE 已連線</text>
+
+    <text x="286" y="33" font-size="11" fill="#556164">來源：Google Maps 通知</text>
+
+    <!-- 右側 48dp 觸控控制項 -->
+    <line x1="608" y1="0" x2="608" y2="48" stroke="#C6C1B5" stroke-width="1"/>
+    <line x1="656" y1="10" x2="656" y2="38" stroke="#C6C1B5" stroke-width="1"/>
+    <line x1="704" y1="10" x2="704" y2="38" stroke="#C6C1B5" stroke-width="1"/>
+    <line x1="752" y1="10" x2="752" y2="38" stroke="#C6C1B5" stroke-width="1"/>
+
+    <g transform="translate(621,13)">
+      <circle cx="11" cy="11" r="4.6" fill="none" stroke="#1B2325" stroke-width="1.6"/>
+      <line x1="11" y1="1.5" x2="11" y2="4.4" stroke="#1B2325" stroke-width="1.6"/>
+      <line x1="11" y1="17.6" x2="11" y2="20.5" stroke="#1B2325" stroke-width="1.6"/>
+      <line x1="1.5" y1="11" x2="4.4" y2="11" stroke="#1B2325" stroke-width="1.6"/>
+      <line x1="17.6" y1="11" x2="20.5" y2="11" stroke="#1B2325" stroke-width="1.6"/>
+      <line x1="4.3" y1="4.3" x2="6.4" y2="6.4" stroke="#1B2325" stroke-width="1.6"/>
+      <line x1="15.6" y1="15.6" x2="17.7" y2="17.7" stroke="#1B2325" stroke-width="1.6"/>
+      <line x1="17.7" y1="4.3" x2="15.6" y2="6.4" stroke="#1B2325" stroke-width="1.6"/>
+      <line x1="6.4" y1="15.6" x2="4.3" y2="17.7" stroke="#1B2325" stroke-width="1.6"/>
+    </g>
+    <text x="680" y="29" text-anchor="middle" font-size="10.5" font-weight="600" fill="#1B2325">125%</text>
+    <text x="728" y="29" text-anchor="middle" font-size="10" font-weight="600" fill="#1B2325">60/40</text>
+    <g transform="translate(765,13)">
+      <circle cx="11" cy="11" r="2.8" fill="none" stroke="#1B2325" stroke-width="1.6"/>
+      <line x1="11" y1="2" x2="11" y2="5" stroke="#1B2325" stroke-width="1.6"/>
+      <line x1="11" y1="17" x2="11" y2="20" stroke="#1B2325" stroke-width="1.6"/>
+      <line x1="2" y1="11" x2="5" y2="11" stroke="#1B2325" stroke-width="1.6"/>
+      <line x1="17" y1="11" x2="20" y2="11" stroke="#1B2325" stroke-width="1.6"/>
+      <line x1="4.6" y1="4.6" x2="6.7" y2="6.7" stroke="#1B2325" stroke-width="1.6"/>
+      <line x1="15.3" y1="15.3" x2="17.4" y2="17.4" stroke="#1B2325" stroke-width="1.6"/>
+      <line x1="17.4" y1="4.6" x2="15.3" y2="6.7" stroke="#1B2325" stroke-width="1.6"/>
+      <line x1="6.7" y1="15.3" x2="4.6" y2="17.4" stroke="#1B2325" stroke-width="1.6"/>
+    </g>
+
+    <!-- 左區主視覺 60%（0–480） -->
+    <rect x="0" y="49" width="480" height="431" fill="#F6F4EE"/>
+    <rect x="0" y="49" width="4" height="431" fill="#1E5B58"/>
+
+    <text x="28" y="88" font-size="14" fill="#3E4A4E" letter-spacing="0.5">下一個轉彎</text>
+    <rect x="28" y="99" width="34" height="3" fill="#1E5B58"/>
+
+    <!-- 原創方脊切角左轉箭頭 -->
+    <g transform="translate(55,132) scale(3.3333)">
+      <path d="M31 45 V32 L26 27 H16" fill="none" stroke="#1B2325" stroke-width="7" stroke-linecap="butt" stroke-linejoin="miter"/>
+      <polygon points="3,27 18,12 18,42" fill="#1B2325"/>
+    </g>
+    <text x="112" y="324" text-anchor="middle" font-size="22" font-weight="700" fill="#1B2325">左轉</text>
+
+    <text x="216" y="124" font-size="12" fill="#556164" letter-spacing="0.5">距離路口</text>
+    <text x="216" y="214" font-size="68" font-weight="700" fill="#1B2325">280</text>
+    <text x="348" y="212" font-size="22" font-weight="600" fill="#3E4A4E">公尺</text>
+
+    <line x1="216" y1="242" x2="456" y2="242" stroke="#C6C1B5" stroke-width="1"/>
+    <text x="216" y="272" font-size="12" fill="#556164" letter-spacing="0.5">轉入</text>
+    <text x="216" y="314" font-size="28" font-weight="700" fill="#1B2325">測試戊大道二段</text>
+    <text x="216" y="350" font-size="14" fill="#3E4A4E">目前：測試甲路</text>
+
+    <text x="28" y="394" font-size="13" fill="#556164">行經：測試甲路 → 測試戊大道二段</text>
+    <text x="28" y="462" font-size="11" fill="#556164">匿名測試示意資料 · 路名為測試假名</text>
+
+    <!-- 右區 40%（480–800）：後續路口 + 行程 + 操作 -->
+    <rect x="480" y="49" width="320" height="431" fill="#E2DED4"/>
+    <line x1="480" y1="49" x2="480" y2="480" stroke="#C6C1B5" stroke-width="1"/>
+
+    <text x="502" y="82" font-size="12" fill="#3E4A4E" letter-spacing="1">後續路口</text>
+    <text x="782" y="82" text-anchor="end" font-size="11" fill="#556164">共 3 個路口</text>
+
+    <!-- 第 2 個路口 -->
+    <g transform="translate(502,112)">
+      <path d="M17 45 V32 L22 27 H32" fill="none" stroke="#1B2325" stroke-width="7" stroke-linecap="butt" stroke-linejoin="miter"/>
+      <polygon points="45,27 30,12 30,42" fill="#1B2325"/>
+    </g>
+    <text x="566" y="122" font-size="12.5" font-weight="600" fill="#1E5B58">右轉</text>
+    <text x="566" y="152" font-size="22" font-weight="700" fill="#1B2325">測試丙路</text>
+    <text x="782" y="148" text-anchor="end" font-size="15" font-weight="600" fill="#1B2325">1.2 公里 *</text>
+    <text x="782" y="174" text-anchor="end" font-size="11" fill="#556164">轉彎後</text>
+    <line x1="502" y1="190" x2="782" y2="190" stroke="#C6C1B5" stroke-width="1"/>
+
+    <!-- 第 3 個路口：靠右 -->
+    <g transform="translate(502,202)">
+      <g transform="rotate(-20 24 24)">
+        <path d="M17 45 V32 L22 27 H32" fill="none" stroke="#1B2325" stroke-width="7" stroke-linecap="butt" stroke-linejoin="miter"/>
+        <polygon points="45,27 30,12 30,42" fill="#1B2325"/>
+      </g>
+    </g>
+    <text x="566" y="216" font-size="12.5" font-weight="600" fill="#1E5B58">靠右</text>
+    <text x="566" y="246" font-size="22" font-weight="700" fill="#1B2325">測試甲路</text>
+    <text x="782" y="242" text-anchor="end" font-size="15" font-weight="600" fill="#1B2325">850 公尺 *</text>
+    <text x="782" y="268" text-anchor="end" font-size="11" fill="#556164">轉彎後</text>
+    <line x1="502" y1="284" x2="782" y2="284" stroke="#C6C1B5" stroke-width="1"/>
+
+    <text x="502" y="306" font-size="10.5" fill="#556164">* 路段距離：上一路口至此路口，非總累積</text>
+
+    <!-- 行程摘要（無卡片、以細線分區） -->
+    <line x1="502" y1="322" x2="782" y2="322" stroke="#C6C1B5" stroke-width="1"/>
+    <text x="502" y="344" font-size="11" fill="#556164">剩餘時間</text>
+    <text x="502" y="376" font-size="21" font-weight="700" fill="#1B2325">12 分</text>
+
+    <text x="590" y="344" font-size="11" fill="#556164">剩餘距離</text>
+    <text x="590" y="376" font-size="20" font-weight="700" fill="#1B2325">4.8 公里</text>
+
+    <text x="688" y="344" font-size="11" fill="#556164">預計抵達</text>
+    <text x="688" y="376" font-size="21" font-weight="700" fill="#1E5B58">14:32</text>
+
+    <!-- 底部操作列（48dp 觸控高度） -->
+    <rect x="502" y="414" width="88" height="48" rx="3" fill="#F6F4EE" stroke="#C6C1B5"/>
+    <text x="546" y="443" text-anchor="middle" font-size="12.5" font-weight="600" fill="#1B2325">並排 Maps</text>
+    <rect x="598" y="414" width="88" height="48" rx="3" fill="#F6F4EE" stroke="#C6C1B5"/>
+    <text x="642" y="443" text-anchor="middle" font-size="12.5" font-weight="600" fill="#1B2325">懸浮卡</text>
+    <rect x="694" y="414" width="88" height="48" rx="3" fill="#F6F4EE" stroke="#B58E83"/>
+    <text x="738" y="443" text-anchor="middle" font-size="12.5" font-weight="600" fill="#9E3C2D">結束導航</text>
+  </g>
+</svg>

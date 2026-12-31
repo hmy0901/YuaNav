@@ -1,8 +1,8 @@
 # YuaNav — 待辦事項、優先級與技術阻礙（Backlog）
 
 > **更新日期**：2026-12-31（+08:00）
-> **目前授權狀態**：**`v0.1.0-alpha.7` 實作已完成整合並通過全量自動化測試（98/98 PASS、雙端 `lintVitalRelease` PASS）**，準備發布 `v0.1.0-alpha.7`（`versionCode=7`）Public Prerelease；後續功能擴張仍維持待指令。
-> **誠實狀態提醒**：`v0.1.0-alpha.6` 與 `v0.1.0-alpha.7` 皆尚未完成使用者實體裝置測試；所有 V01–V13、HU01–HU03 實機項仍維持 `NOT TESTED`。
+> **目前狀態**：**`v0.1.0-alpha.8`（`versionCode=8`）已完成跨 Provider 開發、非 AGY 車機 UI 重製、無障礙服務徹底移除、全量測試（99/99 PASS）與正式簽章建置**，準備發布 Public Prerelease。
+> **誠實狀態提醒**：`alpha.7` 已取得 3 張 Tab S9 分割實拍（分割顯示 PASS、左右相反 50:50 FAIL、無障礙拒開、ETA 可讀但首步未知）；其餘 `alpha.8` V01–V13、HU01–HU03 實機項仍維持 `NOT TESTED`。
 
 ---
 

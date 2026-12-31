@@ -233,9 +233,9 @@ class GitHubUpdaterAndVerifierTest {
     @Test
     fun userAgentHeaderDefaultsToAlpha7AndIsForwardedByGitHubPrivateUpdater() {
         // 預設 UA 版本常量必須與發布版本線對齊
-        assertEquals("0.1.0-alpha.7", OkHttpGitHubUpdaterTransport.DEFAULT_USER_AGENT_VERSION)
+        assertEquals("0.1.0-alpha.8", OkHttpGitHubUpdaterTransport.DEFAULT_USER_AGENT_VERSION)
         // Transport 層：預設與自訂 userAgentVersion 都正確反映在 User-Agent 標頭
-        assertEquals("YuaNav-Updater/0.1.0-alpha.7", OkHttpGitHubUpdaterTransport().buildUserAgentHeader())
+        assertEquals("YuaNav-Updater/0.1.0-alpha.8", OkHttpGitHubUpdaterTransport().buildUserAgentHeader())
         assertEquals(
             "YuaNav-Updater/9.9.9-rc.1",
             OkHttpGitHubUpdaterTransport(userAgentVersion = "9.9.9-rc.1").buildUserAgentHeader()
@@ -244,7 +244,7 @@ class GitHubUpdaterAndVerifierTest {
         val defaultUpdater = GitHubPrivateUpdater()
         assertTrue(defaultUpdater.transport is OkHttpGitHubUpdaterTransport)
         assertEquals(
-            "YuaNav-Updater/0.1.0-alpha.7",
+            "YuaNav-Updater/0.1.0-alpha.8",
             (defaultUpdater.transport as OkHttpGitHubUpdaterTransport).buildUserAgentHeader()
         )
         // 自訂 userAgentVersion 必須正確傳遞至預設 transport（純單元驗證，無網路存取）

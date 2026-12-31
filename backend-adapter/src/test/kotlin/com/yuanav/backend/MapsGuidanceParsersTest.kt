@@ -197,7 +197,7 @@ class MapsGuidanceParsersTest {
         assertEquals("測試甲路", parsed.nextRoadOrTitle)
         assertEquals("向右轉進入測試甲路", parsed.instructionText)
         assertEquals(ManeuverType.UNKNOWN, parsed.followingTurn?.maneuver)
-        assertEquals("隨後上匝道", parsed.followingTurn?.rawClause)
+        assertEquals("上匝道", parsed.followingTurn?.rawClause)
         assertEquals("14:20", parsed.etaText)
         assertTrue(parsed.fieldProvenance.any { it.fieldName == "android.textLines" && it.index == 2 })
         assertNull(GoogleMapsNotificationParser.toGuidanceObservation(parsed, "session", 2_000L).rawSemanticSummary)

@@ -138,7 +138,9 @@ class YuaNavAppearanceStore(
         val shouldMigrateFromAa = hadLegacyPrefs && (legacyStoredMode == null || legacyStoredMode == "AA_SELF_MODE")
 
         val editor = prefs.edit()
-            .putInt(KEY_SETTINGS_SCHEMA_VERSION, 6)
+            .putInt(KEY_SETTINGS_SCHEMA_VERSION, maxOf(prevSchema, CURRENT_SCHEMA_VERSION))
+            .remove(KEY_A11Y_SOURCE_CONSENTED)
+            .remove(KEY_A11Y_SOURCE_ENABLED)
 
         if (shouldMigrateFromAa) {
             editor
@@ -149,8 +151,8 @@ class YuaNavAppearanceStore(
                 .putString(KEY_DEFAULT_NAV_MODE, "GOOGLE_MAPS_NATIVE")
                 .putBoolean(KEY_ALPHA6_MIGRATED_AA_BANNER, false)
         }
+        // Single atomic synchronous commit for v6 -> v8 migration (P2-9)
         editor.commit()
-        runAlpha8UpgradeMigrationIfNeeded()
 
         return Alpha6MigrationResult(
             ranMigration = true,

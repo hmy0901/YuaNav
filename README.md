@@ -1,5 +1,14 @@
 # YuaNav
 
+> **最新版本（`v0.1.0-alpha.8` Public Prerelease — `versionCode=8`，完全移除無障礙服務＋非 AGY 主導車機端 UI 全面重製＋通知完整欄位與匿名診斷）**
+> - **Repository 狀態**：`PUBLIC`，授權 **`AGPL-3.0-only`**，零新增運行期依賴，沿用 `E6:D5:86:...` 正式簽章原地升級。
+> - **`alpha.8` 核心變動**：
+>   1. **完全禁用並移除 Google Maps `AccessibilityService`（[ADR-015](docs/research/adr/ADR-015-no-accessibility-and-headunit-ui-redesign.md)）**：雙端發布 APK 零無障礙服務元件；升級遷移（schema v6→v8）保留 BLE 配對、顯示名稱、主題、語言與導航模式；保留 YuaNav 自身 UI TalkBack 語意。
+>   2. **車機端原創 UI 全面重製（非 AGY 主導：Kiro 提案 A＋OpenCode DeepSeek 提案 B→Copilot 評審→Codex `gpt-6.2-sol` 實作）**：平面低眩光語彙、寬版 60/40 與窄直式分割自適應、原創幾何箭頭（`UNKNOWN` 不畫假箭頭）、全按鈕 ≥48dp、有 ETA 無首步顯示真實 ETA＋「尚未取得轉彎資訊」。保留手機端 `alpha.7` UI。
+>   3. **通知公開欄位修復與匿名診斷**：修復 `EXTRA_TEXT_LINES` 首步解析、繁簡英／嚴格 ETA／`CallStyle` 排除、P2-1..P2-4 融合可靠性與 `NotificationDiagnosticsStore`（預設關閉、純 RAM、SAF 匿名 JSON 匯出）。
+>   4. **誠實邊界**：**`99 / 99` 自動化測試 PASS（25 套件）**、雙端 `lintVitalRelease` PASS。T02 原版 Maps 即時 `active route` 與完整步驟清單在零無障礙條件下為 **`BLOCKED`**；T04 本機 OCR 為 **`RESEARCH ONLY`**；獨立放大 Maps 路名為 **`BLOCKED`**；實體 S25 Ultra / Tab S9 / FYT 車機 V01–V13 與 HU01–HU03 維持 **`NOT TESTED`**。
+> - **文件索引（`alpha.8`）**：[YuaNav_alpha.8_Handoff.md](YuaNav_alpha.8_Handoff.md) · [ADR-015](docs/research/adr/ADR-015-no-accessibility-and-headunit-ui-redesign.md) · [docs/research/alpha.8/](docs/research/alpha.8/) · [BUILD_AND_ACCEPTANCE.md](docs/BUILD_AND_ACCEPTANCE.md)
+
 > **版本狀態（`v0.1.0-alpha.7` Public Prerelease — `versionCode=7`，原版 Google Maps 分割畫面主線＋雙端自訂 YuaNav 藍牙顯示名稱免重配＋T03–T05 導航可信度硬化）**
 > - **Repository 狀態**：已正式公開（`PUBLIC`），授權 **`AGPL-3.0-only`**，支援免 PAT 匿名公開更新檢查與下載（實機 App 內 OTA 仍待實體裝置驗證）。
 > - **`alpha.7` 核心新增與強化（零新增運行期依賴、沿用 `E6:D5:86:...` 正式簽章原地升級）**：

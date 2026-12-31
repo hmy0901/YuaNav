@@ -387,7 +387,7 @@
                                 android:id="@+id/tvUpdateSubtitle"
                                 android:layout_width="wrap_content"
                                 android:layout_height="wrap_content"
-                                android:text="v0.1.0-alpha.7 (versionCode 7)"
+                                android:text="v0.1.0-alpha.8 (versionCode 8)"
                                 android:textColor="@color/yn_text_secondary"
                                 android:textSize="12sp" />
                         </LinearLayout>
@@ -421,7 +421,7 @@
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
                             android:layout_marginTop="2dp"
-                            android:text="YuaNav v0.1.0-alpha.7 · AGPL-3.0-only · com.yuanav.mobile"
+                            android:text="YuaNav v0.1.0-alpha.8 · AGPL-3.0-only · com.yuanav.mobile"
                             android:textColor="@color/yn_text_secondary"
                             android:textSize="12sp" />
                     </LinearLayout>

@@ -1,0 +1,92 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg width="800" height="480" viewBox="0 0 800 480" xmlns="http://www.w3.org/2000/svg">
+  <title>YuaNav 方案 A — 800×480 低階車機日間模式</title>
+  <desc>匿名測試示意資料 · 儀表式單一平面設計 · 日間模式 · 激進退讓 (第 3 步隱藏、旅行資訊帶兩行)</desc>
+  
+  <!-- 淺灰白底 -->
+  <rect width="800" height="480" fill="#F2F3F5"/>
+  
+  <!-- 頂部狀態列 (48dp) -->
+  <rect width="800" height="48" fill="#FFFFFF"/>
+  
+  <!-- BLE 狀態圖示 -->
+  <circle cx="20" cy="24" r="6" fill="#2E7D3E"/>
+  <text x="34" y="29" font-family="Noto Sans TC, sans-serif" font-size="13" fill="#4A4D52">BLE</text>
+  
+  <!-- 導航模式 Badge -->
+  <rect x="80" y="14" width="90" height="20" rx="10" fill="#5A91C4"/>
+  <text x="125" y="28" font-family="Noto Sans TC, sans-serif" font-size="11" font-weight="bold" fill="#1A1C1F" text-anchor="middle">Maps-first</text>
+  
+  <!-- 設定按鈕 -->
+  <circle cx="770" cy="24" r="16" fill="#1E6BA8" opacity="0.3"/>
+  <text x="770" y="30" font-family="sans-serif" font-size="18" font-weight="bold" fill="#1A1C1F" text-anchor="middle">⚙</text>
+  
+  <!-- 分隔線 -->
+  <line x1="0" y1="48" x2="800" y2="48" stroke="#D0D2D6" stroke-width="1"/>
+  
+  <!-- 主指示區 (Hero Zone, 200% 字級) -->
+  <g id="hero-zone">
+    <!-- 箭頭圖示 (靠右, 72dp) -->
+    <g id="arrow-keep-right" transform="translate(100, 120)">
+      <!-- 淺弧度向右偏移 ~15° -->
+      <path d="M 36 60 Q 36 30 46 10" stroke="#1A1C1F" stroke-width="4" stroke-linecap="round" fill="none"/>
+      <!-- 箭頭尖端 -->
+      <path d="M 46 10 L 40 15 M 46 10 L 50 17" stroke="#1A1C1F" stroke-width="4" stroke-linecap="round" fill="none"/>
+    </g>
+    
+    <!-- 即時距離 (72sp @ 200%) -->
+    <text x="220" y="150" font-family="Noto Sans TC, sans-serif" font-size="72" font-weight="bold" fill="#000000">1.8 km</text>
+    
+    <!-- 道路名稱 (40sp @ 200%) -->
+    <text x="220" y="200" font-family="Noto Sans TC, sans-serif" font-size="40" font-weight="bold" fill="#1A1C1F">測試丁快速道路</text>
+    
+    <!-- 動作描述 (26sp @ 200%) -->
+    <text x="220" y="230" font-family="Noto Sans TC, sans-serif" font-size="26" font-weight="normal" fill="#4A4D52">靠右行駛</text>
+  </g>
+  
+  <!-- 分隔線 -->
+  <line x1="0" y1="270" x2="800" y2="270" stroke="#D0D2D6" stroke-width="1"/>
+  
+  <!-- 後續轉彎緊湊列 (第 2 步，縮小版) -->
+  <g id="following-turn-2" transform="translate(20, 290)">
+    <!-- 箭頭圖示 (左轉, 40dp @ 激進退讓) -->
+    <g id="arrow-left-turn-small" transform="translate(20, 0)">
+      <path d="M 20 30 L 20 12" stroke="#1A1C1F" stroke-width="3" stroke-linecap="round" fill="none"/>
+      <path d="M 20 12 Q 20 8 16 8 L 5 8" stroke="#1A1C1F" stroke-width="3" stroke-linecap="round" fill="none"/>
+      <path d="M 5 8 L 10 4 M 5 8 L 10 12" stroke="#1A1C1F" stroke-width="3" stroke-linecap="round" fill="none"/>
+    </g>
+    
+    <!-- 標籤 -->
+    <text x="70" y="15" font-family="Noto Sans TC, sans-serif" font-size="14" fill="#4A4D52">第 2 步</text>
+    
+    <!-- 路段距離標記 -->
+    <text x="380" y="15" font-family="Noto Sans TC, sans-serif" font-size="14" font-weight="bold" fill="#1E6BA8" text-anchor="end">路段 0.6km *</text>
+    
+    <!-- 道路名稱 (2 行) -->
+    <text x="70" y="32" font-family="Noto Sans TC, sans-serif" font-size="18" font-weight="bold" fill="#1A1C1F">測試甲路</text>
+  </g>
+  
+  <!-- 分隔線 -->
+  <line x1="0" y1="340" x2="800" y2="340" stroke="#D0D2D6" stroke-width="1"/>
+  
+  <!-- 底部旅行資訊帶 (兩行縱向 @ 800×480 窄螢幕) -->
+  <g id="trip-info" transform="translate(20, 360)">
+    <!-- 第一行：ETA + 剩餘時間 -->
+    <g>
+      <text x="0" y="15" font-family="Noto Sans TC, sans-serif" font-size="14" fill="#4A4D52">ETA</text>
+      <text x="0" y="42" font-family="Noto Sans TC, sans-serif" font-size="30" font-weight="bold" fill="#1E6BA8">15:12</text>
+      
+      <text x="200" y="15" font-family="Noto Sans TC, sans-serif" font-size="14" fill="#4A4D52">剩餘時間</text>
+      <text x="200" y="42" font-family="Noto Sans TC, sans-serif" font-size="24" font-weight="bold" fill="#2E7D3E">8 分鐘</text>
+    </g>
+    
+    <!-- 第二行：剩餘距離 -->
+    <g transform="translate(450, 0)">
+      <text x="0" y="15" font-family="Noto Sans TC, sans-serif" font-size="14" fill="#4A4D52">剩餘距離</text>
+      <text x="0" y="42" font-family="Noto Sans TC, sans-serif" font-size="24" font-weight="bold" fill="#1A1C1F">3.2 km</text>
+    </g>
+  </g>
+  
+  <!-- 頁尾標註 -->
+  <text x="400" y="472" font-family="Noto Sans TC, sans-serif" font-size="10" fill="#767A82" text-anchor="middle">匿名測試示意資料 · 方案 A 儀表式單一平面 · 日間模式 · 200% 字級激進退讓</text>
+</svg>
