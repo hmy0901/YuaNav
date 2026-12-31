@@ -34,7 +34,7 @@ import kotlin.math.roundToInt
  *   negative numbers (rejected), sub-meter values (`0.3 m` -> 1 m, never 0 m), standalone hours (`1 hr`),
  *   overflow protection, and strict ETA range validation (rejects `12:99`).
  * - Strictly separates "Then / 接著 / 随后" clauses even inside title lines with word-boundary guards
- *   (so `Thenard Road` is NEVER treated as a 2nd turn) and truncates chained "Then" clauses cleanly.
+ *   (so `Thenway 測試甲路` is NEVER treated as a 2nd turn) and truncates chained "Then" clauses cleanly.
  * - Strict final arrival matcher rejects negations ("Not yet arrived"), waypoints ("您已抵達中途站"),
  *   approaching phrases ("即將抵達"), and past-trip summaries.
  */
@@ -43,7 +43,7 @@ object GoogleMapsNotificationParser {
     private const val MAX_REASONABLE_DURATION_SECONDS = 365L * 86_400L
 
     private val DISTANCE_TOKEN_REGEX = Regex(
-        """(?<![-\u2212\d.,])(\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:[.,]\d+)?)\s*(公尺|公里|米|(?<![A-Za-z])(?:km|mi|ft|yd|m)(?![A-Za-z]))""",
+        """(?<![-\u2212\d.,])(\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:[.,]\d+)?|[.,]\d+)\s*(公尺|公里|千米|米|(?<![A-Za-z])(?:km|mi|ft|yd|m)(?![A-Za-z]))""",
         RegexOption.IGNORE_CASE
     )
     private val DURATION_HM_REGEX = Regex(
@@ -51,20 +51,20 @@ object GoogleMapsNotificationParser {
         RegexOption.IGNORE_CASE
     )
     private val REMAINING_DIST_REGEX = Regex(
-        """[·•\-|]\s*(?<![-\u2212\d.,])(\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:[.,]\d+)?)\s*(公尺|公里|米|(?<![A-Za-z])(?:km|mi|ft|yd|m)(?![A-Za-z]))""",
+        """[·•\-|]\s*(?<![-\u2212\d.,])(\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:[.,]\d+)?|[.,]\d+)\s*(公尺|公里|千米|米|(?<![A-Za-z])(?:km|mi|ft|yd|m)(?![A-Za-z]))""",
         RegexOption.IGNORE_CASE
     )
     private val ETA_TIME_REGEX = Regex(
-        """(?:(?:預計抵達|预计到达|抵達時間|到达时间|ETA)\s*[:：]?\s*)?((上午|下午|凌晨|晚上)?\s*(\d{1,2}):(\d{2})(?:\s*(AM|PM))?)(?:\s*(?:抵達|到达|ETA))?""",
+        """(?:(?:預計抵達|预计到达|抵達時間|到达时间|(?<![A-Za-z])ETA(?![A-Za-z]))\s*[:：]?\s*)?((上午|下午|凌晨|晚上)?\s*(?<![\d:])(\d{1,2}):(\d{2})(?:\s*(AM|PM))?(?![\d:A-Za-z]))(?:\s*(?:抵達|到达|(?<![A-Za-z])ETA(?![A-Za-z])))?""",
         RegexOption.IGNORE_CASE
     )
     private val ROUNDABOUT_EXIT_REGEX = Regex(
-        """(?:第\s*(\d+)\s*(?:個|个)?出口|(\d+)(?:st|nd|rd|th)\s+exit)""",
+        """(?:第\s*(\d+|一|二|三|四|五|六|七|八|九|十)\s*(?:個|个|號|号)?出口|(\d+)(?:st|nd|rd|th)\s+exit)""",
         RegexOption.IGNORE_CASE
     )
-    // Word-boundary safe "Then" splitter: prevents matching road names like "Thenard Road"
+    // Word-boundary safe "Then" splitter: prevents matching road names like "Thenway 測試甲路".
     private val THEN_CLAUSE_REGEX = Regex(
-        """(?:(?:接著|然後|接着|随后|然后)\s*[,，:：]?|(?<![A-Za-z])Then(?:\s*[,，:：]|\s+))\s*(.+)""",
+        """(?:(?:接著|隨後|然後|接着|随后|然后)\s*[,，:：]?|(?<![A-Za-z])Then(?:\s*[,，:：]|\s+))\s*(.+)""",
         RegexOption.IGNORE_CASE
     )
     private val NEGATION_MANEUVER_REGEX = Regex(
@@ -112,6 +112,12 @@ object GoogleMapsNotificationParser {
         val rawClause: String
     )
 
+    data class NotificationTextLine(
+        val fieldName: String,
+        val index: Int?,
+        val text: String
+    )
+
     data class ParsedNotificationGuidance(
         val nextRoadOrTitle: String?,
         val distanceMeters: Int?,
@@ -127,7 +133,10 @@ object GoogleMapsNotificationParser {
         val isExplicitFinalArrival: Boolean = false,
         val isRerouting: Boolean = false,
         val receivedAtEpochMs: Long,
-        val observedMonotonicMs: Long = receivedAtEpochMs
+        val observedMonotonicMs: Long = receivedAtEpochMs,
+        val instructionText: String? = null,
+        val fieldProvenance: List<NotificationTextLine> = emptyList(),
+        val ruleIds: List<String> = emptyList()
     )
 
     /**
@@ -195,6 +204,19 @@ object GoogleMapsNotificationParser {
             combined.contains("重新计算") ||
             combined.contains("Rerouting", ignoreCase = true) ||
             combined.contains("Finding best route", ignoreCase = true)
+    }
+
+    fun diagnosticHints(text: String): Set<String> {
+        val normalized = normalizeText(text)
+        return buildSet {
+            if (extractEtaText(normalized) != null) add("ETA")
+            if (detectManeuver(normalized) != ManeuverType.UNKNOWN || isTextOnlyInstruction(normalized)) add("INSTRUCTION")
+            if (THEN_CLAUSE_REGEX.containsMatchIn(normalized)) add("THEN")
+            if (parseDistanceMeters(normalized) != null) add("DISTANCE")
+            if (parseDurationSeconds(normalized) != null) add("DURATION")
+            if (isExplicitArrivalText(normalized, null, null)) add("ARRIVAL")
+            if (isReroutingText(normalized, null, null)) add("REROUTING")
+        }
     }
 
     fun detectManeuver(text: String): ManeuverType {
@@ -269,6 +291,7 @@ object GoogleMapsNotificationParser {
 
             // 8. Straight (strict word boundary on English "Head <cardinal/straight>" so "Head Road" does NOT match!)
             t.contains("直行") || t.contains("繼續行駛") || t.contains("继续行驶") ||
+                Regex("""朝.{1,24}前進|朝.{1,24}前进""").containsMatchIn(t) ||
                 Regex("""\b(?:continue(?:\s+straight)?|go\s+straight|head\s+(?:north|south|east|west|northeast|northwest|southeast|southwest|straight|toward|towards))\b""", RegexOption.IGNORE_CASE).containsMatchIn(t) ->
                 ManeuverType.STRAIGHT
 
@@ -286,15 +309,22 @@ object GoogleMapsNotificationParser {
         subText: String?,
         receivedAtEpochMs: Long = System.currentTimeMillis(),
         observedMonotonicMs: Long = receivedAtEpochMs,
-        extraLines: List<String> = emptyList()
+        extraLines: List<String> = emptyList(),
+        fieldLines: List<NotificationTextLine> = emptyList()
     ): ParsedNotificationGuidance {
         val cleanTitle = title?.let { normalizeText(it).trim() }?.takeIf { it.isNotEmpty() }
         val cleanText = text?.let { normalizeText(it).trim() }?.takeIf { it.isNotEmpty() }
         val cleanSub = subText?.let { normalizeText(it).trim() }?.takeIf { it.isNotEmpty() }
         val cleanExtraLines = extraLines.mapNotNull { normalizeText(it).trim().takeIf { s -> s.isNotEmpty() } }
 
-        val explicitArrival = isExplicitArrivalText(cleanTitle, cleanText, cleanSub)
-        val rerouting = isReroutingText(cleanTitle, cleanText, cleanSub)
+        val allTextForClassification = listOfNotNull(cleanTitle, cleanText, cleanSub) +
+            fieldLines.map { it.text } + extraLines
+        val explicitArrival = isExplicitArrivalText(
+            allTextForClassification.joinToString(" "),
+            null,
+            null
+        )
+        val rerouting = isReroutingText(allTextForClassification.joinToString(" "), null, null)
 
         // Separate any explicit "Then / 接著 / 随后" secondary clause from title, text, OR extraLines
         var primaryTitleLine = cleanTitle
@@ -335,14 +365,41 @@ object GoogleMapsNotificationParser {
             }
         }
 
-        val primaryCombined = listOfNotNull(primaryTitleLine, primaryTextLine).joinToString(" ")
-        // Distance priority: check primary title first; if title lacks distance, fall back to primary text line!
-        val nextDistM = primaryTitleLine?.let { parseDistanceMeters(it) }
-            ?: primaryTextLine?.let { parseDistanceMeters(it) }
-        val maneuver = if (explicitArrival) ManeuverType.ARRIVE else detectManeuver(primaryCombined)
-        val roundaboutExit = ROUNDABOUT_EXIT_REGEX.find(primaryCombined)?.let { m ->
-            (m.groupValues[1].ifEmpty { m.groupValues[2] }).toIntOrNull()
+        val candidateLines = buildList {
+            primaryTitleLine?.let(::add)
+            primaryTextLine?.let(::add)
+            cleanSub?.let(::add)
+            addAll(nonThenExtraLines)
         }
+        val sourceCandidates = (fieldLines.map { normalizeText(it.text).trim() } + cleanExtraLines)
+            .filter { it.isNotEmpty() }
+        val allCandidates = (candidateLines + sourceCandidates).distinct()
+        val instructionLine = allCandidates.firstOrNull {
+            detectManeuver(it) != ManeuverType.UNKNOWN || isTextOnlyInstruction(it)
+        }
+        val bestInstructionLine = instructionLine?.let { line ->
+            allCandidates.firstOrNull { candidate ->
+                detectManeuver(candidate) == detectManeuver(line) &&
+                    (parseDistanceMeters(candidate) != null ||
+                        !extractRoadNameFromClause(candidate).isNullOrBlank())
+            } ?: line
+        }
+        val primaryCombined = listOfNotNull(primaryTitleLine, primaryTextLine).joinToString(" ")
+        val stepText = bestInstructionLine ?: primaryCombined
+        val stepManeuver = if (explicitArrival) ManeuverType.ARRIVE else detectManeuver(stepText)
+        val maneuver = if (stepManeuver == ManeuverType.UNKNOWN && isTextOnlyInstruction(stepText)) {
+            ManeuverType.UNKNOWN
+        } else stepManeuver
+        // Distances are attached only to the instruction clause, never an unrelated summary.
+        val nextDistM = bestInstructionLine?.let(::parseDistanceMeters)
+            ?: if (bestInstructionLine == null) {
+                primaryTitleLine?.let(::parseDistanceMeters) ?: primaryTextLine?.let(::parseDistanceMeters)
+            } else null
+        val roundaboutExit = if (maneuver == ManeuverType.ROUNDABOUT) {
+            ROUNDABOUT_EXIT_REGEX.find(stepText)?.let { m ->
+                parseOrdinalExit(m.groupValues[1].ifEmpty { m.groupValues[2] })
+            }
+        } else null
 
         // Trip metrics: search subText first, then non-Then extraLines (never steal next-turn distance from title!)
         val metricsParts = buildList {
@@ -361,7 +418,14 @@ object GoogleMapsNotificationParser {
 
         val etaText = extractEtaText(metricsBlob)
 
-        val nextRoad = primaryTextLine ?: primaryTitleLine
+        val nextRoad = if (maneuver == ManeuverType.UNKNOWN && isTextOnlyInstruction(stepText)) {
+            null
+        } else {
+            bestInstructionLine?.let(::extractRoadNameFromClause)
+                ?: allCandidates.firstOrNull { ROAD_NAME_HINT_REGEX.containsMatchIn(it) && detectManeuver(it) == ManeuverType.UNKNOWN }
+                    ?.let(::extractRoadNameFromClause)
+                ?: if (bestInstructionLine == null) primaryTextLine ?: primaryTitleLine else null
+        }
 
         return ParsedNotificationGuidance(
             nextRoadOrTitle = nextRoad,
@@ -378,7 +442,16 @@ object GoogleMapsNotificationParser {
             isExplicitFinalArrival = explicitArrival,
             isRerouting = rerouting,
             receivedAtEpochMs = receivedAtEpochMs,
-            observedMonotonicMs = observedMonotonicMs
+            observedMonotonicMs = observedMonotonicMs,
+            instructionText = bestInstructionLine?.let(::instructionClause),
+            fieldProvenance = fieldLines,
+            ruleIds = buildList {
+                if (etaText != null) add("ETA_TIME")
+                if (bestInstructionLine != null) add(if (maneuver == ManeuverType.UNKNOWN) "TEXT_ONLY_INSTRUCTION" else "KNOWN_DIRECTION")
+                if (parsedFollowing != null) add("THEN_STEP")
+                if (explicitArrival) add("EXPLICIT_ARRIVAL")
+                if (rerouting) add("REROUTING")
+            }
         )
     }
 
@@ -390,13 +463,15 @@ object GoogleMapsNotificationParser {
         isReplayedOnReconnect: Boolean = false
     ): GuidanceObservation {
         val maneuvers = mutableListOf<UpcomingManeuver>()
-        if (!parsed.isRerouting) {
+        if (!parsed.isRerouting && (parsed.maneuver != ManeuverType.UNKNOWN ||
+                !parsed.instructionText.isNullOrBlank())
+        ) {
             maneuvers.add(
                 UpcomingManeuver(
                     sequenceIndex = 0,
                     maneuver = parsed.maneuver,
                     roadName = parsed.nextRoadOrTitle,
-                    instructionText = parsed.rawTitle,
+                    instructionText = parsed.instructionText,
                     distanceMeters = parsed.distanceMeters,
                     distanceBasis = if (parsed.distanceMeters != null) {
                         ManeuverDistanceBasis.FROM_CURRENT_POSITION
@@ -453,7 +528,7 @@ object GoogleMapsNotificationParser {
             isRerouting = parsed.isRerouting,
             isExplicitArrival = parsed.isExplicitFinalArrival && !isReplayedOnReconnect,
             isStopOrCleared = false,
-            rawSemanticSummary = listOfNotNull(parsed.rawTitle, parsed.rawText, parsed.rawSubText).joinToString(" | ").take(160),
+            rawSemanticSummary = null,
             isReplayedOnReconnect = isReplayedOnReconnect
         )
     }
@@ -550,6 +625,7 @@ object GoogleMapsNotificationParser {
                 in '\uFF10'..'\uFF19' -> ('0'.code + (ch.code - '\uFF10'.code)).toChar()
                 '\uFF0E' -> '.'
                 '\uFF0C' -> ','
+                '\uFF0D' -> '-'
                 '\u00A0', '\u202F', '\u3000' -> ' '
                 else -> ch
             }
@@ -587,6 +663,7 @@ object GoogleMapsNotificationParser {
             val minute = m.groupValues[4].toIntOrNull() ?: continue
             val amPm = m.groupValues[5].trim()
             if (minute !in 0..59) continue
+            if (zhPrefix.isNotEmpty() && amPm.isNotEmpty()) continue
             val validHour = when {
                 amPm.isNotEmpty() -> hour in 1..12
                 zhPrefix.isNotEmpty() -> hour in 0..12
@@ -627,7 +704,7 @@ object GoogleMapsNotificationParser {
         val fRoad = extractRoadNameFromClause(clause)
         // Require either a valid navigation maneuver OR an explicit road-name pattern (reject non-nav trailing prose)
         val hasValidRoad = !fRoad.isNullOrBlank() && ROAD_NAME_HINT_REGEX.containsMatchIn(fRoad)
-        if (fManeuver == ManeuverType.UNKNOWN && !hasValidRoad) {
+        if (fManeuver == ManeuverType.UNKNOWN && !hasValidRoad && !isTextOnlyInstruction(clause)) {
             return null
         }
         return ParsedFollowingTurn(
@@ -639,9 +716,37 @@ object GoogleMapsNotificationParser {
         )
     }
 
+    private fun isTextOnlyInstruction(text: String): Boolean {
+        val clause = text.trim()
+        return Regex(
+            """^(?:前往|上匝道|下匝道|使用.{1,16}車道|使用.{1,16}车道|靠.{1,8}車道|靠.{1,8}车道|take\s+(?:the\s+)?exit\s+\d+|make\s+(?:a\s+)?u-?turn)""",
+            RegexOption.IGNORE_CASE
+        ).containsMatchIn(clause)
+    }
+
+    private fun instructionClause(text: String): String =
+        splitFirstThenClause(normalizeText(text))?.first ?: normalizeText(text).trim()
+
+    private fun parseOrdinalExit(value: String): Int? {
+        value.toIntOrNull()?.let { return it }
+        return when (value) {
+            "一" -> 1
+            "二" -> 2
+            "三" -> 3
+            "四" -> 4
+            "五" -> 5
+            "六" -> 6
+            "七" -> 7
+            "八" -> 8
+            "九" -> 9
+            "十" -> 10
+            else -> null
+        }
+    }
+
     private fun extractRoadNameFromClause(clause: String): String? {
         val normalized = normalizeText(clause)
-        // Strip distance token and leading instruction verbs while preserving real road prefixes like "Onslow Rd" / "後埔路"
+        // Strip distance token and instruction verbs while preserving the road-name portion.
         val cleaned = normalized
             .replace(DISTANCE_TOKEN_REGEX, " ")
             .replace(
@@ -651,6 +756,8 @@ object GoogleMapsNotificationParser {
                 ),
                 ""
             )
+            .replace(Regex("""^\s*朝\s*"""), "")
+            .replace(Regex("""\s*前進$|\s*前进$"""), "")
             .replace(
                 Regex(
                     """^\s*(?:進入|进入|上|往|\b(?:onto|on|into|toward|towards)\b)\s*""",
@@ -672,9 +779,9 @@ object GoogleMapsNotificationParser {
             // Thousands separator format: 1,200 or 1,234.5 or 12,345,678
             Regex("""^\d{1,3}(?:,\d{3})+(?:\.\d+)?$""").matches(cleaned) -> cleaned.replace(",", "")
             // Single European decimal comma: 1,2 or 12,5 (comma NOT followed by exactly 3 digits)
-            Regex("""^\d+,\d{1,2}$""").matches(cleaned) -> cleaned.replace(",", ".")
+            Regex("""^(?:\d+|\.\d+),\d{1,2}$""").matches(cleaned) -> cleaned.replace(",", ".")
             // Standard integer or decimal with dot
-            Regex("""^\d+(?:\.\d+)?$""").matches(cleaned) -> cleaned
+            Regex("""^(?:\d+(?:\.\d+)?|\.\d+)$""").matches(cleaned) -> cleaned
             else -> return null
         }
 
@@ -682,7 +789,7 @@ object GoogleMapsNotificationParser {
         if (!value.isFinite() || value < 0.0) return null
 
         val meters = when (unitRaw.lowercase()) {
-            "公里", "km" -> value * 1000.0
+            "公里", "千米", "km" -> value * 1000.0
             "mi" -> value * 1609.34
             "ft" -> value * 0.3048
             "yd" -> value * 0.9144

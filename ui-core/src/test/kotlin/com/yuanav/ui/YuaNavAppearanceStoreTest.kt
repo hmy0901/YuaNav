@@ -30,8 +30,6 @@ class YuaNavAppearanceStoreTest {
         assertEquals("GOOGLE_MAPS_NATIVE", store.defaultNavigationModeName)
         assertEquals("SPLIT_SCREEN_ADJACENT", store.nativeMapsPresentationName)
         assertFalse(store.alpha6MigratedFromAaBannerPending)
-        assertFalse(store.accessibilitySourceConsented)
-        assertFalse(store.accessibilitySourceEnabled)
         assertFalse(store.localOcrExperimentalEnabled)
         assertTrue(store.showUpToThreeManeuvers)
         assertEquals(FollowTurnDisplayLimit.AUTO, store.followTurnDisplayLimit)
@@ -62,8 +60,6 @@ class YuaNavAppearanceStoreTest {
         store.arrivalReturnDelaySeconds = 10
         store.autoReturnHomeOnManualCancel = false
         store.aaDisplayScalePresetName = "EXTRA_LARGE_200"
-        store.accessibilitySourceConsented = true
-        store.accessibilitySourceEnabled = true
         store.showUpToThreeManeuvers = false
 
         val reloaded = YuaNavAppearanceStore(ctx, "test_appearance_store_1")
@@ -86,8 +82,6 @@ class YuaNavAppearanceStoreTest {
         assertEquals(10, reloaded.arrivalReturnDelaySeconds)
         assertFalse(reloaded.autoReturnHomeOnManualCancel)
         assertEquals("EXTRA_LARGE_200", reloaded.aaDisplayScalePresetName)
-        assertTrue(reloaded.accessibilitySourceConsented)
-        assertTrue(reloaded.accessibilitySourceEnabled)
         assertFalse(reloaded.showUpToThreeManeuvers)
 
         val zhCnCtx = reloaded.localizedContext(ctx)
@@ -105,8 +99,63 @@ class YuaNavAppearanceStoreTest {
         assertEquals("SPLIT_SCREEN_ADJACENT", reloaded.nativeMapsPresentationName)
         assertTrue(reloaded.autoStartOnBleReceive)
         assertEquals(3, reloaded.arrivalReturnDelaySeconds)
-        assertFalse(reloaded.accessibilitySourceEnabled)
         assertTrue(reloaded.showUpToThreeManeuvers)
+    }
+
+    @Test
+    fun alpha8MigrationRemovesOnlyRetiredKeysEvenFromRestoredSchema8Backup() {
+        val ctx = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val prefsName = "test_alpha8_retired_keys"
+        val prefs = ctx.getSharedPreferences(prefsName, android.content.Context.MODE_PRIVATE)
+        prefs.edit()
+            .putInt("pref_settings_schema_version", 8)
+            .putBoolean("pref_a11y_source_consented", true)
+            .putBoolean("pref_a11y_source_enabled", true)
+            .putString("pref_default_nav_mode", "AA_SELF_MODE")
+            .putString("pref_language_tag", "zh-TW")
+            .putString("pref_theme_mode", "DARK")
+            .putInt("pref_arrival_return_delay_sec", 10)
+            .putString("pref_headunit_display_name", "YuaNav")
+            .putString("pref_ble_peer", "paired")
+            .commit()
+
+        val store = YuaNavAppearanceStore(ctx, prefsName)
+        assertTrue(store.runAlpha8UpgradeMigrationIfNeeded())
+        assertFalse(prefs.contains("pref_a11y_source_consented"))
+        assertFalse(prefs.contains("pref_a11y_source_enabled"))
+        assertEquals(8, store.settingsSchemaVersion)
+        assertEquals("AA_SELF_MODE", store.defaultNavigationModeName)
+        assertEquals(AppLanguageOption.ZH_TW, store.language)
+        assertEquals(AppThemeOption.DARK, store.theme)
+        assertEquals(10, store.arrivalReturnDelaySeconds)
+        assertEquals("YuaNav", prefs.getString("pref_headunit_display_name", null))
+        assertEquals("paired", prefs.getString("pref_ble_peer", null))
+        assertFalse(store.runAlpha8UpgradeMigrationIfNeeded())
+    }
+
+    @Test
+    fun alpha6EntryPointChainsAlpha8KeyRemovalWithoutChangingOtherSettings() {
+        val ctx = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val prefsName = "test_alpha6_to_alpha8_chain"
+        val prefs = ctx.getSharedPreferences(prefsName, android.content.Context.MODE_PRIVATE)
+        prefs.edit()
+            .putInt("pref_settings_schema_version", 6)
+            .putBoolean("pref_a11y_source_consented", true)
+            .putBoolean("pref_a11y_source_enabled", true)
+            .putString("pref_default_nav_mode", "AA_SELF_MODE")
+            .putString("pref_language_tag", "en")
+            .putString("pref_theme_mode", "LIGHT")
+            .commit()
+
+        val store = YuaNavAppearanceStore(ctx, prefsName)
+        val result = store.runAlpha6UpgradeMigrationIfNeeded()
+        assertFalse(result.ranMigration)
+        assertEquals(8, result.currentSchemaVersion)
+        assertEquals("AA_SELF_MODE", store.defaultNavigationModeName)
+        assertEquals(AppLanguageOption.ENGLISH, store.language)
+        assertEquals(AppThemeOption.LIGHT, store.theme)
+        assertFalse(prefs.contains("pref_a11y_source_consented"))
+        assertFalse(prefs.contains("pref_a11y_source_enabled"))
     }
 
     @Test

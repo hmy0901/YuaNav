@@ -132,7 +132,7 @@ class NavigationCoordinatorTest {
         // Wall-clock jumps backwards & notification is removed within seconds -> MUST NOT trigger ARRIVED!
         wall -= 10_000L
         mono += 2_000L
-        val removed = coord.onNativeMapsNotificationRemoved(g1, policy, mapsOnlySplitCaps, hasOtherLiveSource = false)
+        val removed = coord.onNativeMapsNotificationRemoved(g1, policy, mapsOnlySplitCaps)
         assertFalse(removed.any { it is NavigationCoordinator.Action.ScheduleReturnHome })
         assertFalse(removed.any { it is NavigationCoordinator.Action.ReturnHomeDirectly })
         assertFalse(removed.any { it is NavigationCoordinator.Action.PostReturnHomeNotification })

@@ -90,7 +90,7 @@ data class Alpha6MigrationResult(
 
 /**
  * Persists per-app independent Language, Theme, UI Font Scale, Headunit Panel Font Scale,
- * Maps-first default navigation preferences, data-source consent flags, and one-time upgrade
+ * Maps-first default navigation preferences, and one-time upgrade
  * migration synchronously via commit().
  *
  * Works seamlessly across Android 10 (API 29) through Android 17 (API 37).
@@ -123,12 +123,13 @@ class YuaNavAppearanceStore(
      */
     fun runAlpha6UpgradeMigrationIfNeeded(): Alpha6MigrationResult {
         val prevSchema = settingsSchemaVersion
-        if (prevSchema >= CURRENT_SCHEMA_VERSION) {
+        if (prevSchema >= 6) {
+            runAlpha8UpgradeMigrationIfNeeded()
             return Alpha6MigrationResult(
                 ranMigration = false,
                 migratedFromAaDefaultToMaps = false,
                 previousSchemaVersion = prevSchema,
-                currentSchemaVersion = prevSchema
+                currentSchemaVersion = settingsSchemaVersion
             )
         }
         val hadLegacyPrefs = prefs.all.isNotEmpty()
@@ -137,7 +138,7 @@ class YuaNavAppearanceStore(
         val shouldMigrateFromAa = hadLegacyPrefs && (legacyStoredMode == null || legacyStoredMode == "AA_SELF_MODE")
 
         val editor = prefs.edit()
-            .putInt(KEY_SETTINGS_SCHEMA_VERSION, CURRENT_SCHEMA_VERSION)
+            .putInt(KEY_SETTINGS_SCHEMA_VERSION, 6)
 
         if (shouldMigrateFromAa) {
             editor
@@ -149,13 +150,30 @@ class YuaNavAppearanceStore(
                 .putBoolean(KEY_ALPHA6_MIGRATED_AA_BANNER, false)
         }
         editor.commit()
+        runAlpha8UpgradeMigrationIfNeeded()
 
         return Alpha6MigrationResult(
             ranMigration = true,
             migratedFromAaDefaultToMaps = shouldMigrateFromAa,
             previousSchemaVersion = prevSchema,
-            currentSchemaVersion = CURRENT_SCHEMA_VERSION
+            currentSchemaVersion = settingsSchemaVersion
         )
+    }
+
+    /**
+     * Removes the retired Maps accessibility consent keys without changing any other preference.
+     * Keys are removed even when a restored backup already claims schema v8.
+     */
+    fun runAlpha8UpgradeMigrationIfNeeded(): Boolean {
+        val hadRetiredKeys = prefs.contains(KEY_A11Y_SOURCE_CONSENTED) ||
+            prefs.contains(KEY_A11Y_SOURCE_ENABLED)
+        val previousSchema = settingsSchemaVersion
+        if (!hadRetiredKeys && previousSchema >= CURRENT_SCHEMA_VERSION) return false
+        return prefs.edit()
+            .remove(KEY_A11Y_SOURCE_CONSENTED)
+            .remove(KEY_A11Y_SOURCE_ENABLED)
+            .putInt(KEY_SETTINGS_SCHEMA_VERSION, maxOf(previousSchema, CURRENT_SCHEMA_VERSION))
+            .commit()
     }
 
     var language: AppLanguageOption
@@ -272,18 +290,6 @@ class YuaNavAppearanceStore(
 
     // --- v0.1.0-alpha.6 Guidance Data Source & Multi-Turn Panel Preferences ---
 
-    var accessibilitySourceConsented: Boolean
-        get() = prefs.getBoolean(KEY_A11Y_SOURCE_CONSENTED, false)
-        set(value) {
-            prefs.edit().putBoolean(KEY_A11Y_SOURCE_CONSENTED, value).commit()
-        }
-
-    var accessibilitySourceEnabled: Boolean
-        get() = prefs.getBoolean(KEY_A11Y_SOURCE_ENABLED, false)
-        set(value) {
-            prefs.edit().putBoolean(KEY_A11Y_SOURCE_ENABLED, value).commit()
-        }
-
     var localOcrExperimentalEnabled: Boolean
         get() = prefs.getBoolean(KEY_LOCAL_OCR_EXPERIMENTAL, false)
         set(value) {
@@ -364,8 +370,8 @@ class YuaNavAppearanceStore(
             .putInt(KEY_ARRIVAL_RETURN_DELAY_SEC, 3)
             .putBoolean(KEY_AUTO_RETURN_ON_CANCEL, true)
             .putString(KEY_AA_DISPLAY_SCALE_PRESET, "LARGE_150")
-            .putBoolean(KEY_A11Y_SOURCE_CONSENTED, false)
-            .putBoolean(KEY_A11Y_SOURCE_ENABLED, false)
+            .remove(KEY_A11Y_SOURCE_CONSENTED)
+            .remove(KEY_A11Y_SOURCE_ENABLED)
             .putBoolean(KEY_LOCAL_OCR_EXPERIMENTAL, false)
             .putString(KEY_FOLLOW_TURN_DISPLAY_LIMIT, FollowTurnDisplayLimit.AUTO.name)
             .putBoolean(KEY_SHOW_MULTI_MANEUVERS, true)
@@ -385,7 +391,7 @@ class YuaNavAppearanceStore(
     }
 
     companion object {
-        const val CURRENT_SCHEMA_VERSION = 6
+        const val CURRENT_SCHEMA_VERSION = 8
 
         private const val KEY_SETTINGS_SCHEMA_VERSION = "pref_settings_schema_version"
         private const val KEY_ALPHA6_MIGRATED_AA_BANNER = "pref_alpha6_migrated_aa_banner"

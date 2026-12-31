@@ -14,9 +14,6 @@ enum class GuidanceSourceKind {
     /** Primary native Maps source: user-authorized NotificationListenerService (com.google.android.apps.maps only). */
     GOOGLE_MAPS_NOTIFICATION,
 
-    /** Optional user-consented passive read-only AccessibilityService scoped to Google Maps navigation UI. */
-    GOOGLE_MAPS_ACCESSIBILITY,
-
     /** Optional experimental Android Auto Channel 10 telemetry via external Open Headunit bridge. */
     ANDROID_AUTO_CHANNEL_10,
 
@@ -137,7 +134,11 @@ data class GuidanceObservation(
     /** Optional engine routeEpoch bound at capture time; observations older than active routeEpoch are rejected. */
     val routeEpoch: Long? = null,
     /** True when re-read from activeNotifications on listener reconnect (must NEVER trigger arrival). */
-    val isReplayedOnReconnect: Boolean = false
+    val isReplayedOnReconnect: Boolean = false,
+    /** Process-local callback ordering used to distinguish live updates from reconnect snapshots. */
+    val liveSequence: Long? = null,
+    /** Process-local opaque content-version token; never exported or persisted. */
+    val notificationVersion: String? = null
 )
 
 /**
@@ -164,7 +165,11 @@ data class FusedGuidanceState(
     /** Monotonic local route epoch incremented on reroute, revision change, or primary step divergence. */
     val routeEpoch: Long = 0L,
     /** True ONLY when ALL trusted sources for the active session have expired (distinguished from partial source expiry). */
-    val allTrustedExpired: Boolean = false
+    val allTrustedExpired: Boolean = false,
+    /** Fresh trusted ETA/summary exists, but no user-displayable first instruction is available. */
+    val firstTurnUnavailable: Boolean = false,
+    /** First instruction is trustworthy text, but does not state a drawable direction. */
+    val firstStepIsTextOnly: Boolean = false
 ) {
     val firstManeuver: UpcomingManeuver? get() = maneuvers.getOrNull(0)
     val secondManeuver: UpcomingManeuver? get() = maneuvers.getOrNull(1)
@@ -176,7 +181,6 @@ data class FusedGuidanceState(
  */
 object GuidanceCapabilityMatrix {
     const val NOTIFICATION_TTL_MS = 35_000L
-    const val ACCESSIBILITY_TTL_MS = 20_000L
     const val AA_CHANNEL10_TTL_MS = 30_000L
     const val OCR_EXPERIMENTAL_TTL_MS = 5_000L
 
@@ -197,25 +201,6 @@ object GuidanceCapabilityMatrix {
         defaultTtlMs = NOTIFICATION_TTL_MS,
         enabledByDefault = true,
         licenseOrPolicyNote = "官方 NotificationListenerService，僅過濾 com.google.android.apps.maps 導航通知，零其他 App 讀取。"
-    )
-
-    val googleMapsAccessibility = DataSourceCapabilities(
-        sourceKind = GuidanceSourceKind.GOOGLE_MAPS_ACCESSIBILITY,
-        displayNameZhTw = "Google Maps 無障礙被動讀取（選用）",
-        displayNameEn = "Google Maps Passive Accessibility (Optional)",
-        providesNextTurn = true,
-        providesFollowingTurns = true,
-        followingTurnsCondition = "可被動讀取 Maps 畫面的「接著／Then」第 2 轉彎提示，或使用者停車手動展開步驟表時讀取第 2–3 路口；絕不自動點擊或捲動。",
-        providesCurrentRoad = true,
-        providesEta = true,
-        providesRemainingMetrics = true,
-        providesRouteRevision = false,
-        requiresUserConsent = true,
-        requiresPerSessionConsent = false,
-        isPassiveReadOnly = true,
-        defaultTtlMs = ACCESSIBILITY_TTL_MS,
-        enabledByDefault = false,
-        licenseOrPolicyNote = "isAccessibilityTool=false、canPerformGestures=false、僅限 com.google.android.apps.maps，須明確告知與使用者同意。"
     )
 
     val aaChannel10 = DataSourceCapabilities(
@@ -277,7 +262,6 @@ object GuidanceCapabilityMatrix {
 
     fun allCapabilities(): List<DataSourceCapabilities> = listOf(
         googleMapsNotification,
-        googleMapsAccessibility,
         aaChannel10,
         localOcrExperimental,
         officialNavSdkUnavailable

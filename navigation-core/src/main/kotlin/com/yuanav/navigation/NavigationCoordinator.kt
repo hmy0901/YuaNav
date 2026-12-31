@@ -114,7 +114,6 @@ class NavigationCoordinator(
         val nativeGoogleMapsReady: Boolean,
         val notificationAccessGranted: Boolean,
         val yuaNavInForeground: Boolean,
-        val accessibilityAssistEnabled: Boolean = false,
         val multiWindowSupported: Boolean = true,
         val isInMultiWindowMode: Boolean = false
     )
@@ -532,7 +531,7 @@ class NavigationCoordinator(
     }
 
     /**
-     * Real Google Maps guidance update from verified public notification OR user-consented passive accessibility.
+     * Real Google Maps guidance update from a verified public notification.
      */
     fun onNativeMapsNotificationUpdate(
         generation: Long,
@@ -610,13 +609,9 @@ class NavigationCoordinator(
     fun onNativeMapsNotificationRemoved(
         generation: Long,
         policy: Policy,
-        caps: EnvironmentCapabilities,
-        hasOtherLiveSource: Boolean = false
+        caps: EnvironmentCapabilities
     ): List<Action> {
         if (generation != sessionGeneration || activeProvider != ActiveProvider.GOOGLE_MAPS_NATIVE) {
-            return emptyList()
-        }
-        if (hasOtherLiveSource) {
             return emptyList()
         }
         if (state == State.ARRIVED || state == State.RETURNING) {

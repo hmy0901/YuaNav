@@ -14,39 +14,39 @@ import org.junit.Test
 class NavigationGuidanceFusionEngineTest {
 
     @Test
-    fun disablesCrossSourceFollowingTurnBorrowingWhenRouteRevisionIsNullAndClearsOnReroute() {
+    fun notificationSourcesDoNotBorrowDetachedTurnsAndRerouteRejectsReconnectSnapshots() {
         var mono = 10_000L
         val engine = NavigationGuidanceFusionEngine(nowMonotonicMs = { mono })
         engine.startNewSession("gen-1")
 
-        // 1. Single trusted Passive Accessibility observation carrying 3 steps renders all 3 turns + current road
-        val a11yObs = GuidanceObservation(
+        // 1. One structured observation carrying 3 steps renders its own authentic sequence.
+        val aaObs = GuidanceObservation(
             sessionId = "gen-1",
             routeRevision = null,
-            source = GuidanceSourceKind.GOOGLE_MAPS_ACCESSIBILITY,
+            source = GuidanceSourceKind.ANDROID_AUTO_CHANNEL_10,
             observedMonotonicMs = mono,
-            ttlMs = GuidanceCapabilityMatrix.ACCESSIBILITY_TTL_MS,
+            ttlMs = GuidanceCapabilityMatrix.AA_CHANNEL10_TTL_MS,
             trustState = GuidanceTrustState.VERIFIED_LIVE,
             maneuvers = listOf(
-                UpcomingManeuver(0, ManeuverType.LEFT, "忠孝東路四段", "左轉忠孝東路四段", 350, ManeuverDistanceBasis.FROM_CURRENT_POSITION, source = GuidanceSourceKind.GOOGLE_MAPS_ACCESSIBILITY, observedMonotonicMs = mono),
-                UpcomingManeuver(1, ManeuverType.RIGHT, "光復南路", "右轉光復南路", 450, ManeuverDistanceBasis.FROM_PREVIOUS_TURN, source = GuidanceSourceKind.GOOGLE_MAPS_ACCESSIBILITY, observedMonotonicMs = mono),
-                UpcomingManeuver(2, ManeuverType.SLIGHT_LEFT, "信義路五段", "靠左信義路五段", 600, ManeuverDistanceBasis.FROM_PREVIOUS_TURN, source = GuidanceSourceKind.GOOGLE_MAPS_ACCESSIBILITY, observedMonotonicMs = mono)
+                UpcomingManeuver(0, ManeuverType.LEFT, "測試甲路", "左轉測試甲路", 350, ManeuverDistanceBasis.FROM_CURRENT_POSITION, source = GuidanceSourceKind.ANDROID_AUTO_CHANNEL_10, observedMonotonicMs = mono),
+                UpcomingManeuver(1, ManeuverType.RIGHT, "測試乙路", "右轉測試乙路", 450, ManeuverDistanceBasis.FROM_PREVIOUS_TURN, source = GuidanceSourceKind.ANDROID_AUTO_CHANNEL_10, observedMonotonicMs = mono),
+                UpcomingManeuver(2, ManeuverType.SLIGHT_LEFT, "測試丙路", "靠左測試丙路", 600, ManeuverDistanceBasis.FROM_PREVIOUS_TURN, source = GuidanceSourceKind.ANDROID_AUTO_CHANNEL_10, observedMonotonicMs = mono)
             ),
-            currentRoad = "復興南路一段",
+            currentRoad = "測試丁路",
             etaText = "15:42",
             remainingDistanceMeters = 4200,
             remainingDurationSeconds = 720
         )
-        val s1 = engine.ingest(a11yObs)
+        val s1 = engine.ingest(aaObs)
         assertEquals(3, s1.maneuvers.size)
         assertEquals(ManeuverDistanceBasis.FROM_CURRENT_POSITION, s1.firstManeuver!!.distanceBasis)
         assertEquals(ManeuverDistanceBasis.FROM_PREVIOUS_TURN, s1.secondManeuver!!.distanceBasis)
-        assertEquals("光復南路", s1.secondManeuver!!.roadName)
-        assertEquals("信義路五段", s1.thirdManeuver!!.roadName)
-        assertEquals("復興南路一段", s1.currentRoad?.value)
+        assertEquals("測試乙路", s1.secondManeuver!!.roadName)
+        assertEquals("測試丙路", s1.thirdManeuver!!.roadName)
+        assertEquals("測試丁路", s1.currentRoad?.value)
 
         // 2. P0-2: With routeRevision == null, a newer 1-turn Notification MUST NOT borrow detached 2nd/3rd turns
-        //    from an older accessibility observation (prevents stale turns under same road name / silent reroute)
+        //    from an older source observation.
         mono += 2_000L
         val notifObs = GuidanceObservation(
             sessionId = "gen-1",
@@ -54,11 +54,13 @@ class NavigationGuidanceFusionEngineTest {
             source = GuidanceSourceKind.GOOGLE_MAPS_NOTIFICATION,
             observedMonotonicMs = mono,
             ttlMs = GuidanceCapabilityMatrix.NOTIFICATION_TTL_MS,
+            routeEpoch = 0L,
+            liveSequence = 2L,
             trustState = GuidanceTrustState.VERIFIED_LIVE,
             maneuvers = listOf(
-                UpcomingManeuver(0, ManeuverType.LEFT, "忠孝東路四段", "前方 280 公尺左轉", 280, ManeuverDistanceBasis.FROM_CURRENT_POSITION, source = GuidanceSourceKind.GOOGLE_MAPS_NOTIFICATION, observedMonotonicMs = mono)
+                UpcomingManeuver(0, ManeuverType.LEFT, "測試甲路", "前方 280 公尺左轉", 280, ManeuverDistanceBasis.FROM_CURRENT_POSITION, source = GuidanceSourceKind.GOOGLE_MAPS_NOTIFICATION, observedMonotonicMs = mono)
             ),
-            currentRoad = "忠孝東路四段", // Must be rejected on notification when identical to next road!
+            currentRoad = "測試甲路", // Must be rejected on notification when identical to next road!
             remainingDistanceMeters = 4130,
             remainingDurationSeconds = 700
         )
@@ -67,7 +69,7 @@ class NavigationGuidanceFusionEngineTest {
         assertEquals(1, s2.maneuvers.size)
         assertNull(s2.secondManeuver)
         assertNull(s2.thirdManeuver)
-        assertEquals("復興南路一段", s2.currentRoad?.value)
+        assertEquals("測試丁路", s2.currentRoad?.value)
 
         // 3. Rerouting detected -> IMMEDIATELY purges all maneuvers and advances routeEpoch
         val epochBeforeReroute = s2.routeEpoch
@@ -78,18 +80,20 @@ class NavigationGuidanceFusionEngineTest {
             observedMonotonicMs = mono,
             ttlMs = GuidanceCapabilityMatrix.NOTIFICATION_TTL_MS,
             trustState = GuidanceTrustState.PARTIAL_LIVE,
-            isRerouting = true
+            isRerouting = true,
+            liveSequence = 9L,
+            notificationVersion = "reroute-v1"
         )
         val s3 = engine.ingest(rerouteObs)
         assertTrue(s3.isRerouting)
         assertTrue(s3.maneuvers.isEmpty())
         assertTrue(s3.routeEpoch > epochBeforeReroute)
 
-        // 4. P0-2 Counterexample: Replayed stale accessibility frame right after reroute MUST NOT exit rerouting
+        // 4. A reconnect snapshot right after reroute MUST NOT exit rerouting
         //    or resurrect the old 3-step sequence!
         mono += 100L
-        val replayedOldA11y = a11yObs.copy(observedMonotonicMs = mono)
-        val sReplay = engine.ingest(replayedOldA11y)
+        val replayedOldAa = aaObs.copy(observedMonotonicMs = mono, isReplayedOnReconnect = true)
+        val sReplay = engine.ingest(replayedOldAa)
         assertTrue(sReplay.isRerouting)
         assertTrue(sReplay.maneuvers.isEmpty())
 
@@ -102,13 +106,15 @@ class NavigationGuidanceFusionEngineTest {
             ttlMs = GuidanceCapabilityMatrix.NOTIFICATION_TTL_MS,
             trustState = GuidanceTrustState.VERIFIED_LIVE,
             maneuvers = listOf(
-                UpcomingManeuver(0, ManeuverType.RIGHT, "仁愛路四段", "前方 400 公尺右轉", 400, ManeuverDistanceBasis.FROM_CURRENT_POSITION, source = GuidanceSourceKind.GOOGLE_MAPS_NOTIFICATION, observedMonotonicMs = mono)
-            )
+                UpcomingManeuver(0, ManeuverType.RIGHT, "測試乙路", "前方 400 公尺右轉", 400, ManeuverDistanceBasis.FROM_CURRENT_POSITION, source = GuidanceSourceKind.GOOGLE_MAPS_NOTIFICATION, observedMonotonicMs = mono)
+            ),
+            liveSequence = 10L,
+            notificationVersion = "new-route-v1"
         )
         val s4 = engine.ingest(postRerouteObs)
         assertFalse(s4.isRerouting)
         assertEquals(1, s4.maneuvers.size)
-        assertEquals("仁愛路四段", s4.firstManeuver!!.roadName)
+        assertEquals("測試乙路", s4.firstManeuver!!.roadName)
         assertNull(s4.secondManeuver)
         assertNull(s4.thirdManeuver)
 
@@ -128,14 +134,14 @@ class NavigationGuidanceFusionEngineTest {
         val revA = GuidanceObservation(
             sessionId = "gen-rev",
             routeRevision = "rev-A",
-            source = GuidanceSourceKind.GOOGLE_MAPS_ACCESSIBILITY,
+            source = GuidanceSourceKind.ANDROID_AUTO_CHANNEL_10,
             observedMonotonicMs = mono,
-            ttlMs = GuidanceCapabilityMatrix.ACCESSIBILITY_TTL_MS,
+            ttlMs = GuidanceCapabilityMatrix.AA_CHANNEL10_TTL_MS,
             trustState = GuidanceTrustState.VERIFIED_LIVE,
             maneuvers = listOf(
-                UpcomingManeuver(0, ManeuverType.LEFT, "Main St", null, 300, ManeuverDistanceBasis.FROM_CURRENT_POSITION, stepId = "sA1", source = GuidanceSourceKind.GOOGLE_MAPS_ACCESSIBILITY, observedMonotonicMs = mono),
-                UpcomingManeuver(1, ManeuverType.RIGHT, "Old Turn B", null, 400, ManeuverDistanceBasis.FROM_PREVIOUS_TURN, stepId = "sA2", source = GuidanceSourceKind.GOOGLE_MAPS_ACCESSIBILITY, observedMonotonicMs = mono),
-                UpcomingManeuver(2, ManeuverType.LEFT, "Old Turn C", null, 500, ManeuverDistanceBasis.FROM_PREVIOUS_TURN, stepId = "sA3", source = GuidanceSourceKind.GOOGLE_MAPS_ACCESSIBILITY, observedMonotonicMs = mono)
+                UpcomingManeuver(0, ManeuverType.LEFT, "測試甲路", null, 300, ManeuverDistanceBasis.FROM_CURRENT_POSITION, stepId = "sA1", source = GuidanceSourceKind.ANDROID_AUTO_CHANNEL_10, observedMonotonicMs = mono),
+                UpcomingManeuver(1, ManeuverType.RIGHT, "Old Turn B", null, 400, ManeuverDistanceBasis.FROM_PREVIOUS_TURN, stepId = "sA2", source = GuidanceSourceKind.ANDROID_AUTO_CHANNEL_10, observedMonotonicMs = mono),
+                UpcomingManeuver(2, ManeuverType.LEFT, "Old Turn C", null, 500, ManeuverDistanceBasis.FROM_PREVIOUS_TURN, stepId = "sA3", source = GuidanceSourceKind.ANDROID_AUTO_CHANNEL_10, observedMonotonicMs = mono)
             )
         )
         assertEquals(3, engine.ingest(revA).maneuvers.size)
@@ -148,9 +154,11 @@ class NavigationGuidanceFusionEngineTest {
             source = GuidanceSourceKind.GOOGLE_MAPS_NOTIFICATION,
             observedMonotonicMs = mono,
             ttlMs = GuidanceCapabilityMatrix.NOTIFICATION_TTL_MS,
+            routeEpoch = 0L,
+            liveSequence = 2L,
             trustState = GuidanceTrustState.VERIFIED_LIVE,
             maneuvers = listOf(
-                UpcomingManeuver(0, ManeuverType.LEFT, "Main St", null, 280, ManeuverDistanceBasis.FROM_CURRENT_POSITION, stepId = "sB1", source = GuidanceSourceKind.GOOGLE_MAPS_NOTIFICATION, observedMonotonicMs = mono)
+                UpcomingManeuver(0, ManeuverType.LEFT, "測試甲路", null, 280, ManeuverDistanceBasis.FROM_CURRENT_POSITION, stepId = "sB1", source = GuidanceSourceKind.GOOGLE_MAPS_NOTIFICATION, observedMonotonicMs = mono)
             )
         )
         val afterB = engine.ingest(revB)
@@ -180,8 +188,8 @@ class NavigationGuidanceFusionEngineTest {
             ttlMs = GuidanceCapabilityMatrix.NOTIFICATION_TTL_MS,
             trustState = GuidanceTrustState.VERIFIED_LIVE,
             maneuvers = listOf(
-                UpcomingManeuver(0, ManeuverType.LEFT, "忠孝東路", null, 250, ManeuverDistanceBasis.FROM_CURRENT_POSITION, source = GuidanceSourceKind.GOOGLE_MAPS_NOTIFICATION, observedMonotonicMs = mono),
-                UpcomingManeuver(1, ManeuverType.RIGHT, "敦化南路", null, 300, ManeuverDistanceBasis.FROM_PREVIOUS_TURN, source = GuidanceSourceKind.GOOGLE_MAPS_NOTIFICATION, observedMonotonicMs = mono)
+                UpcomingManeuver(0, ManeuverType.LEFT, "測試甲路", null, 250, ManeuverDistanceBasis.FROM_CURRENT_POSITION, source = GuidanceSourceKind.GOOGLE_MAPS_NOTIFICATION, observedMonotonicMs = mono),
+                UpcomingManeuver(1, ManeuverType.RIGHT, "測試乙路", null, 300, ManeuverDistanceBasis.FROM_PREVIOUS_TURN, source = GuidanceSourceKind.GOOGLE_MAPS_NOTIFICATION, observedMonotonicMs = mono)
             )
         )
         assertEquals(2, engine.ingest(obs1).maneuvers.size)
@@ -193,7 +201,7 @@ class NavigationGuidanceFusionEngineTest {
                 UpcomingManeuver(0, ManeuverType.RIGHT, "舊路", null, 900, ManeuverDistanceBasis.FROM_CURRENT_POSITION, source = GuidanceSourceKind.GOOGLE_MAPS_NOTIFICATION, observedMonotonicMs = mono - 500L)
             )
         )
-        assertEquals("忠孝東路", engine.ingest(olderObs).firstManeuver!!.roadName)
+        assertEquals("測試甲路", engine.ingest(olderObs).firstManeuver!!.roadName)
 
         // Explicit onReroutingDetected() immediately purges maneuvers and marks rerouting active
         mono += 500L
@@ -239,18 +247,18 @@ class NavigationGuidanceFusionEngineTest {
         engine.ingest(notifRight)
 
         mono += 200L
-        val a11yLeft = GuidanceObservation(
+        val aaLeft = GuidanceObservation(
             sessionId = "gen-2",
-            source = GuidanceSourceKind.GOOGLE_MAPS_ACCESSIBILITY,
+            source = GuidanceSourceKind.ANDROID_AUTO_CHANNEL_10,
             observedMonotonicMs = mono,
-            ttlMs = GuidanceCapabilityMatrix.ACCESSIBILITY_TTL_MS,
+            ttlMs = GuidanceCapabilityMatrix.AA_CHANNEL10_TTL_MS,
             trustState = GuidanceTrustState.VERIFIED_LIVE,
             maneuvers = listOf(
-                UpcomingManeuver(0, ManeuverType.LEFT, "路B", null, 450, ManeuverDistanceBasis.FROM_CURRENT_POSITION, source = GuidanceSourceKind.GOOGLE_MAPS_ACCESSIBILITY, observedMonotonicMs = mono),
-                UpcomingManeuver(1, ManeuverType.LEFT, "松仁路", null, 300, ManeuverDistanceBasis.FROM_PREVIOUS_TURN, source = GuidanceSourceKind.GOOGLE_MAPS_ACCESSIBILITY, observedMonotonicMs = mono)
+                UpcomingManeuver(0, ManeuverType.LEFT, "路B", null, 450, ManeuverDistanceBasis.FROM_CURRENT_POSITION, source = GuidanceSourceKind.ANDROID_AUTO_CHANNEL_10, observedMonotonicMs = mono),
+                UpcomingManeuver(1, ManeuverType.LEFT, "測試丙路", null, 300, ManeuverDistanceBasis.FROM_PREVIOUS_TURN, source = GuidanceSourceKind.ANDROID_AUTO_CHANNEL_10, observedMonotonicMs = mono)
             )
         )
-        engine.ingest(a11yLeft)
+        engine.ingest(aaLeft)
 
         mono += 200L
         val aaLeft = GuidanceObservation(
@@ -270,19 +278,19 @@ class NavigationGuidanceFusionEngineTest {
         assertTrue("Conflicting sources with no agreed road/distance must produce empty maneuvers", conflicted.maneuvers.isEmpty())
 
         // P1-4 Partial Expiry vs Complete Expiry:
-        // Start clean session with Accessibility (TTL 20s) + Notification (TTL 35s)
+        // Start clean session with Android Auto (TTL 30s) + Maps notification (TTL 35s).
         engine.startNewSession("gen-expiry")
-        val a11yBase = GuidanceObservation(
+        val aaBase = GuidanceObservation(
             sessionId = "gen-expiry",
-            source = GuidanceSourceKind.GOOGLE_MAPS_ACCESSIBILITY,
+            source = GuidanceSourceKind.ANDROID_AUTO_CHANNEL_10,
             observedMonotonicMs = mono,
-            ttlMs = GuidanceCapabilityMatrix.ACCESSIBILITY_TTL_MS,
+            ttlMs = GuidanceCapabilityMatrix.AA_CHANNEL10_TTL_MS,
             trustState = GuidanceTrustState.VERIFIED_LIVE,
             maneuvers = listOf(
-                UpcomingManeuver(0, ManeuverType.LEFT, "忠孝東路", null, 300, ManeuverDistanceBasis.FROM_CURRENT_POSITION, source = GuidanceSourceKind.GOOGLE_MAPS_ACCESSIBILITY, observedMonotonicMs = mono)
+                UpcomingManeuver(0, ManeuverType.LEFT, "測試甲路", null, 300, ManeuverDistanceBasis.FROM_CURRENT_POSITION, source = GuidanceSourceKind.ANDROID_AUTO_CHANNEL_10, observedMonotonicMs = mono)
             )
         )
-        engine.ingest(a11yBase)
+        engine.ingest(aaBase)
         mono += 1_000L
         val notifBase = GuidanceObservation(
             sessionId = "gen-expiry",
@@ -291,21 +299,21 @@ class NavigationGuidanceFusionEngineTest {
             ttlMs = GuidanceCapabilityMatrix.NOTIFICATION_TTL_MS,
             trustState = GuidanceTrustState.VERIFIED_LIVE,
             maneuvers = listOf(
-                UpcomingManeuver(0, ManeuverType.LEFT, "忠孝東路", null, 280, ManeuverDistanceBasis.FROM_CURRENT_POSITION, source = GuidanceSourceKind.GOOGLE_MAPS_NOTIFICATION, observedMonotonicMs = mono)
+                UpcomingManeuver(0, ManeuverType.LEFT, "測試甲路", null, 280, ManeuverDistanceBasis.FROM_CURRENT_POSITION, source = GuidanceSourceKind.GOOGLE_MAPS_NOTIFICATION, observedMonotonicMs = mono)
             )
         )
         engine.ingest(notifBase)
 
         // Advance +21s: Accessibility expired, Notification STILL fresh -> staleCleared=true, allTrustedExpired=false, 1st turn preserved!
-        mono += 21_000L
+        mono += 31_000L
         val partialExpired = engine.evaluate(mono)
         assertTrue(partialExpired.staleCleared)
         assertFalse(partialExpired.allTrustedExpired)
-        assertEquals("忠孝東路", partialExpired.firstManeuver!!.roadName)
+        assertEquals("測試甲路", partialExpired.firstManeuver!!.roadName)
         assertEquals(280, partialExpired.firstManeuver!!.distanceMeters)
 
-        // Advance +20s more (past Notification 35s TTL): ALL trusted sources expired!
-        mono += 20_000L
+        // Advance beyond the notification TTL: ALL trusted sources expired.
+        mono += 5_000L
         val allExpired1 = engine.evaluate(mono)
         assertTrue(allExpired1.allTrustedExpired)
         assertEquals(GuidanceTrustState.STALE, allExpired1.trustState)
@@ -349,6 +357,91 @@ class NavigationGuidanceFusionEngineTest {
                 val expectThird = maxTurns >= 3 && hasSecond && hasThird
                 assertEquals("$name/$dataCount: showSecondTurn", expectSecond, plan.showSecondTurn)
                 assertEquals("$name/$dataCount: showThirdTurn", expectThird, plan.showThirdTurn)
+            }
+
+            @Test
+            fun etaOnlyGuidanceProducesSnapshotWithoutTurnAndTextOnlyStepHasNoArrowSemantics() {
+                var mono = 90_000L
+                val engine = NavigationGuidanceFusionEngine(nowMonotonicMs = { mono })
+                engine.startNewSession("eta-only")
+                val etaObservation = GuidanceObservation(
+                    sessionId = "eta-only",
+                    source = GuidanceSourceKind.GOOGLE_MAPS_NOTIFICATION,
+                    observedMonotonicMs = mono,
+                    ttlMs = GuidanceCapabilityMatrix.NOTIFICATION_TTL_MS,
+                    trustState = GuidanceTrustState.PARTIAL_LIVE,
+                    etaText = "14:20"
+                )
+                val etaState = engine.ingest(etaObservation)
+                assertTrue(etaState.maneuvers.isEmpty())
+                assertTrue(etaState.firstTurnUnavailable)
+                val snapshot = engine.toNavigationSnapshot(etaState)
+                assertNotNull(snapshot)
+                assertNull(snapshot!!.nextTurn)
+                assertEquals("14:20", etaState.etaText?.value)
+
+                mono += 1_000L
+                val textOnlyState = engine.ingest(
+                    etaObservation.copy(
+                        observedMonotonicMs = mono,
+                        etaText = "14:21",
+                        maneuvers = listOf(
+                            UpcomingManeuver(
+                                sequenceIndex = 0,
+                                maneuver = ManeuverType.UNKNOWN,
+                                roadName = null,
+                                instructionText = "前往測試目的地甲",
+                                source = GuidanceSourceKind.GOOGLE_MAPS_NOTIFICATION,
+                                observedMonotonicMs = mono
+                            )
+                        )
+                    )
+                )
+                assertFalse(textOnlyState.firstTurnUnavailable)
+                assertTrue(textOnlyState.firstStepIsTextOnly)
+            }
+
+            @Test
+            fun oldRevisionRemainsRejectedAfterLruEvictionBecauseItsCapturedEpochIsStale() {
+                var mono = 120_000L
+                val engine = NavigationGuidanceFusionEngine(nowMonotonicMs = { mono })
+                engine.startNewSession("revision-lru")
+                val initial = GuidanceObservation(
+                    sessionId = "revision-lru",
+                    routeRevision = "revision-0",
+                    source = GuidanceSourceKind.ANDROID_AUTO_CHANNEL_10,
+                    observedMonotonicMs = mono,
+                    ttlMs = GuidanceCapabilityMatrix.AA_CHANNEL10_TTL_MS,
+                    routeEpoch = 0L,
+                    liveSequence = 1L,
+                    trustState = GuidanceTrustState.VERIFIED_LIVE,
+                    maneuvers = listOf(
+                        UpcomingManeuver(0, ManeuverType.LEFT, "測試甲路", source = GuidanceSourceKind.ANDROID_AUTO_CHANNEL_10, observedMonotonicMs = mono)
+                    )
+                )
+                engine.ingest(initial)
+                var sequence = 1L
+                for (index in 1..36) {
+                    mono += 1L
+                    sequence++
+                    val epoch = engine.currentRouteEpoch()
+                    engine.ingest(
+                        initial.copy(
+                            routeRevision = "revision-$index",
+                            observedMonotonicMs = mono,
+                            routeEpoch = epoch,
+                            liveSequence = sequence,
+                            maneuvers = listOf(
+                                UpcomingManeuver(0, ManeuverType.LEFT, "測試甲路", source = GuidanceSourceKind.ANDROID_AUTO_CHANNEL_10, observedMonotonicMs = mono)
+                            )
+                        )
+                    )
+                }
+                mono += 1L
+                val before = engine.evaluate(mono)
+                val delayed = engine.ingest(initial.copy(observedMonotonicMs = mono + 1L))
+                assertEquals(before.routeRevision, delayed.routeRevision)
+                assertEquals(1, delayed.maneuvers.size)
             }
         }
 
